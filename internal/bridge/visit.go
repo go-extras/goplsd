@@ -74,8 +74,14 @@ func placesOf(params *mcp.CallToolParamsRaw) (places, *mcp.CallToolParamsRaw, er
 	}
 	if slices.Contains(fileTools, params.Name) {
 		// The project would load only to say the same.
-		if info, err := os.Stat(absolutePath(named.File)); err == nil && (info.IsDir() || filepath.Ext(named.File) != ".go") {
-			return places{}, nil, contract.NewNotGoFileError(info.IsDir())
+		if info, err := os.Stat(absolutePath(named.File)); err == nil {
+			wrong := filepath.Ext(named.File) != ".go"
+			if info.IsDir() {
+				wrong = !asksForOutline(params)
+			}
+			if wrong {
+				return places{}, nil, contract.NewNotGoFileError(info.IsDir())
+			}
 		}
 	}
 	candidates := append(slices.Clone(named.Files), named.File, named.FromFile)
@@ -521,6 +527,14 @@ func withPath(tools []*mcp.Tool) []*mcp.Tool {
 	})
 }
 
+// The engine does not know the outline, so its schema does not have it.
+const (
+	outlineFile = "the absolute path to a file that declares or uses the symbols. Omit it if you know only the names. " +
+		"Without symbols, the file or the directory of the package to list"
+	outlineDescription = "\n\nWithout symbols, it lists what a file or a package declares, with the signatures and lines: " +
+		`{"file": "/path/to/file.go"} or {"file": "/path/to/package"}. This also works while the project is loading.` + "\n"
+)
+
 // withDir adds the argument dir to the tools that work without a file. A client that
 // starts in one checkout learns here how to ask about another.
 func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
@@ -545,6 +559,11 @@ func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
 		properties["dir"] = map[string]any{"type": "string", "description": description}
 		schema["properties"] = properties
 		extended := *tool
+		if tool.Name == outlineTool {
+			delete(schema, "required")
+			properties["file"] = map[string]any{"type": "string", "description": outlineFile}
+			extended.Description = strings.TrimSpace(tool.Description) + outlineDescription
+		}
 		extended.InputSchema = schema
 		result[i] = &extended
 	}

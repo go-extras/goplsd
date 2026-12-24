@@ -153,8 +153,16 @@ func (l *LeftOut) fileHint(file string) string {
 		}
 		return text
 	case filepath.Ext(file) != ".go":
-		return fmt.Sprintf("`%s` is not a Go file.\n", file)
+		return notGoFile(file)
 	}
+	return noPackageFile(file)
+}
+
+func notGoFile(file string) string {
+	return fmt.Sprintf("`%s` is not a Go file.\n", file)
+}
+
+func noPackageFile(file string) string {
 	return fmt.Sprintf("`%s` belongs to no package of this project. Go ignores directories named testdata and names that begin with a dot or an underscore, and a directory with a go.mod file is another module.\n", file)
 }
 

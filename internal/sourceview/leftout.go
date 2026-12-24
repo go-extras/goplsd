@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/go-extras/goplsd/internal/watch"
 )
 
 const (
@@ -153,15 +151,16 @@ type callArguments struct {
 	IncludeTests bool     `json:"include_tests"`
 }
 
-// resolve makes the paths absolute. Relative ones belong to the root.
-func (p *callArguments) resolve(root string) {
+// resolve makes the paths absolute. Relative ones belong to the root of the
+// view.
+func (p *callArguments) resolve(v *View) {
 	for _, file := range []*string{&p.File, &p.FromFile} {
 		if *file != "" {
-			*file = filepath.Clean(watch.ArgumentPath(root, *file))
+			*file = v.path(*file)
 		}
 	}
 	for i, file := range p.Files {
-		p.Files[i] = filepath.Clean(watch.ArgumentPath(root, file))
+		p.Files[i] = v.path(file)
 	}
 }
 
@@ -172,7 +171,7 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
-	params.resolve(l.view.Root)
+	params.resolve(l.view)
 	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
 	if err != nil || supplement.Partial != nil {
 		return supplement, err

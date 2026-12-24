@@ -70,6 +70,13 @@ func TestLoadThatWaitsForAccess(t *testing.T) {
 		c.Assert(text, qt.Contains, want)
 		c.Assert(text, qt.Not(qt.Contains), "temporary")
 
+		router.refuse = true
+		outline, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_symbol_source", Arguments: map[string]any{"file": "a.go"}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(outline.IsError, qt.IsTrue)
+		c.Assert(outline.Content[0].(*mcp.TextContent).Text, qt.Contains, want)
+		router.refuse = false
+
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
 		c.Assert(err, qt.IsNil)
 		details, texts := partialDetails(t, result)
@@ -157,6 +164,57 @@ func TestPartialAnswerDuringALongLoad(t *testing.T) {
 		c.Assert(details, qt.DeepEquals, partial{})
 		c.Assert(texts[0], qt.Not(qt.Contains), "PARTIAL")
 		c.Assert(router.asked.Load(), qt.Equals, int32(2))
+		closeClient()
+	})
+}
+
+// outlineRouter also answers go_symbol_source.
+type outlineRouter struct{ *sourceRouter }
+
+func (outlineRouter) SourceTools() []string { return []string{"go_symbol_source"} }
+
+func (r outlineRouter) SourceAnswer(ctx context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error) {
+	answer, err := r.sourceRouter.SourceAnswer(ctx, selection, tool, arguments)
+	answer.CanMiss, answer.Failed = "", strings.Contains(string(arguments), "absent")
+	return answer, err
+}
+
+// The declarations in a file need no loaded project. The answer is the same
+// before and after the load, and it is complete.
+func TestOutlineDoesNotWaitForTheLoad(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := outlineRouter{&sourceRouter{testRouter: &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(40 * time.Second)
+			return nil
+		}}}}
+		client, closeClient := partialClient(t, router)
+		start := time.Now()
+		call := func(arguments map[string]any) *mcp.CallToolResult {
+			t.Helper()
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_symbol_source", Arguments: arguments})
+			c.Assert(err, qt.IsNil)
+			return result
+		}
+		for range 2 {
+			begin := time.Now()
+			details, texts := partialDetails(t, call(map[string]any{"file": "a.go"}))
+			c.Assert(details, qt.DeepEquals, partial{})
+			c.Assert(texts, qt.DeepEquals, []string{`/a go_symbol_source {"file":"a.go"}`})
+			c.Assert(call(map[string]any{"file": "absent.go", "symbols": []string{}}).IsError, qt.IsTrue)
+			c.Assert(time.Since(begin), qt.Equals, time.Duration(0))
+			time.Sleep(time.Minute - time.Since(start))
+			synctest.Wait()
+		}
+		c.Assert(router.asked.Load(), qt.Equals, int32(4))
+
+		// The engine shows code by name and explains a call without a file.
+		call(map[string]any{"file": "a.go", "symbols": []string{"F"}})
+		call(map[string]any{})
+		c.Assert(router.asked.Load(), qt.Equals, int32(4))
+		router.refuse = true
+		c.Assert(call(map[string]any{"file": "a.go"}).IsError, qt.IsTrue)
 		closeClient()
 	})
 }

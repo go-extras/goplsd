@@ -233,6 +233,7 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_symbol_source", map[string]any{"symbols": []string{"TaggedMarker"}}, "func TaggedMarker()"},
+		{"go_symbol_source", map[string]any{"file": filepath.Dir(tagged)}, "5 func TaggedMarker()"},
 		{"go_package_api", map[string]any{"packagePaths": []string{"example.test/second/pkg"}}, "leaves out these files"},
 	} {
 		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})
@@ -257,6 +258,10 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 	}{
 		{"go_file_context", map[string]any{"file": "pkg/pkg.go"}, false, "example.test/second/pkg"},
 		{"go_file_context", map[string]any{"file": "pkg.go"}, true, "does not exist"},
+		{"go_symbol_source", map[string]any{"file": "pkg/pkg.go"}, false, "func AutomaticMarker()"},
+		{"go_symbol_source", map[string]any{"file": "pkg.go"}, true, "does not exist"},
+		{"go_symbol_source", map[string]any{"file": "../absent"}, true, "does not exist"},
+		{"go_symbol_source", map[string]any{"file": "go.mod"}, true, "is not a Go file"},
 		{"go_diagnostics", map[string]any{"files": []string{"pkg"}}, true, "is a directory"},
 		{"go_file_context", map[string]any{"file": "../pkg.go"}, true, "outside this Go project"},
 		{"go_package_api", map[string]any{"packagePaths": []string{"./pkg"}}, false, "func AutomaticMarker()"},

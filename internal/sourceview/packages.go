@@ -40,7 +40,7 @@ func (v *View) workspace(_ context.Context, arguments json.RawMessage) (Answer, 
 		Dir string `json:"dir"`
 	}
 	if err := json.Unmarshal(arguments, &params); err != nil || len(v.Modules) == 0 ||
-		params.Dir != "" && filepath.Clean(watch.ArgumentPath(v.Root, params.Dir)) != v.Root {
+		params.Dir != "" && v.path(params.Dir) != v.Root {
 		return Answer{}, ErrNoAnswer
 	}
 	var text strings.Builder
@@ -327,7 +327,7 @@ func (v *View) fileContext(ctx context.Context, arguments json.RawMessage) (Answ
 	if err := json.Unmarshal(arguments, &params); err != nil || params.File == "" {
 		return Answer{}, ErrNoAnswer
 	}
-	params.File = watch.ArgumentPath(v.Root, params.File)
+	params.File = v.path(params.File)
 	tree, err := v.files(ctx)
 	if err != nil {
 		return Answer{}, err

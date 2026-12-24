@@ -675,6 +675,11 @@ during a load, or `failure` if the project could not be loaded. There is no
 context metadata, because the answer does not belong to a loaded context. A call
 with `minSequence` always waits for the loaded project.
 
+A call of `go_symbol_source` [without
+`symbols`](ai-clients.md#list-what-a-file-or-a-package-declares) is different.
+It always comes from the saved files, before and after the load. It is not
+partial, does not wait, and has no context metadata.
+
 A partial answer covers the main modules of the workspace with the target and
 the build tags of the profile. It does not cover dependencies or the standard
 library. `go_search` finds names that contain the query, but not those that

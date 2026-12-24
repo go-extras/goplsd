@@ -67,7 +67,7 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	if errors.Is(err, sourceview.ErrNoAnswer) {
 		return bridge.SourceAnswer{}, failure(contract.CodeNotReady, err)
 	}
-	return bridge.SourceAnswer{Text: answer.Text, CanMiss: answer.CanMiss}, err
+	return bridge.SourceAnswer{Text: answer.Text, CanMiss: answer.CanMiss, Failed: answer.Failed}, err
 }
 
 func (s *Service) sourceView(resolved workspace.Context) (*sourceview.View, error) {

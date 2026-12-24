@@ -22,11 +22,17 @@ const PartialMetadataKey = "go-extras.github.io/goplsd/partial"
 // this long. Most projects with a cache are loaded by then.
 const partialWait = 5 * time.Second
 
+// outlineTool also lists the declarations of a file, if a call has no symbols.
+const outlineTool = "go_symbol_source"
+
 // SourceAnswer is an answer from the text of the source files.
 type SourceAnswer struct {
 	Text string
-	// CanMiss names what the complete answer can contain in addition.
+	// CanMiss names what the complete answer can contain in addition. It is
+	// empty if this is the complete answer.
 	CanMiss string
+	// Failed says that Text tells what is wrong with the call.
+	Failed bool
 }
 
 // SourceRouter answers some Go tools while a project is not loaded.
@@ -107,6 +113,11 @@ func (c *connection) sourceTools() []string {
 // tool has one. All other tools wait as before, and so does a call that needs
 // a minimum sequence: only a loaded project counts the changes that it has seen.
 func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
+	if asksForOutline(params) {
+		if result, err := c.outline(ctx, params); result != nil || err != nil {
+			return nil, result, err
+		}
+	}
 	if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
 		binding, err := c.workspaceBinding(ctx, params.Name, true)
 		if err == nil || ctx.Err() != nil {
@@ -118,6 +129,45 @@ func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallTool
 	}
 	binding, err := c.workspaceBinding(ctx, params.Name, false)
 	return binding, nil, err
+}
+
+// asksForOutline reports whether a call wants to know what a file or a package
+// declares. The engine does not know this form of the call.
+func asksForOutline(params *mcp.CallToolParamsRaw) bool {
+	var arguments struct {
+		Symbols []string `json:"symbols"`
+		File    string   `json:"file"`
+	}
+	return params.Name == outlineTool && json.Unmarshal(params.Arguments, &arguments) == nil && len(arguments.Symbols) == 0 && arguments.File != ""
+}
+
+// outline answers such a call. The saved files have the complete answer, so it
+// does not matter whether the project is loaded. The result is nil if there is
+// no project.
+func (c *connection) outline(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolResult, error) {
+	source, ok := c.router.(SourceRouter)
+	if !ok {
+		return nil, nil
+	}
+	if err := c.awaitTarget(ctx); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	target, selected := c.target, c.err == nil && c.target.selected()
+	c.mu.Unlock()
+	if !selected {
+		return nil, nil
+	}
+	reading, cancel := context.WithTimeout(ctx, patience(ctx))
+	defer cancel()
+	answer, err := source.SourceAnswer(reading, target, params.Name, params.Arguments)
+	if err != nil {
+		if blocked := c.blockedAccess(ctx); blocked != nil {
+			return nil, blocked
+		}
+		return nil, err
+	}
+	return &mcp.CallToolResult{IsError: answer.Failed, Content: []mcp.Content{&mcp.TextContent{Text: answer.Text}}}, nil
 }
 
 // sourceResult returns nil if the source files do not answer the call. The

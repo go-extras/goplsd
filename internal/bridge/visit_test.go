@@ -622,7 +622,7 @@ func TestFileThatIsNoGoFileIsRefusedAtOnce(t *testing.T) {
 	defer closeAll()
 	for _, tool := range fileTools {
 		c.Assert(answer(t, client, tool, map[string]any{"file": filepath.Join(roots[1], "go.mod")}), qt.Contains, "is not one")
-		c.Assert(answer(t, client, tool, map[string]any{"file": roots[1]}), qt.Contains, "is a directory")
+		c.Assert(answer(t, client, tool, map[string]any{"file": roots[1], "symbols": []string{"F"}}), qt.Contains, "is a directory")
 	}
 	c.Assert(router.loads, qt.HasLen, 0)
 	c.Assert(router.lookups, qt.HasLen, 0)
@@ -638,6 +638,8 @@ func TestToolsTakeADir(t *testing.T) {
 		switch tool.Name {
 		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source":
 			c.Check(string(data), qt.Contains, "(default: /main)", qt.Commentf("%s", tool.Name))
+			c.Check(strings.Contains(string(data), `"required"`), qt.Equals, tool.Name != "go_diagnostics" && tool.Name != "go_symbol_source", qt.Commentf("%s", tool.Name))
+			c.Check(strings.Contains(tool.Description, "Without symbols, it lists"), qt.Equals, tool.Name == "go_symbol_source")
 		default:
 			c.Check(string(data), qt.Not(qt.Contains), "/main", qt.Commentf("%s", tool.Name))
 		}
@@ -646,6 +648,7 @@ func TestToolsTakeADir(t *testing.T) {
 	data, err := json.Marshal(nativeTools())
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Not(qt.Contains), "/main")
+	c.Assert(string(data), qt.Not(qt.Contains), "Without symbols")
 }
 
 // Another project behaves like the first one while it loads or cannot load.

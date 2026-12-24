@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -59,7 +60,8 @@ type View struct {
 // contain in addition. It is a fixed text without any content of the project.
 type Answer struct {
 	Text    string
-	CanMiss string
+	CanMiss string // empty for a complete answer
+	Failed  bool   // Text tells what is wrong with the call.
 }
 
 type question func(*View, context.Context, json.RawMessage) (Answer, error)
@@ -102,7 +104,7 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 	case said.unknown():
 		var params callArguments
 		if json.Unmarshal(arguments, &params) == nil {
-			params.resolve(v.Root)
+			params.resolve(v)
 			answer.Text += v.otherModules(ctx, v.withImports(ctx, missingIn(tool, params, said), params))
 		}
 	}
@@ -154,12 +156,16 @@ func (s *sources) canMiss(text string) string {
 }
 
 func (v *View) files(ctx context.Context) (*sources, error) {
+	tree, err := watch.ListGoFiles(ctx, v.options())
+	return &sources{GoTree: tree, large: make(map[string]bool)}, err
+}
+
+func (v *View) options() watch.Options {
 	options := watch.Options{FilterRoot: cmp.Or(v.filterRoot, v.Root), Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
 	for _, module := range v.Modules {
 		options.Roots = append(options.Roots, module.Directory)
 	}
-	tree, err := watch.ListGoFiles(ctx, options)
-	return &sources{GoTree: tree, large: make(map[string]bool)}, err
+	return options
 }
 
 // importPath returns the path of the package in a directory of the workspace.
@@ -178,7 +184,17 @@ func (v *View) importPath(directory string) (string, bool) {
 // argument returns the directory that an argument in place of an import path
 // names, such as "./store".
 func (v *View) argument(value string) string {
-	return filepath.Clean(watch.ArgumentPath(v.Root, filepath.FromSlash(value)))
+	return v.path(filepath.FromSlash(value))
+}
+
+// path returns the path that an argument names, without symbolic links, like
+// the paths of the workspace.
+func (v *View) path(value string) string {
+	named := filepath.Clean(watch.ArgumentPath(v.Root, value))
+	if canonical, err := project.CanonicalPath(named); err == nil {
+		return canonical
+	}
+	return named
 }
 
 // relativePaths explains the paths from short and position.

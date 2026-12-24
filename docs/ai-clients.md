@@ -346,10 +346,10 @@ If your client does not show this text, or an agent still searches Go code with
 
 ```markdown
 For Go code, use the goplsd tools instead of grep: go_search finds a
-declaration, go_symbol_source shows the code of functions and types by name,
-go_symbol_references all uses of a symbol, go_call_hierarchy the callers and the
-way from main, go_package_api the API of a package, and go_diagnostics the
-errors after an edit.
+declaration, go_symbol_source shows the code of functions and types by name or
+lists what a file or a package declares, go_symbol_references all uses of a
+symbol, go_call_hierarchy the callers and the way from main, go_package_api the
+API of a package, and go_diagnostics the errors after an edit.
 ```
 
 ## Read code by name
@@ -381,6 +381,36 @@ lines is cut, and an answer has at most 60 KB. Both cases are marked.
 The tool also finds declarations in imported packages, such as
 `http.Client.Do`. It answers while the project is still loading, and for files
 that the build leaves out.
+
+### List what a file or a package declares
+
+Without `symbols`, the tool lists the declarations of a file or of all files in
+the directory of a package, with their signatures and lines:
+
+```json
+{"name": "go_symbol_source", "arguments": {"file": "/home/me/project/internal/safefs"}}
+```
+
+```text
+Paths are relative to /home/me/project
+
+internal/safefs/flags_unix.go (package safefs)
+	10 const nonblockingReadFlag = syscall.O_NONBLOCK
+	12 func retainRoot(root *os.Root) (*os.Root, error)
+
+internal/safefs/flags_windows.go (package safefs), not in the build for darwin/arm64, selected with GOOS=windows
+	8-10 const nonblockingReadFlag = 0
+	12-25 func retainRoot(original *os.Root) (*os.Root, error)
+
+internal/safefs/read_test.go (package safefs)
+	16-25 func rootFixture(t *testing.T) (string, *os.Root)
+```
+
+The lines include the comment of a declaration. Tests come last. This answer
+does not wait for the project to load and is complete before that, because it
+needs no types. It covers the saved files of the project's own packages. For a
+dependency, use `go_package_api`. A long answer shows about 400 declarations and
+counts those of the other files.
 
 ## Follow a call chain
 

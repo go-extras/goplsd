@@ -11,6 +11,42 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
+// One directory has the same files as in the whole list. The limit does not
+// count the others.
+func TestListPackageFiles(t *testing.T) {
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	writeTree(t, root,
+		"go.mod", "main.go", "pkg/a.go", "pkg/a_test.go", "pkg/notes.md", "pkg/_draft.go", "pkg/sub/b.go", "pkgs/c.go",
+		"testdata/a.go", "nested/go.mod", "nested/a.go", "member/go.mod", "member/b.go", "hidden/a.go", "excluded/a.go")
+	options := Options{Roots: []string{root, filepath.Join(root, "member")}, FilterRoot: root, Filters: []string{"-hidden"},
+		ExcludedRoots: []string{filepath.Join(root, "excluded")}, MaxFiles: 2}
+	for directory, want := range map[string][]string{
+		".":        {"main.go"},
+		"pkg":      {"pkg/a.go", "pkg/a_test.go"},
+		"pkg/sub":  {"pkg/sub/b.go"},
+		"member":   {"member/b.go"},
+		"nested":   nil,
+		"testdata": nil,
+		"hidden":   nil,
+		"excluded": nil,
+		"absent":   nil,
+		"..":       nil,
+	} {
+		tree, err := ListPackageFiles(t.Context(), options, filepath.Join(root, directory))
+		c.Assert(err, qt.IsNil)
+		var names []string
+		for _, file := range tree.Files {
+			name, err := filepath.Rel(root, file.Path)
+			c.Assert(err, qt.IsNil)
+			names = append(names, filepath.ToSlash(name))
+		}
+		c.Check(names, qt.DeepEquals, want, qt.Commentf("%s", directory))
+		c.Assert(tree.Close(), qt.IsNil)
+	}
+}
+
 func TestListGoFilesFollowsTheGoCommand(t *testing.T) {
 	c := qt.New(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
