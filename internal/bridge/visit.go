@@ -27,11 +27,11 @@ const (
 	maxVisits = 8
 )
 
-// dirTools have no argument that always names a file. On a resilient
-// connection they take a dir. The engine does not know it.
-var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy"}
+// dirTools can be called without a file. On a resilient connection they take a
+// dir. The engine does not know it.
+var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references"}
 
-// fileTools answer only for a Go file.
+// fileTools take one file, and it must be a Go file.
 var fileTools = []string{"go_file_context", "go_symbol_references", "go_rename_symbol"}
 
 // visit is another registered project or Git worktree that a call of this
@@ -442,7 +442,7 @@ func withPath(tools []*mcp.Tool) []*mcp.Tool {
 	})
 }
 
-// withDir adds the argument dir to the tools that have no file. A client that
+// withDir adds the argument dir to the tools that work without a file. A client that
 // starts in one checkout learns here how to ask about another.
 func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
 	description := "absolute path of a directory in another registered project or Git worktree to ask about"

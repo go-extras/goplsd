@@ -180,6 +180,7 @@ func TestDirSelectsAProject(t *testing.T) {
 		// The engine never sees this argument.
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": roots[1]}), qt.Equals, `other {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": roots[0]}), qt.Equals, `main {"query":"x"}`)
+		c.Check(answer(t, client, "go_symbol_references", map[string]any{"symbol": "T.M", "dir": roots[1]}), qt.Equals, `other {"symbol":"T.M"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": ""}), qt.Equals, `main {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": "pkg"}), qt.Contains, "absolute path")
 		// A relative path belongs to the project of dir.
@@ -446,7 +447,7 @@ func TestToolsTakeADir(t *testing.T) {
 		data, err := json.Marshal(tool.InputSchema)
 		c.Assert(err, qt.IsNil)
 		switch tool.Name {
-		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy":
+		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references":
 			c.Check(string(data), qt.Contains, "(default: /main)", qt.Commentf("%s", tool.Name))
 		default:
 			c.Check(string(data), qt.Not(qt.Contains), "/main", qt.Commentf("%s", tool.Name))
