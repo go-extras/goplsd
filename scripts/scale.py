@@ -432,12 +432,16 @@ def trace_records(log, origin):
                "bytes": int(count), "entries": int(entries)}
 
 
+class StartupError(RuntimeError):
+    """A service exited before it accepted connections."""
+
+
 def wait_for_socket(path, proc, timeout):
     deadline = time.monotonic() + timeout
     ready = path.exists if os.name == "nt" else path.is_socket
     while not ready():
         if proc.poll() is not None:
-            raise RuntimeError("daemon exited before binding its socket")
+            raise StartupError("daemon exited before binding its socket")
         if time.monotonic() >= deadline:
             raise TimeoutError("daemon socket deadline")
         time.sleep(.01)
