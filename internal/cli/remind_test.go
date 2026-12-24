@@ -82,6 +82,17 @@ func TestRemindCodex(t *testing.T) {
 	c.Assert(answer["hookSpecificOutput"]["additionalContext"], qt.Contains, `go_symbol_source {"symbols":["NewLease"],"dir":`+string(dir)+"}")
 }
 
+func TestRemindHelp(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	for _, argument := range []string{"-h", "--help", "help"} {
+		code, stdout, stderr := remind(c, "no call", argument)
+		c.Assert(code, qt.Equals, 0)
+		c.Assert(stdout, qt.Contains, "Usage: goplsd remind\n")
+		c.Assert(stderr, qt.Equals, "")
+	}
+}
+
 // Claude Code blocks the tool call if a hook exits with 2.
 func TestRemindNeverBlocks(t *testing.T) {
 	t.Parallel()

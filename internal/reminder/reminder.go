@@ -182,6 +182,10 @@ func remind(ctx context.Context, c call, started string) string {
 	}
 	for _, l := range lookups {
 		if arguments := l.arguments(started); arguments != "" {
+			if l.tool == searchTool {
+				// The pattern can also match a parameter or a result.
+				return "goplsd finds declarations by a part of their name: " + l.tool + " " + arguments + "."
+			}
 			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
 		}
 	}

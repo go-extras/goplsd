@@ -10,6 +10,7 @@ class QuickStartTests(unittest.TestCase):
         host = quickstart_check.for_host(script, "linux_arm64")
         self.assertIn(" t=linux_arm64\n", host)
         self.assertIn("goplsd daemon start\n", host)
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"\n', host)
         local = quickstart_check.for_host(script, "linux_arm64", quickstart_check.ROOT)
         self.assertNotIn("https://", local)
         self.assertEqual(local.count(quickstart_check.ROOT.as_uri()), 2)

@@ -697,7 +697,10 @@ module names and configuration files out of public reports.
 
 ## Roll back
 
-Restore the backed-up entry, usually `gopls` with `["mcp"]`, and reconnect.
+Disable the plugin if you installed it, with
+`claude plugin disable goplsd@goplsd` or `codex plugin remove goplsd@goplsd`.
+Restore the backed-up entry, usually `gopls` with `["mcp"]`, and start a new
+session. Its list of tools must not have those of goplsd any more.
 Check `go_workspace` again. Leave the service running for other users of
 that installation. If no other sessions need it, follow [stop and removal](install.md#stop-and-removal).
 Restoring a client configuration leaves registrations and the Go module

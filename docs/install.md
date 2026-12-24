@@ -124,10 +124,13 @@ satisfy the repository's documented toolchain requirements.
 ## Linux and macOS quickstart
 
 Put `goplsd` in a directory of your `PATH`, so that editors and agents find it.
-Then install and start the service with the Go SDK that it has to use:
+If `~/.local/bin` is not in the `PATH` yet, add the second line to the profile of
+your shell as well. Then install and start the service with the Go SDK that it
+has to use:
 
 ```sh
-cp "$HOME/goplsd-$version/bin/goplsd" ~/.local/bin/
+mkdir -p ~/.local/bin && cp "$HOME/goplsd-$version/bin/goplsd" ~/.local/bin/
+export PATH="$HOME/.local/bin:$PATH"
 goplsd daemon install --go "$(go env GOROOT)/bin/go" --login
 goplsd daemon start
 goplsd daemon doctor --json
@@ -198,6 +201,17 @@ Go SDK path and the extracted `.exe` filenames:
 & 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon start
 & 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon doctor --json
 ```
+
+Agents and editors start `goplsd` by its name. Add the directory to the `Path` of
+your user, and restart the terminal and the agent:
+
+```powershell
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+[Environment]::SetEnvironmentVariable('Path', "C:\Tools\goplsd-v0.2.0\bin;$path", 'User')
+```
+
+In a new terminal, `(Get-Command goplsd).Source` has to name this directory.
+After an update from another directory, change the entry.
 
 The optional login job is an inspectable Task Scheduler task using the current
 user SID, `InteractiveToken` and `LeastPrivilege`. It stores no password, runs

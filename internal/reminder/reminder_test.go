@@ -80,6 +80,10 @@ func runFrom(c *qt.C, project, marks, session, cwd, tool string, input toolInput
 	c.Assert(decoder.Decode(&answer), qt.IsNil)
 	c.Assert(answer.Output, qt.HasLen, 2) // in particular no permissionDecision
 	c.Assert(answer.Output["hookEventName"], qt.Equals, "PreToolUse")
+	if text, found := strings.CutPrefix(answer.Output["additionalContext"], "goplsd finds declarations by a part of their name: "); found {
+		c.Assert(text, qt.Matches, `go_search .*\.`)
+		return strings.TrimSuffix(text, ".")
+	}
 	text, found := strings.CutPrefix(answer.Output["additionalContext"], "goplsd can answer this without a text search: ")
 	c.Assert(found, qt.IsTrue)
 	text, found = strings.CutSuffix(text, ". It knows types, scopes and build tags.")
@@ -111,6 +115,9 @@ func TestShellCommands(t *testing.T) {
 		{"part of a function name", `rg -n 'func .*Lease|func.*[Pp]ool' lease`, ""},
 		{"parts of function names", `rg -n '^func .*Lease|func \(.*Release|func \(p \*Pool\[T\]\) Take\(' lease`, find + `{"query":"Lease|Release|Pool.Take"}`},
 		{"part of a function name with a basic pattern", `grep -rn 'func .*Lease.*' .`, find + `{"query":"Lease"}`},
+		{"part of a function name in all Go files", `rg -n 'func .*Lease' -g '*.go'`, find + `{"query":"Lease"}`},
+		{"part of a function name in some files", `rg -n 'func .*Lease' -g '*_test.go'`, ""},
+		{"part of a function name without some files", `rg -n 'func .*Lease' -g '!vendor/**'`, ""},
 		{"part of a function name in a file", `rg -n 'func .*Lease' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
 		{"part of a function name and a use", `rg -n 'func .*Lease|NewLease\(' lease -g '*.go'`, ""},
 		{"a text that looks like a pattern", `grep -rnF 'func .*Lease' .`, ""},

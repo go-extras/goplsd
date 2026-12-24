@@ -663,6 +663,9 @@ class ServiceStartTests(unittest.TestCase):
             with self.assertRaisesRegex(scale.StartupError, "before binding its socket: goplsd: refused <directory>/run, absent$"):
                 self.start(Path(work).resolve(), 'test -e "$3" && state=present || state=absent\n'
                            'echo first >&2; echo "goplsd: refused $3, $state" >&2; exit 1\n')
+            for path in ("/opt/some sdk/bin/go", "C:\\Program Files\\Go\\go"):
+                with self.assertRaisesRegex(scale.StartupError, "goplsd: <path>/go: not found, see a/b/c$"):
+                    self.start(Path(work).resolve(), f"echo 'goplsd: {path}: not found, see a/b/c' >&2; exit 1\n")
             with self.assertRaisesRegex(scale.StartupError, "before binding its socket$"):
                 self.start(Path(work).resolve(), "exit 1\n")
 
