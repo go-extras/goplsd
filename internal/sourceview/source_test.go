@@ -194,6 +194,33 @@ func TestSourceListsKeepTheLimits(t *testing.T) {
 	c.Check(strings.Count(text, "Some lists are left out, because the answer is long."), qt.Equals, 1)
 }
 
+func TestSourceListsOfOtherBuildsKeepTheLimit(t *testing.T) {
+	c := qt.New(t)
+	files := map[string]string{"go.mod": "module example.com/app\n"}
+	names := make([]string, 0, 20)
+	for i := range 20 {
+		names = append(names, fmt.Sprintf("Name%d", i))
+	}
+	declarations := "func " + strings.Join(names, "() {}\nfunc ") + "() {}\n"
+	for i := range 40 {
+		pkg := fmt.Sprintf("p%s%d", strings.Repeat("x", 100), i)
+		files[pkg+"/a_windows.go"] = "package " + pkg + "\n\n" + declarations
+	}
+	view, root := newView(t, files)
+	tree := &savedTree{t: t}
+	tree.scan(root)
+	leftOut, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	arguments, err := json.Marshal(map[string]any{"symbols": names})
+	c.Assert(err, qt.IsNil)
+	got, err := leftOut.Supplement(t.Context(), tree.read, "go_symbol_source", arguments, sourceview.Outcome{})
+	c.Assert(err, qt.IsNil)
+	c.Check(len(got.Text) < 61<<10, qt.IsTrue, qt.Commentf("%d", len(got.Text)))
+	c.Check(got.Text, qt.Contains, ".Name0 (function)")
+	c.Check(got.Text, qt.Not(qt.Contains), ".Name19 (function)")
+	c.Check(strings.Count(got.Text, "Some lists are left out, because the answer is long."), qt.Equals, 1)
+}
+
 func TestSourceOfATypeInAnotherBuild(t *testing.T) {
 	c := qt.New(t)
 	view, root := newView(t, map[string]string{

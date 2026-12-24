@@ -26,7 +26,7 @@ const (
 	maxSameName      = 3        // declarations of one name with their code
 	maxSourceLines   = 400      // of one declaration
 	maxGroupLines    = 60       // of constants or variables that stay together
-	maxSourceBytes   = 60 << 10 // of an answer
+	maxSourceBytes   = 60 << 10 // of all code and lists in an answer. Notes come on top.
 	maxSourceMethods = 100      // of one type, with their lines
 )
 
@@ -194,36 +194,48 @@ type sourceText struct {
 	text    strings.Builder
 	shown   map[string]bool // the positions of declarations
 	methods map[string]bool // those of types whose methods are listed, too
-	full    bool
+	size    int             // of the code and the lists so far
+	full    bool            // A list was left out.
 }
 
 func newSourceText(view *View) sourceText {
 	return sourceText{view: view, shown: make(map[string]bool), methods: make(map[string]bool)}
 }
 
-// add writes a list unless the answer is too long for it.
-func (s *sourceText) add(list string) {
-	switch {
-	case s.text.Len()+len(list) <= maxSourceBytes:
-		s.text.WriteString(list)
-	case !s.full:
-		s.full = true
-		s.text.WriteString("Some lists are left out, because the answer is long. Ask for fewer names in one call.\n\n")
+// fits reports whether the answer has room for code or a list, and takes it.
+func (s *sourceText) fits(part string) bool {
+	if s.size+len(part) > maxSourceBytes {
+		return false
 	}
+	s.size += len(part)
+	return true
+}
+
+// list returns a list if the answer has room for it. It returns a note instead
+// of the first one that is left out.
+func (s *sourceText) list(list string) string {
+	if s.fits(list) {
+		return list
+	}
+	if s.full {
+		return ""
+	}
+	s.full = true
+	return "Some lists are left out, because the answer is long. Ask for fewer names in one call.\n\n"
 }
 
 // symbol writes the declarations that a name means.
 func (s *sourceText) symbol(name string, found []place, file string, methods func(place) string) {
 	meant, others := best(found, file)
 	if len(meant) > maxSameName {
-		s.add(fmt.Sprintf("%s is ambiguous. Qualify it with the package path and the type:\n%s\n", name, s.view.placeList(meant, nil)))
+		s.text.WriteString(s.list(fmt.Sprintf("%s is ambiguous. Qualify it with the package path and the type:\n%s\n", name, s.view.placeList(meant, nil))))
 		return
 	}
 	for _, p := range meant {
 		s.code(p, "", methods)
 	}
 	if len(others) != 0 {
-		s.add(fmt.Sprintf("Other symbols have the name %s:\n%s\n", name, s.view.placeList(others, nil)))
+		s.text.WriteString(s.list(fmt.Sprintf("Other symbols have the name %s:\n%s\n", name, s.view.placeList(others, nil))))
 	}
 }
 
@@ -244,7 +256,7 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 	if s.shown[position] {
 		// The code was an answer about a field of the type.
 		if list != "" {
-			s.add(position + note + "\n" + list + "\n")
+			s.text.WriteString(s.list(position + note + "\n" + list + "\n"))
 		}
 		return
 	}
@@ -260,16 +272,15 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 		lines = lines[:maxSourceLines]
 	}
 	code := bytes.Join(lines, nil)
-	if s.text.Len()+len(code) > maxSourceBytes {
-		fmt.Fprintf(&s.text, "%s%s\nLeft out, because the answer is long. Ask for it in another call.\n\n", position, note)
-		return
-	}
 	if !bytes.HasSuffix(code, []byte("\n")) {
 		code = append(code, '\n')
 	}
-	fmt.Fprintf(&s.text, "%s%s\n```go\n%s```\n%s", position, note, code, cut)
-	s.add(list)
-	s.text.WriteString("\n")
+	block := fmt.Sprintf("%s%s\n```go\n%s```\n%s", position, note, code, cut)
+	if !s.fits(block) {
+		fmt.Fprintf(&s.text, "%s%s\nLeft out, because the answer is long. Ask for it in another call.\n\n", position, note)
+		return
+	}
+	s.text.WriteString(block + s.list(list) + "\n")
 }
 
 func (f *sourceFile) line(at token.Pos) int { return f.set.PositionFor(at, false).Line }
@@ -422,7 +433,7 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 			}
 			meant = meant[min(len(meant), maxSameName):]
 		}
-		variants.WriteString(l.view.placeList(meant, l.selection))
+		variants.WriteString(out.list(l.view.placeList(meant, l.selection)))
 	}
 	text := ""
 	if out.text.Len() != 0 {
