@@ -289,6 +289,8 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
 	}
 	const search = "mcp__goplsd__go_search"
+	elsewhere, err := json.Marshal(in("somewhere/a.go")) // Windows needs a drive in an absolute path.
+	c.Assert(err, qt.IsNil)
 	for _, test := range []struct{ name, started, shell, tool, arguments, want string }{
 		{"same directory", "app", "app", search, `{}`, ""},
 		{"same module", "app", "app/lease", search, `{}`, ""},
@@ -326,10 +328,11 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 			if started != "" {
 				started = in(started)
 			}
+			arguments := strings.ReplaceAll(test.arguments, `"/somewhere/a.go"`, string(elsewhere))
 			marks := c.TempDir()
 			for range 2 { // There is no pause.
 				var out strings.Builder
-				err := reminder.Run(c.Context(), strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"one","cwd":`+string(shell)+`,"tool_name":"`+test.tool+`","tool_input":`+test.arguments+`}`), &out, reminder.Session{Project: started, Marks: marks, Now: time.Now()})
+				err := reminder.Run(c.Context(), strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"one","cwd":`+string(shell)+`,"tool_name":"`+test.tool+`","tool_input":`+arguments+`}`), &out, reminder.Session{Project: started, Marks: marks, Now: time.Now()})
 				c.Assert(err, qt.IsNil)
 				if test.want == "" {
 					c.Assert(out.String(), qt.Equals, "")
