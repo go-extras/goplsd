@@ -627,6 +627,9 @@ func TestFileThatIsNoGoFileIsRefusedAtOnce(t *testing.T) {
 	c.Assert(router.loads, qt.HasLen, 0)
 	c.Assert(router.lookups, qt.HasLen, 0)
 	c.Assert(answer(t, client, "go_search", map[string]any{"query": "x"}), qt.Contains, "set dir to a directory of a registered project")
+	// Without symbols, a directory stands for its package.
+	c.Assert(answer(t, client, "go_symbol_source", map[string]any{"file": roots[1]}), qt.Not(qt.Contains), "is a directory")
+	c.Assert(router.lookups, qt.HasLen, 1)
 }
 
 func TestToolsTakeADir(t *testing.T) {
