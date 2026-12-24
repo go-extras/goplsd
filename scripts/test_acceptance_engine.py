@@ -476,7 +476,9 @@ class EngineSuiteTests(unittest.TestCase):
         from contextlib import nullcontext
 
         root = Path("/fixture")
-        env = {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": "-mod=readonly"}
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": "-mod=readonly", "HOME": home.name}
         candidate = SimpleNamespace(broker=root / "broker", frontend="indexed", engine=True, timeout=1,
                                     candidate_sha256="c" * 64, engine_checks=[])
         daemon = SimpleNamespace(args=[candidate.broker, "serve", "--engine", "--share-packages"], pid=123)
