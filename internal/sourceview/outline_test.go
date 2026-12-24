@@ -181,7 +181,7 @@ func TestLongOutline(t *testing.T) {
 	})
 	answer := outline(t, view, "big")
 	c.Check(answer.Text, qt.Contains, "\t400 func F398()\n\nThe answer is long, so these files are only counted. Ask for one of them:\n"+
-		"\tbig/b.go (package big): 2 declarations\n\tbig/c.go (package big): 1 declarations\n")
+		"\tbig/b.go (package big): 2 declarations\n\tbig/c.go (package big): 1 declaration\n")
 	c.Check(outline(t, view, "one").Text, qt.Contains, "\t401 func F399()\n\t... and 2 more declarations from line 402 on\n")
 	answer = outline(t, view, "long")
 	c.Check(len(answer.Text) > 39<<10 && len(answer.Text) < 41<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))

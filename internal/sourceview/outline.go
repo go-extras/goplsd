@@ -225,7 +225,7 @@ func writeOutlines(outlines []fileOutline) string {
 			length += len(line)
 		}
 		if i > 0 && (len(outline.lines) > left || length > size) {
-			counted = append(counted, fmt.Sprintf("%s: %d declarations", outline.title, len(outline.lines)))
+			counted = append(counted, fmt.Sprintf("%s: %s", outline.title, declarationCount(len(outline.lines), "")))
 			left = 0 // Keep the order of the files.
 			continue
 		}
@@ -235,7 +235,7 @@ func writeOutlines(outlines []fileOutline) string {
 		text.WriteString(outline.title + "\n")
 		for n, line := range outline.lines {
 			if left == 0 || len(line) > size {
-				fmt.Fprintf(&text, "\t... and %d more declarations from line %d on\n", len(outline.lines)-n, outline.starts[n])
+				fmt.Fprintf(&text, "\t... and %s from line %d on\n", declarationCount(len(outline.lines)-n, "more "), outline.starts[n])
 				left = 0
 				break
 			}
@@ -252,6 +252,13 @@ func writeOutlines(outlines []fileOutline) string {
 		text.WriteString(indented(counted))
 	}
 	return text.String()
+}
+
+func declarationCount(count int, more string) string {
+	if count == 1 {
+		return "1 " + more + "declaration"
+	}
+	return fmt.Sprintf("%d %sdeclarations", count, more)
 }
 
 func indented(entries []string) string {

@@ -74,7 +74,9 @@ func TestLoadThatWaitsForAccess(t *testing.T) {
 		outline, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_symbol_source", Arguments: map[string]any{"file": "a.go"}})
 		c.Assert(err, qt.IsNil)
 		c.Assert(outline.IsError, qt.IsTrue)
-		c.Assert(outline.Content[0].(*mcp.TextContent).Text, qt.Contains, want)
+		reason, err := json.Marshal(outline.Content)
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(reason), qt.Contains, want)
 		router.refuse = false
 
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
