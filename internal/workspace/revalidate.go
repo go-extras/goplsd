@@ -218,6 +218,10 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if selected == nil || !selected.Available || selected.ID != previous.Checkout.ID || selected.Generation != previous.Checkout.Generation {
 		return false
 	}
+	// A context with evidence has no permitted edit roots.
+	if !slices.Equal(previous.EditRoots, []string{ownRepository(selected.Root, root, previous.Modules)}) {
+		return false
+	}
 	var filters []string
 	if raw := previous.Profile.Settings["directoryFilters"]; raw != nil {
 		if err := json.Unmarshal(raw, &filters); err != nil {

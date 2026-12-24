@@ -1001,7 +1001,8 @@ unless `permittedEditRoots` explicitly grants an appropriate subdirectory of
 that already-resolved dependency. The same holds for a module of another Git
 repository inside the checkout, such as a clone or a submodule that a `replace`
 directive selects. A repository that contains a main module, for example through
-`use` in `go.work`, belongs to the project and can be edited. An out-of-scope
+`use` in `go.work`, belongs to the project and can be edited. A session in such
+a repository edits only that one, not the checkout around it. An out-of-scope
 proposal is rejected as a whole.
 
 The qualified mutation audit denies `go_vulncheck`: it starts a separate process

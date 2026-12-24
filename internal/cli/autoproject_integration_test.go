@@ -127,6 +127,9 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		"clone/.git/HEAD":    "",
 		"clone/go.mod":       "module example.test/clone\n\ngo 1.26.11\n",
 		"clone/clone.go":     "package clone\n\nfunc InClone() {}\n",
+		"fork/.git/HEAD":     "",
+		"fork/go.mod":        "module example.test/fork\n\ngo 1.26.11\n\nrequire example.test/lint v0.0.0\n\nreplace example.test/lint => ../tools/lint\n",
+		"fork/fork.go":       "package fork\n\nimport \"example.test/lint\"\n\nfunc InFork() { lint.InLint() }\n",
 		"tools/lint/go.mod":  "module example.test/lint\n\ngo 1.26.11\n",
 		"tools/lint/lint.go": "package lint\n\nfunc InLint() {}\n",
 	}
@@ -188,13 +191,27 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		launcher.wait(t)
 	}
 
-	// With go.work, the clone is a part of the project.
+	// A session in a repository inside the checkout does not edit the checkout.
 	checkout := filepath.Join(home, "several-app")
+	fork := filepath.Join(checkout, "fork")
+	t.Chdir(fork)
+	inside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	forked := inside.connect(t, ctx)
+	text, failed := rename(forked, filepath.Join(fork, "fork.go"), "lint.InLint")
+	c.Check(failed, qt.IsTrue)
+	c.Check(text, qt.Contains, "outside this Go project")
+	text, failed = rename(forked, filepath.Join(fork, "fork.go"), "InFork")
+	c.Check(failed, qt.IsFalse, qt.Commentf("%s", text))
+	c.Check(text, qt.Contains, "+func Renamed() { lint.InLint() }")
+	c.Assert(forked.Close(), qt.IsNil)
+	inside.wait(t)
+
+	// With go.work, the clone is a part of the project.
 	c.Assert(os.WriteFile(filepath.Join(checkout, "go.work"), []byte("go 1.26.11\n\nuse (\n\t./app\n\t./clone\n)\n"), 0o600), qt.IsNil)
 	t.Chdir(checkout)
 	launcher := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	client := launcher.connect(t, ctx)
-	text, failed := rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
+	text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
 	c.Check(failed, qt.IsFalse, qt.Commentf("%s", text))
 	c.Check(text, qt.Contains, "+func Renamed() {}")
 	c.Assert(client.Close(), qt.IsNil)
