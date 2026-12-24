@@ -983,8 +983,8 @@ session identity check. Ordinary calls retain their request deadlines.
 context and the leases after navigation. The `TestEditorInitialized`
 tests cover a slow initial load and exhaustion of the original budget.
 
-The cold semantic checks of both cgo profiles on macOS arm64 give
-hybrid, LSP and native MCP requests up to the client's existing timeout,
+The cold semantic checks of both cgo profiles on Linux amd64 and macOS
+arm64 give hybrid, LSP and native MCP requests up to the client's existing timeout,
 capped at 120 seconds. Building KZG from source in an empty private
 cache can take longer than the 30-second service default, even with
 the separate private gopls process. The replay records this override
