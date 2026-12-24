@@ -268,6 +268,8 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_symbol_references", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker"}, false, "declaration: func AutomaticMarker()"},
 		{"go_symbol_references", map[string]any{"symbol": "AutomaticMarker"}, false, "declaration: func AutomaticMarker()"},
 		{"go_symbol_references", map[string]any{"symbol": "Missing"}, true, "no symbol Missing"},
+		{"go_symbol_references", map[string]any{"symbol": "MarkerAuto"}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
+		{"go_symbol_source", map[string]any{"symbols": []string{"automatic"}}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
 		{"go_symbol_references", map[string]any{"symbol": "Missing|AutomaticMarker"}, false, `go_search finds similar names\nAutomaticMarker: References: `},
 		{"go_rename_symbol", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker", "new_name": "Renamed"}, true, "the name of this symbol is"},
 		{"go_vulncheck", map[string]any{}, true, "Run `govulncheck ./...` in a shell"},

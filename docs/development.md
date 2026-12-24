@@ -77,6 +77,8 @@ requests that change files.
 command and names the MCP call for it. Its parser knows only the usual forms.
 An unknown one must give no reminder, never a wrong one. The hook command ends
 with `|| true`, because Claude Code blocks a tool call if a hook exits with 2.
+Codex runs the same plugin. Its hook gets the shell commands inside of `exec`
+as calls of `Bash`, with the directory of the command in `cwd`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
 public module preparation runs in a temporary module before the project is

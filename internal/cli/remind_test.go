@@ -50,6 +50,37 @@ func TestRemind(t *testing.T) {
 	c.Assert(stdout, qt.Contains, `\"symbols\":[\"NewLease\"],\"dir\":`)
 }
 
+// The call as Codex 0.179.0 describes it. Codex has no variable for the
+// directory of the session, so the reminder always names one.
+func TestRemindCodex(t *testing.T) {
+	c := qt.New(t)
+	home := c.TempDir()
+	for _, name := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		c.Setenv(name, home)
+	}
+	c.Setenv("CLAUDE_PROJECT_DIR", "")
+	project := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/app\n"), 0o600), qt.IsNil)
+	call, err := json.Marshal(map[string]any{
+		"session_id": "01a2a9b0-715b-7ce0-bdef-2babd14743dd", "turn_id": "turn", "transcript_path": nil, "cwd": project,
+		"hook_event_name": "PreToolUse", "model": "gpt", "permission_mode": "default",
+		"tool_name": "Bash", "tool_input": map[string]string{"command": "rg -n 'func NewLease' ."}, "tool_use_id": "exec-1",
+	})
+	c.Assert(err, qt.IsNil)
+	code, stdout, stderr := remind(c, string(call))
+	c.Assert(code, qt.Equals, 0)
+	c.Assert(stderr, qt.Equals, "")
+	var answer map[string]map[string]string
+	c.Assert(json.Unmarshal([]byte(stdout), &answer), qt.IsNil)
+	// Codex rejects an answer with fields that it does not know.
+	c.Assert(answer, qt.HasLen, 1)
+	c.Assert(answer["hookSpecificOutput"], qt.HasLen, 2)
+	c.Assert(answer["hookSpecificOutput"]["hookEventName"], qt.Equals, "PreToolUse")
+	dir, err := json.Marshal(project)
+	c.Assert(err, qt.IsNil)
+	c.Assert(answer["hookSpecificOutput"]["additionalContext"], qt.Contains, `go_symbol_source {"symbols":["NewLease"],"dir":`+string(dir)+"}")
+}
+
 // Claude Code blocks the tool call if a hook exits with 2.
 func TestRemindNeverBlocks(t *testing.T) {
 	t.Parallel()

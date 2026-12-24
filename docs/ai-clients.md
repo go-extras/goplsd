@@ -111,6 +111,23 @@ Check `codex mcp list` and open `/mcp` in a new CLI session. With
 `--resilient` the connection does not wait for the project, so the default
 startup timeout is enough. The longer values help other modes.
 
+#### A reminder of the goplsd tools
+
+Codex shows the model little about the tools of an MCP server, and an agent
+often searches Go code with `rg` and `sed` instead. The plugin
+`goplsd-reminder` adds the goplsd call for such a search. The
+[section for Claude Code](#a-reminder-during-long-sessions) says what it
+recognizes and what it stores. The same plugin works in Codex:
+
+```sh
+codex plugin marketplace add go-extras/goplsd
+codex plugin add goplsd-reminder@goplsd
+```
+
+Codex runs a hook only after you trust it. A new CLI session asks for that, and
+`/hooks` shows the state. In Codex the plugin reminds only of searches, not of a
+missing `dir` in a call of goplsd. This was tested with Codex CLI 0.179.0.
+
 ### Claude Code
 
 Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https://code.claude.com/docs/en/mcp),
@@ -163,8 +180,9 @@ hours of work it often searches Go code with `grep` and `sed` again. The plugin
 the search for a Go declaration or for the uses of a name, the agent also gets
 one line with the goplsd call for it, such as
 `go_symbol_source {"symbols":["Lease.Release"]}`. It knows the usual forms of
-`grep`, `rg`, `git grep` and `sed -n`. Other searches, such as one for a text or
-for all functions of a directory, get no reminder.
+`grep`, `rg`, `git grep` and `sed -n`. For a part of a name, as in
+`rg 'func .*Lease'`, it names `go_search`. Other searches, such as one for a
+text or for all functions of a directory, get no reminder.
 
 ```sh
 claude plugin marketplace add go-extras/goplsd
@@ -639,7 +657,8 @@ Then put the package name or path before it, as in `store.Type.Method` or
 `example.com/app/store.Type.Method`. `go_symbol_source` and
 `go_symbol_references` also find symbols of a dependency or the standard
 library, such as `json.Decoder.Decode`, if the project imports the package. With `file`, a name means what it means in that
-file. `go_rename_symbol` always needs the file.
+file. If no symbol has the name, both list up to five similar ones with their
+files and lines. `go_rename_symbol` always needs the file.
 
 On a `--resilient` connection, an answer without a result gives the reason: the
 file does not exist or belongs to no package, the argument is a directory, or
