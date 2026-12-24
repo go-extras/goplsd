@@ -308,6 +308,19 @@ func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
 	c.Assert(rootOf(s, in("app-three/go")), qt.Equals, in("app-three/go"))
 	c.Assert(registered(s)[in("app-three/go")].Profiles, qt.DeepEquals, tagged("same"))
 
+	// A project inside another one has its own settings.
+	for _, name := range []string{"app/go/inner", "app-three/go/inner"} {
+		write(name+"/go.mod", "module example.com/app/inner\n\ngo 1.26.11\n")
+	}
+	for _, order := range [][]string{{"app/go", "app/go/inner"}, {"app/go/inner", "app/go"}} {
+		s, _ = testService(t)
+		for _, name := range order {
+			add(s, project.Config{Root: in(name), Profiles: tagged(filepath.Base(name))})
+		}
+		c.Assert(rootOf(s, in("app-three/go/inner")), qt.Equals, in("app-three/go/inner"))
+		c.Assert(registered(s)[in("app-three/go/inner")].Profiles, qt.DeepEquals, tagged("inner"))
+	}
+
 	// The environment of a profile can select the workspace file, too.
 	selected := project.Config{Profiles: map[string]project.Profile{"work": {Env: map[string]string{"GOWORK": in("app/go/all/go.work"), "GOFLAGS": "-v"}}}}
 	c.Assert(inWorktree(selected, in("app/go"), in("app-fix/go")).Profiles["work"].Env, qt.DeepEquals, map[string]string{"GOWORK": in("app-fix/go/all/go.work"), "GOFLAGS": "-v"})
