@@ -35,8 +35,8 @@ no private backend. `--engine --share-packages` explicitly selects the same
 mode. Use `--share-packages=false` to isolate package analysis. For a service
 managed by the OS, see [installing the embedded engine](install.md#install-the-embedded-engine).
 
-The released v0.1.0 package still uses a private backend. To run that mode
-from this checkout for comparison, run `make private-backend` and supply
+The release archives also contain a private backend, the only mode of v0.1.0. To
+run that mode from this checkout for comparison, run `make private-backend` and supply
 both `--backend "$PWD/.tools/private-gopls/gopls"` and
 `--backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json"` to
 `serve`. An incomplete pair fails at startup.
@@ -60,7 +60,7 @@ reports the engine's epoch, the manager and editor sessions it has opened
 under `sessions`, and, under `work`, the process-wide counts of
 package loads, parses, type checks, analyzer runs, cache hits and retained
 shared packages. Retained packages are bounded by 1,024 results and 8 MiB
-of Go source. The core's own log goes to the service log at debug level. The standalone package is still undergoing release qualification.
+of Go source. The core's own log goes to the service log at debug level.
 
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and

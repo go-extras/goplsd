@@ -1,36 +1,32 @@
 # Install, update and remove goplsd
 
-The optional `goplsd daemon` controller installs a service for the current user.
-The same verified backend, private IPC and foreground implementation are used
-on Linux, macOS and Windows. No administrator-owned system service is installed.
+The optional `goplsd daemon` controller installs a service for the current user
+on Linux, macOS and Windows. It needs no administrator rights and installs no
+system service.
 
 ## Prerequisites and release contents
 
-Use a native release for your OS and architecture. The v0.1.0 release
-provides Linux amd64, macOS arm64 and amd64, and Windows amd64 packages.
-The qualification workflow also targets Linux arm64. Native Windows
-qualification uses Windows Server 2025; other Windows versions require both
-AF_UNIX and peer-process identity support and are not separately qualified by
-that run. Release qualification records the actual runner versions;
-cross-compiled artifacts without native evidence are not
-declared supported. A local Go SDK and Git must be available. The backend is the
-pinned private `v0.24.0-goplsd.4` variant; an arbitrary stock `gopls` installation
-cannot replace it because the service requires authenticated backend endpoints.
+You need a local Go SDK and Git. Releases have archives for Linux amd64 and
+arm64, macOS amd64 and arm64, and Windows amd64. Each one passes the
+[release qualification](releases.md#supported-target-policy) on that platform.
+Windows is qualified on Windows Server 2025. Other Windows versions need AF_UNIX
+sockets and peer-process identity support, and are not tested by that run.
 
-The archive contains `bin/goplsd` and `bin/gopls` (`.exe` on Windows), the backend
-manifest next to `gopls`, the release manifest, license notices and this guide.
-Current release publication requires both macOS executables to carry a
-Developer ID Application signature from V-Media s.r.o., Team ID `G663WAP3L2`,
-and accepted Apple notarization. Check the release's `acceptance.json`; older
-releases, ordinary CI artifacts and local builds may be unsigned. Linux
-executables are unsigned. Check the Windows executable signing status in the
-verified `acceptance.json`. Release archive provenance is verified through
-GitHub on every platform.
+`bin/goplsd` (`goplsd.exe` on Windows) is all that the service needs. It contains
+the gopls core. The archive also has `bin/gopls` with its manifest, a private
+build for the [older mode with a separate process](runtime.md#embedded-engine),
+the release manifest, license notices and this guide.
+
+The macOS executables have a Developer ID Application signature from
+V-Media s.r.o., Team ID `G663WAP3L2`, and Apple notarization since v0.2.0. The
+Linux and Windows executables are unsigned. CI artifacts and local builds are
+unsigned, too. The provenance of a release archive can be verified through GitHub
+on every platform.
 
 ## Verify release provenance
 
 Download `qualification.intoto.jsonl` and `acceptance.json` alongside your ZIP
-from the expected GitHub release. Set `version` to the tag that published this bundle. The v0.1.0 release
+from the expected GitHub release. Set `version` to the tag of the release. v0.1.0
 predates these attestations. Get the full commit SHA from the release tag
 in the repository. Use a current GitHub CLI to check the archive and inventory
 before extraction. For example, on macOS and Linux:
@@ -62,8 +58,8 @@ archive for your platform and its checksum, check the digest, and extract into
 a new directory. On Linux and macOS:
 
 ```sh
-version=v0.1.0
-target=darwin_arm64 # or darwin_amd64, linux_amd64
+version=v0.2.0
+target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64
 base="https://github.com/go-extras/goplsd/releases/download/$version"
 curl -fsSLO "$base/goplsd_${version}_${target}.zip"
 curl -fsSLO "$base/goplsd_${version}_${target}.sha256"
@@ -74,7 +70,7 @@ unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
 On Windows, in PowerShell:
 
 ```powershell
-$version = 'v0.1.0'
+$version = 'v0.2.0'
 $base = "https://github.com/go-extras/goplsd/releases/download/$version"
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.zip" -OutFile goplsd.zip
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.sha256" -OutFile goplsd.sha256
@@ -127,54 +123,44 @@ satisfy the repository's documented toolchain requirements.
 
 ## Linux and macOS quickstart
 
-These commands target the released v0.1.0 bundle. For a standalone
-candidate built from this checkout, use the [embedded engine instructions](#install-the-embedded-engine).
-
-All paths below are examples; use the absolute paths to your extracted bundle
-and intended Go SDK. Installation resolves the Go launcher and records an
-explicit environment, so an editor, launchd or systemd cannot accidentally use
-a different interactive-shell `PATH`.
+Put `goplsd` in a directory of your `PATH`, so that editors and agents find it.
+Then install and start the service with the Go SDK that it has to use:
 
 ```sh
-/absolute/path/goplsd-release/bin/goplsd daemon install \
-  --backend /absolute/path/goplsd-release/bin/gopls \
-  --backend-manifest /absolute/path/goplsd-release/bin/gopls.manifest.json \
-  --go /absolute/path/go/bin/go \
-  --login
-
-/absolute/path/goplsd-release/bin/goplsd daemon start
-/absolute/path/goplsd-release/bin/goplsd daemon doctor --json
-/absolute/path/goplsd-release/bin/goplsd project add --root /absolute/path/project
-/absolute/path/goplsd-release/bin/goplsd context list
+cp "$HOME/goplsd-$version/bin/goplsd" ~/.local/bin/
+goplsd daemon install --go "$(go env GOROOT)/bin/go" --login
+goplsd daemon start
+goplsd daemon doctor --json
 ```
 
-`install` verifies and stages the files but does not start the service. Repeating
-the identical installation is safe. The doctor result separately reports
-`installed`, `loaded` and `ready`; only an authenticated broker response with
-this installation's identity establishes readiness. The output includes its
-native service label/domain, selected immutable executable, Go launcher, runtime
-directory and configuration directory.
+`install` checks and stages the files but does not start the service. It records
+the Go launcher and an explicit environment, so an editor, launchd or systemd
+cannot use a different interactive-shell `PATH` by accident. Repeating the same
+installation is safe. The doctor result separately reports `installed`, `loaded`
+and `ready`. Only an authenticated answer of the service with the identity of
+this installation makes it ready. The output includes the native service label,
+the selected immutable executable, the Go launcher, the runtime directory and the
+configuration directory.
+
+Continue with the [guide for AI clients](ai-clients.md) or for
+[editors](editors.md). An agent registers its project on its own. For an editor,
+register it with `goplsd project add --root /absolute/path/project`.
 
 ### Install the embedded engine
 
-The standalone candidate defaults to shared analysis on install and update.
-Use the goplsd executable and a verified Go SDK.
-The installer checks that the selected executable supports this mode before
-staging it. The installed version contains only the goplsd executable.
+`daemon install` and `daemon update` use the embedded engine and share package
+analysis between worktrees. The installed version contains only the goplsd
+executable. For isolated analysis, pass `--share-packages=false` on install and on
+each update. Starting an existing installation preserves its saved selection.
 
-```sh
-/absolute/path/goplsd daemon install --go /absolute/path/go/bin/go
-/absolute/path/goplsd daemon start
-```
-
-Run the new executable with `daemon update` to migrate a native installation.
-For isolated analysis, pass `--share-packages=false` on install and on each
-update. Starting an existing installation preserves its saved selection.
-The update and rollback journal records the engine mode and
-sharing setting with each immutable version. A rollback to a native installation
-uses that version's retained backend and manifest. The same commands work with
-`goplsd.exe` on Windows. See the [embedded engine runtime](runtime.md#embedded-engine)
-for the engine's behavior.
+An installation of v0.1.0 has a separate gopls. Run the new executable with
+`daemon update` to move it to the engine. Before that, remove `moveType` and
+`moveDeclaration` from profiles and editor settings, because gopls v0.25 does not
+accept them. The update and rollback journal records the engine mode and the
+sharing setting with each immutable version. A rollback to v0.1.0 uses its
+retained backend and manifest. To install the mode with a separate process, pass
+both `--backend` and `--backend-manifest`. See the
+[embedded engine runtime](runtime.md#embedded-engine) for the behavior.
 
 `--login` is optional. Without it, explicit `daemon start` still works. On Linux,
 the controller links a user unit and enables it only with `--login`; it never
@@ -205,15 +191,12 @@ Run these commands as the intended ordinary user in PowerShell. Use the real
 Go SDK path and the extracted `.exe` filenames:
 
 ```powershell
-& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon install `
-  --backend 'C:\Tools\goplsd-release\bin\gopls.exe' `
-  --backend-manifest 'C:\Tools\goplsd-release\bin\gopls.exe.manifest.json' `
+& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon install `
   --go 'C:\Program Files\Go\bin\go.exe' `
   --login
 
-& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon start
-& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon doctor --json
-& 'C:\Tools\goplsd-release\bin\goplsd.exe' project add --root 'C:\Projects\example'
+& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon start
+& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon doctor --json
 ```
 
 The optional login job is an inspectable Task Scheduler task using the current
@@ -297,11 +280,9 @@ Verify and extract each new bundle into a new directory. Updating never
 overwrites a running binary, including on Windows:
 
 ```sh
-/absolute/path/new-release/bin/goplsd daemon update \
-  --executable /absolute/path/new-release/bin/goplsd \
-  --backend /absolute/path/new-release/bin/gopls \
-  --backend-manifest /absolute/path/new-release/bin/gopls.manifest.json
+/absolute/path/new-release/bin/goplsd daemon update
 
+# If the new version does not work for you:
 /absolute/path/new-release/bin/goplsd daemon rollback
 ```
 
@@ -366,10 +347,7 @@ manifest is removed the controller no longer assumes authority over old data.
 For containers, remote hosts without a GUI/user manager or another supervisor:
 
 ```sh
-goplsd serve \
-  --backend /absolute/path/gopls \
-  --backend-manifest /absolute/path/gopls.manifest.json \
-  --go /absolute/path/go/bin/go
+goplsd serve --go /absolute/path/go/bin/go
 ```
 
 `serve` handles SIGINT/SIGTERM, drains sessions and owns child lifetimes. Exit 2

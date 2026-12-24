@@ -8,77 +8,81 @@ must stand on its own and use absolute links.
 Versions before 1.0.0 follow the initial-development rule of semantic
 versioning: a minor version may change commands, flags, or protocol details.
 
-## v0.1.1 - 2026-12-05
+## v0.2.0 - 2026-12-25
 
-Second release of goplsd, a per-user service that shares Go code intelligence
-across projects, Git worktrees, editors, and AI agents. It adds a Linux arm64
-archive and an opt-in index of Go test files, and it removes the wait after a
-saved edit in `goplsd mcp`. The description of the product and its measured
-results is in the
-[v0.1.0 release notes](https://github.com/go-extras/goplsd/releases/tag/v0.1.0).
+An agent now gets all Go tools from one shared service, in every worktree of
+every project, with one plugin or one MCP entry. The
+[quick start](https://github.com/go-extras/goplsd#quick-start) needs a few
+commands.
 
-### Changed since v0.1.0
+### For agents
 
-- A Linux arm64 archive. The release has five archives: Linux amd64 and arm64,
-  macOS amd64 and arm64, and Windows amd64. The new target passes the same
-  native gates and the same 900-second sustained workload as the others.
-- `goplsd mcp` keeps its gopls session across saved edits. In v0.1.0 a saved
-  source change rebuilt the session, and the first query after it waited for a
-  workspace load. In the goplsd repository on macOS arm64 that query took 1.0
-  to 1.6 seconds with v0.1.0 and 0.2 to 0.35 seconds with this change, against
-  about 0.2 seconds for a warm query. Each query found the function that the
-  edit had just added.
-- The index can include Go tests. A profile with `"indexTests": true` indexes
-  test files, internal test packages and external `_test` packages. The
-  default profile is unchanged and excludes them. Every indexed result now
-  carries a `scope` object that says whether tests are covered. The index
-  with tests is larger: for ten worktrees of `golang/tools` on macOS arm64 it
-  used 143 to 155 MiB against 97 to 110 MiB without tests. On Linux amd64 it
-  used 193 MiB against 4,327 MiB for ten gopls processes that saw the same
-  test files. The first correct answer after a saved edit to a test file took
-  230 ms against 128 ms for direct gopls. See the
-  [report](https://github.com/go-extras/goplsd/blob/master/docs/indexed-test-variants.md).
-- The quick start in the README was corrected after it was run as written
-  against v0.1.0. It starts the service with `--max-contexts 12`, gives an
-  agent the indexed MCP entry only, and registers that entry with
-  `--scope user` so that it is available in every worktree.
+- A plugin for Claude Code and Codex. It has the MCP server and a reminder when
+  the agent searches Go code with `grep`, `rg` or `sed`. In Claude Code the agent
+  also sees the compiler errors after each edit. See the
+  [guide for AI clients](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md).
+- `goplsd mcp --auto-project --multi --resilient` registers the project in which
+  the agent starts, connects at once and loads the project in the background.
+  Until it is loaded, questions about names, packages and files get a partial
+  answer from the source files. The connection survives a restart or an update of
+  the service.
+- `dir` in a call asks about another worktree or project. A new worktree is
+  registered on its own, and the registration goes away with the worktree.
+- `go_symbol_source` shows declarations by name and lists what a file or a
+  package declares. `go_symbol_references` takes several names.
+  `go_call_hierarchy` finds the paths between two functions. If a name does not
+  exist, the answer lists similar ones.
+- Answers are shorter. They name files relative to the project, and they say what
+  the build leaves out, such as files for another platform.
+- `goplsd lsp --auto-project` serves one language client from all checkouts.
+
+### Service
+
+- gopls v0.25.0 runs inside goplsd. Worktrees share type-checked packages and
+  analysis results. In a test with four copies of the goplsd repository, a further
+  copy added 57 MiB of heap, and 210 MiB without sharing.
+- A saved edit no longer rebuilds the gopls session. In v0.1.0 the first query
+  after an edit waited for a workspace load.
+- `goplsd dashboard --open` shows projects, clients and limits in the browser.
+- One broken package or another checkout inside the project no longer prevents a
+  project from loading. Refusals name the reason.
+- `goplsd COMMAND --help` lists the flags of a command.
+- The login service runs with the priority of an ordinary program. On macOS it
+  keeps its permission for folders and volumes across updates.
+
+### Shared index
+
+- `goplsd mcp --indexed` also covers `go.work` workspaces, vendor directories,
+  dependency sources, `//line` files, Go tests (`"indexTests": true`) and more
+  kinds of method references. The target can be another platform.
+- The index is stored on disk on macOS and Linux and is reused after a restart.
+- `goplsd mcp --hybrid` answers from the index and asks gopls for the rest.
+
+### Archives
+
+- Linux arm64 is new.
+- The macOS executables are signed and notarized. All archives have GitHub
+  provenance attestations.
+
+### Update from v0.1.0
+
+- Run the new executable with `goplsd daemon update`. A rollback is possible.
+- Remove `moveType` and `moveDeclaration` from profiles and editor settings.
+  gopls v0.25 does not accept them.
+- `--backend` and `--backend-manifest` are not needed anymore. With them, the
+  service uses a separate gopls process as v0.1.0 did, without the new Go tools
+  of the engine.
 
 ### Known limits
 
-- The archives are unsigned and the macOS binaries are not notarized. Verify
-  the SHA-256 digest before use. See the
-  [installation guide](https://github.com/go-extras/goplsd/blob/master/docs/install.md).
-- The indexed path covers one module with `GOWORK=off` and `CGO_ENABLED=0`,
-  saved files only, and definition and references queries only. Test files
-  are indexed only by a profile with `"indexTests": true`. Diagnostics,
-  refactoring, and unsaved editor buffers need ordinary `goplsd mcp` or an
-  explicit editor attachment.
-- References to methods are often refused by the index. It answers only when
-  it can decide interface correspondence exactly; the refusal is explicit, and
-  `goplsd mcp` answers the same query.
-- A single warm definition lookup can be faster through direct gopls than
-  through the indexed path. The indexed path is built for many agents and
-  batched lookups.
-- A file counts as unchanged when its modification time and size match; files
-  younger than two seconds are read again. An edit that restores both the old
-  modification time and the old size is not detected.
-- The service keeps eight contexts unless it is started with
-  `--max-contexts`. A context is one MCP entry in one worktree, shared by the
-  agents that start that entry there. At the limit the service closes a
-  context that no agent is attached to, and refuses a further entry with
-  `overloaded` when every context is in use. Indexed entries and native gopls
-  sessions share this one limit, so raising it for many indexed agents also
-  allows as many gopls sessions. Editor sessions are counted separately
-  against the same number.
-- An agent that attaches plain `goplsd mcp` holds a gopls session for its
-  worktree while it runs. The memory result applies to agents that attach the
-  indexed entry only.
-- The index lives in memory. The first indexed attach after a daemon start
-  builds it, which took 5 to 40 seconds in the measured cold starts and can
-  take longer on a slow machine. That attach is limited to 120 seconds. A
-  build that takes longer returns a retryable `timeout`: keep the service
-  running and attach again. In the one measured case the second attempt took
-  21 seconds.
+- The first load of a large project takes time and memory.
+- The shared index covers saved files, definitions and references only. It refuses
+  method references that it cannot decide exactly, and it needs cgo off.
+- A file counts as unchanged when its modification time and size match. Files
+  younger than two seconds are read again. An edit that restores both is not
+  detected.
+- Windows is tested less than macOS and Linux. The Linux and Windows executables
+  are unsigned.
 
 ## v0.1.0 - 2026-12-05
 

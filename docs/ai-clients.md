@@ -20,15 +20,13 @@ repeat for the others. If your client starts in a fixed directory, choose a
 
 ## Start one service
 
-These instructions target **this source tree**. Run `goplsd help` and look
-for `--auto-project` and `--resilient`. The v0.1.0 bundle in the README
-predates these options. Use the same build for the service and all clients.
-Keep the regular `gopls` executable if your editor uses it for completion.
+You need goplsd v0.2.0 or newer. `goplsd version` shows yours. Use the same
+build for the service and all clients. Keep the regular `gopls` executable if
+your editor uses it for completion.
 
-1. Follow [Build and run](runtime.md#build-and-run) or the
-   [service installation guide](install.md#install-the-embedded-engine).
-   For a first trial from this checkout on Linux or macOS, use the commands
-   below. Keep the final process running.
+1. Follow the [installation guide](install.md#download-a-published-release).
+   For a trial of this checkout on Linux or macOS, use the commands below
+   instead. Keep the final process running.
 2. In another terminal, run `/absolute/path/to/goplsd status --json`.
    Use the full path printed in step 1 throughout this guide. A GUI app
    may have a different `PATH` from your shell.

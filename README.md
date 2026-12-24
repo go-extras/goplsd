@@ -25,60 +25,77 @@ only the differences per checkout.
 - **p95 latency 1.6x lower** for a definition plus its references.
 - **No wrong answer in 6,359 edits** during a two-hour run on `golang/tools`
   with ten agents and an editor.
-- Agents connect over MCP stdio (tested with Claude Code), editors through
-  `goplsd lsp`.
+- Agents connect over MCP stdio (tested with Claude Code and Codex), editors
+  through `goplsd lsp`.
 
-The numbers are for the shared index, `goplsd mcp --indexed`, which step 4
-below turns on. Plain `goplsd mcp` gives an agent the whole gopls tool set and
-uses about as much memory as one shared gopls daemon (4.9% less when we
-measured it).
+The numbers are for the [shared index](#many-agents-that-look-things-up), which
+answers definitions and references. The quick start below gives an agent all Go
+tools. They run in the same service and share type-checked packages between
+worktrees: in one test, a further unchanged worktree of this repository added
+57 MiB of heap, and 210 MiB without sharing
+([method](docs/shared-engine-architecture.md#shared-analysis)).
 
-**Already using `gopls mcp`?** [Move your AI clients to goplsd](docs/ai-clients.md)
-with one command for many projects. The guide covers the current source
-build, workspace selection, recovery and rollback.
+**Already using `gopls mcp`?** [Move your AI clients to goplsd](docs/ai-clients.md).
+The guide covers Claude Code, Codex and other clients, the selection of a
+workspace, and the way back.
 
 **See it work:** [one minute and a half](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/goplsd-demo.mp4) with
 sixteen agents in sixteen worktrees, one shared gopls on the left and goplsd on
 the right. [How it was measured](docs/demo.md), with all data and the values
 where goplsd is slower.
 
-## Try it in two minutes
+## Quick start
 
-This example uses the released v0.1.0 bundle and its private backend.
-If you built from this checkout, use `./bin/goplsd serve --go "$(go env GOROOT)/bin/go"`
-instead. The [embedded engine](docs/runtime.md#embedded-engine) shares
-analysis by default and needs only the broker executable. The measurements
-above describe the released index.
-
-You need Go and Git. For macOS on Intel or Linux on amd64, replace
-`darwin_arm64` with `darwin_amd64` or `linux_amd64`.
-See the [installation guide](docs/install.md) for Windows.
+You need Go and Git. For Windows, see the [installation guide](docs/install.md).
 
 ```sh
-# 1. Download, check and unpack
-v=v0.1.0 t=darwin_arm64
+# 1. Download, check and unpack. Other targets: darwin_amd64, linux_amd64, linux_arm64
+v=v0.2.0 t=darwin_arm64
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.zip"
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
-# 2. Start the service (leave it running). It keeps eight contexts by default,
-#    one per worktree and MCP entry; 12 leaves room for ten worktrees.
-#    The v0.1.0 binaries above require explicit cache exports.
-export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
-~/goplsd/bin/goplsd serve --max-contexts 12 \
-  --backend ~/goplsd/bin/gopls \
-  --backend-manifest ~/goplsd/bin/gopls.manifest.json \
-  --go "$(go env GOROOT)/bin/go"
+# 2. Put goplsd in a directory of your PATH
+mkdir -p ~/.local/bin && cp ~/goplsd/bin/goplsd ~/.local/bin/ && command -v goplsd
+
+# 3. Install the service for your user and start it, now and at each login
+goplsd daemon install --go "$(go env GOROOT)/bin/go" --login
+goplsd daemon start
 ```
 
-Builds from current source ask the selected Go SDK once for `GOPATH`,
-`GOMODCACHE`, and `GOCACHE`, including values configured with `go env -w`.
-They freeze those paths for semantic work with `GOENV=off`. The exports in
-step 2 are only needed for the v0.1.0 binaries used in this example.
+Then give it to your agent. The plugin has the Go tools, the compiler errors
+after each edit, and a reminder when the agent searches Go code with `grep`:
 
 ```sh
-# 3. In another terminal: register a repository with the build profile that
-#    the shared index needs. Its Git worktrees are found automatically.
+# Claude Code
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd@goplsd
+
+# Codex
+codex plugin marketplace add go-extras/goplsd
+codex plugin add goplsd@goplsd
+```
+
+Other MCP clients take this command. An agent that starts in a Go project
+registers it on its own, and a call can name any other worktree with `dir`:
+
+```json
+{ "command": "/Users/you/.local/bin/goplsd", "args": ["mcp", "--auto-project", "--multi", "--resilient"] }
+```
+
+Without the login service, run `goplsd serve --go "$(go env GOROOT)/bin/go"` in
+a terminal and leave it open. `goplsd dashboard --open` shows what the service
+does. `goplsd COMMAND --help` lists the flags of a command. The
+[guide for AI clients](docs/ai-clients.md) has the setup for each client and
+what to do if a project does not load.
+
+### Many agents that look things up
+
+The shared index is a second, narrower path. It answers definitions and
+references from saved files, needs the least memory, and gave the numbers at the
+top of this page. It needs a registered project with a fixed build profile:
+
+```sh
 cat > project.json <<'EOF'
 {
   "name": "repo",
@@ -91,91 +108,36 @@ cat > project.json <<'EOF'
   }
 }
 EOF
-~/goplsd/bin/goplsd project add --config project.json
-
-# 4. Give the shared index to your agent. Its working directory selects the worktree.
-claude mcp add --scope user goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
+goplsd project add --config project.json
+claude mcp add --scope user goplsd-index -- goplsd mcp --indexed --profile index
 ```
 
-`goplsd-index` is the shared index that the numbers above measure. The agent
-gets three tools: `goplsd_index_definition`, `goplsd_index_references`, and
-`goplsd_index_batch`, which answers up to 16 lookups from one verified
-snapshot. The first indexed attach after the service starts builds the index.
-The index covers a narrower set of queries than gopls, and it needs one Go
-module at the repository root; another layout gets `unsupported_index_profile`.
-Read [Limits](#limits) before relying on it.
-
-`--scope user` makes the entry available in every directory, so one entry
-serves all worktrees. Without it Claude Code registers the entry for the
-current directory only. In a directory that is not a registered checkout the
-entry fails with `unavailable_root`.
-
-Other MCP clients take the same command and arguments. goplsd speaks MCP
-protocol version `2025-11-25`:
-
-```json
-{ "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp", "--indexed", "--profile", "index"] }
-```
-
-### When an agent needs all of gopls
-
-The native path gives an agent the gopls MCP tools (search, references,
-diagnostics, rename proposals) and answers what the index refuses:
-
-```sh
-claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
-```
-
-Run this in the worktree that needs it: without `--scope user` the entry
-belongs to that directory only. A native entry holds a gopls session for its
-worktree from the moment the agent starts, whether or not a tool is called, and
-the session stays for five minutes after the agent exits. With ten worktrees
-of `golang/tools` on macOS arm64, one service used:
-
-| Ten agents | Memory of the service and its gopls |
-| --- | ---: |
-| Indexed entry only | 100 MiB |
-| Indexed and native entries attached, no native call yet | 2,070 MiB |
-| Five minutes after the native entries closed | 210 MiB |
-
-A context is one MCP entry in one worktree with one profile. Agents that
-start the same entry in the same worktree share it: ten agents in ten
-worktrees use ten contexts, and ten agents in one worktree use one. At
-`--max-contexts` the service first closes a context that no agent is attached
-to. It refuses the new entry with `overloaded` only when every context is in
-use.
-
-The limit does not tell an indexed entry from a native one, although an
-indexed entry cost about 10 MiB in this measurement and a native session about
-200 MiB; in the large repository above a gopls session is about 1 GiB. The
-same number therefore also caps the gopls sessions of MCP entries. Raise it
-for native entries only as far as your memory allows: ten worktrees with both
-entries need 20 contexts, and that is ten gopls sessions. Editor sessions
-from `goplsd lsp` do not use these contexts. They are counted separately
-against the same number, and each one is a gopls session too.
-
-To keep the service running across logins, use
-`goplsd daemon install` from the [installation guide](docs/install.md). If the
+The agent gets `goplsd_index_definition`, `goplsd_index_references` and
+`goplsd_index_batch`, which answers up to 16 lookups from one verified snapshot.
+The working directory of the agent selects the worktree. In a directory that is
+not a registered checkout the entry fails with `unavailable_root`. If the
 repository is already registered, apply the file with
 `goplsd project update --id ID --revision N --config project.json`;
-`goplsd project list --json` prints both values.
+`goplsd project list --json` prints both values. Read [Limits](#limits) before
+relying on it.
 
 ## What you get
 
 | Command | For | What it shares |
 | --- | --- | --- |
-| `goplsd mcp` | Agents that need the gopls tools: search, references, diagnostics, rename proposals | One warm gopls session per checkout and build profile |
+| `goplsd mcp --auto-project --multi --resilient` | Agents, with all Go tools: search, code by name, references, diagnostics, rename proposals. The plugin uses it | One warm session per checkout and build profile, and type-checked packages between checkouts |
+| `goplsd mcp` | The same tools for one registered checkout | The same |
 | `goplsd mcp --indexed` | Many agents reading saved files in related worktrees | One in-memory index for all worktrees of a repository |
 | `goplsd mcp --hybrid` | Agents that need indexed navigation and native tools over one saved-file connection | The shared index and a gopls session acquired on demand for the selected checkout and profile |
-| `goplsd mcp --multi` | One agent that works across several projects | Explicit context selection and [cross-project search](docs/search.md) |
-| `goplsd lsp` | Editors | A backend process; each editor keeps its own session and unsaved buffers |
+| `goplsd lsp` | Editors | Type-checked packages; each editor keeps its own session and unsaved buffers |
 | `goplsd lsp --auto-project` | Agents that edit in several worktrees, for example [Claude Code](docs/ai-clients.md#go-errors-after-each-edit) | The same, with one connection to the sessions of all checkouts |
 | `goplsd daemon` | Running all of this as a login service | macOS LaunchAgent, Linux systemd user unit, Windows scheduled task |
 
 An agent sees saved files unless it explicitly attaches to one editor session
 with `--editor-session`. Editors never see each other's unsaved text.
 
-See the [unified MCP contract](docs/unified-mcp-contract.md) for the hybrid
+One agent can also select a project explicitly and
+[search all of them](docs/search.md). See the [unified MCP contract](docs/unified-mcp-contract.md) for the hybrid
 profile, navigation fallback, and snapshot rules.
 
 ## How the shared index works
@@ -239,9 +201,9 @@ What the figures do not show:
   build from source, before the Linux arm64 archive existed.
 - The macOS machine was also doing other work, and its timings vary between
   runs.
-- Every result here is for agents that use the indexed entry only. An agent
-  that also attaches the native entry holds a gopls session; see
-  [When an agent needs all of gopls](#when-an-agent-needs-all-of-gopls).
+- Every result here is for agents that use the indexed entry only. The entry
+  with all Go tools also keeps a gopls session per worktree.
+- They were measured with v0.1.0. The [demo](docs/demo.md) is from 2026-12-23.
 
 Full tables, raw data and the command for each measurement:
 [indexed acceptance report](docs/indexed-agent-acceptance.md),
@@ -284,21 +246,18 @@ that did not work.
   refused 54 of 80 methods before this expansion and is not a
   population-wide failure rate. See the
   [method-reference report](docs/indexed-method-reference-results.md).
-- **A saved edit rebuilds the native session of that checkout.** With
-  `goplsd mcp`, the first query after a saved change waits for gopls to load
-  the workspace again: 0.5 to 1.2 seconds in this repository against 0.1 to
-  0.4 seconds warm, and longer in a large one. The indexed path rebuilds only
-  the affected packages.
-- **The index is in memory.** The first indexed attach after the service
-  starts builds it: 5 to 8 seconds for `golang/tools` and 26 to 40 seconds for
-  a large repository on 4 to 8 fast cores. It has a 120-second budget, and a
-  timeout is retryable on the same service.
+- **The first load takes time.** The service has to load a project once after it
+  starts. Until then, questions about names, packages and files get a partial
+  answer from the source files, and the agent is told to repeat other calls.
 - **An edit that restores both the old modification time and the old size is
   not detected.**
-- **The archives are unsigned**, and the macOS binaries are not notarized.
-  Download with `curl` as shown, or clear the quarantine attribute.
-- **goplsd ships its own build of gopls v0.24.0** with a
-  [small pinned patch](docs/backend-patch.md). A stock gopls cannot replace it.
+- **The Linux and Windows executables are unsigned.** The macOS executables have a
+  Developer ID signature and are notarized. The
+  [provenance](docs/install.md#verify-release-provenance) of every archive can be
+  verified.
+- **goplsd contains its own build of gopls v0.25.0** from
+  [a fork](https://github.com/go-extras/golang-tools) with the changes for
+  sharing. It does not use a gopls that you have installed.
 
 The exact profile, fallback rules and error codes are in the
 [runtime guide](docs/runtime.md#indexed-saved-file-queries) and the
