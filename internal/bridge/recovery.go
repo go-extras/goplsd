@@ -42,12 +42,22 @@ const (
 	retryAfter    = 5 * time.Second
 )
 
-const resilientInstructions = "goplsd loads the Go project in the background, and the go_* tools wait for it. " +
-	"If a call answers that the project is still loading, repeat the call. " +
+// resilientInstructions is all that many agents see of goplsd before their
+// first call, because the clients list the tools only by name. Claude Code cuts
+// the text after 2 KB, and sessions without Go code pay for it, too.
+const resilientInstructions = "For Go code, use these tools instead of a text search with grep or rg. " +
+	"They know types, scopes, interfaces and build tags, so one call answers what takes several searches:\n" +
+	"- go_search: where is a function, method, type or constant declared?\n" +
+	"- go_symbol_references: what uses a function, type, method or field, also through interfaces? " +
+	"The name is enough, such as T.Method. Call it before you change or remove one.\n" +
+	"- go_call_hierarchy: what calls a function, what does it call, and how does main reach it?\n" +
+	"- go_package_api: what does a package offer, also one of a dependency or the standard library?\n" +
+	"- go_diagnostics: does the code compile after an edit? It needs no build.\n" +
+	"For another project or a Git worktree, pass the absolute path of a file there, or set dir. " +
+	"goplsd_contexts lists the projects.\n" +
+	"goplsd loads the project in the background. If a call answers that it is still loading, repeat the call. " +
 	"An answer that begins with PARTIAL ANSWER comes from the source files only; repeat the call later if you need the complete one. " +
-	workspaceStatusToolName + " shows the progress and the reason of a failed load. " +
-	"The go_* tools also answer for other registered projects and for Git worktrees: pass the absolute path of a file there, or set dir. " +
-	"goplsd_contexts lists the projects."
+	workspaceStatusToolName + " shows the progress and the reason of a failed load."
 
 // Lookup is the launcher's answer to a connection that started before its
 // project was known. Only the local launcher resolves and registers projects.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"regexp"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -92,11 +93,14 @@ func TestResilientConnectionDoesNotWaitForTheProject(t *testing.T) {
 		names := toolNames(t, client)
 		status := attachmentStatus(t, client, false)
 		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
-		c.Assert(client.InitializeResult().Instructions, qt.Contains, "repeat the call")
+		c.Assert(client.InitializeResult().Instructions, qt.Equals, resilientInstructions)
 		c.Assert(names, qt.Contains, "go_search")
 		c.Assert(names, qt.Not(qt.Contains), "go_vulncheck")
 		c.Assert(names, qt.Contains, "goplsd_dispatch")
 		c.Assert(names, qt.Contains, workspaceStatusToolName)
+		for _, name := range regexp.MustCompile(`\bgo(plsd)?_[a-z_]+`).FindAllString(resilientInstructions, -1) {
+			c.Check(names, qt.Contains, name)
+		}
 		c.Assert(status.State, qt.Equals, stateLoading)
 		c.Assert(status.Stage, qt.Equals, stageAnalyzing)
 
@@ -404,5 +408,18 @@ func TestResilientSelectionIsChecked(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, ".*configuration is invalid.*")
 			c.Assert(<-done, qt.IsNil)
 		})
+	}
+}
+
+// Many clients show an agent only this text and the names of the tools.
+func TestResilientInstructionsNameTheTools(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	if size := len(resilientInstructions); size >= 2048 {
+		c.Errorf("%d bytes, and Claude Code cuts the text after 2 KB", size)
+	}
+	c.Assert(resilientInstructions, qt.Contains, "instead of a text search")
+	for _, tool := range []string{"go_search", "go_symbol_references", "go_call_hierarchy", "go_package_api", "go_diagnostics"} {
+		c.Check(resilientInstructions, qt.Contains, "\n- "+tool+": ")
 	}
 }

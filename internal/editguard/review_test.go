@@ -117,6 +117,8 @@ func TestPrepareArgumentsPreservesMalformedNativeSelectors(t *testing.T) {
 		{"boolean file", "go_file_context", `{"file":false}`},
 		{"object file", "go_file_context", `{"file":{"path":"a.go"}}`},
 		{"array file", "go_file_context", `{"file":["a.go"]}`},
+		{"empty file of references", "go_symbol_references", `{"file":"","symbol":"T.M"}`},
+		{"empty file of callers", "go_call_hierarchy", `{"file":"","from_file":"","symbol":"T.M"}`},
 		{"null files", "go_diagnostics", `{"files":null}`},
 		{"string files", "go_diagnostics", `{"files":"a.go"}`},
 		{"null file element", "go_diagnostics", `{"files":[null]}`},

@@ -27,11 +27,11 @@ const (
 	maxVisits = 8
 )
 
-// dirTools have no argument that always names a file. On a resilient
-// connection they take a dir. The engine does not know it.
-var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy"}
+// dirTools can be called without a file. On a resilient connection they take a
+// dir. The engine does not know it.
+var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references"}
 
-// fileTools answer only for a Go file.
+// fileTools take one file, and it must be a Go file.
 var fileTools = []string{"go_file_context", "go_symbol_references", "go_rename_symbol"}
 
 // visit is another registered project or Git worktree that a call of this
@@ -57,52 +57,59 @@ type place struct {
 	Dir      string   `json:"dir"`
 }
 
-// placesOf returns the absolute paths in the arguments of a call, and whether
-// the call also has a path that is relative to the connection's own project.
-// It returns the call without a dir that only this package understands.
-func placesOf(params *mcp.CallToolParamsRaw) (paths []string, relative bool, call *mcp.CallToolParamsRaw, err error) {
+// places are the absolute paths in the arguments of a call.
+type places struct {
+	paths    []string // with dir
+	dir      string
+	relative bool // The call also has a path relative to the connection's own project.
+}
+
+// placesOf returns the places of a call, and the call without a dir that only
+// this package understands.
+func placesOf(params *mcp.CallToolParamsRaw) (places, *mcp.CallToolParamsRaw, error) {
 	var named place
 	if json.Unmarshal(params.Arguments, &named) != nil {
-		return nil, false, params, nil // The engine explains wrong arguments.
+		return places{}, params, nil // The engine explains wrong arguments.
 	}
 	if slices.Contains(fileTools, params.Name) {
 		// The project would load only to say the same.
 		if info, err := os.Stat(absolutePath(named.File)); err == nil && (info.IsDir() || filepath.Ext(named.File) != ".go") {
-			return nil, false, nil, contract.NewNotGoFileError(info.IsDir())
+			return places{}, nil, contract.NewNotGoFileError(info.IsDir())
 		}
 	}
 	candidates := append(slices.Clone(named.Files), named.File, named.FromFile)
 	if slices.Contains(dirTools, params.Name) {
 		var arguments map[string]json.RawMessage
 		if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
-			return nil, false, params, nil //nolint:nilerr // As above.
+			return places{}, params, nil //nolint:nilerr // As above.
 		}
 		if _, ok := arguments["dir"]; ok {
 			if named.Dir != "" && absolutePath(named.Dir) == "" {
-				return nil, false, nil, contract.NewContextPathError(false)
+				return places{}, nil, contract.NewContextPathError(false)
 			}
 			delete(arguments, "dir")
 			data, err := json.Marshal(arguments)
 			if err != nil {
-				return nil, false, nil, err
+				return places{}, nil, err
 			}
 			rest := *params
 			rest.Arguments = data
 			params = &rest
 		}
 	}
+	var found places
 	for _, candidate := range candidates {
 		if path := absolutePath(candidate); path != "" {
-			paths = append(paths, path)
+			found.paths = append(found.paths, path)
 		} else if candidate != "" {
-			relative = true
+			found.relative = true
 		}
 	}
 	if dir := absolutePath(named.Dir); dir != "" {
 		// The other paths can be relative to the project that dir selects.
-		paths, relative = append(paths, dir), false
+		found.paths, found.dir, found.relative = append(found.paths, dir), dir, false
 	}
-	return paths, relative, params, nil
+	return found, params, nil
 }
 
 // absolutePath returns "" for any other value.
@@ -123,13 +130,13 @@ func absolutePath(value string) string {
 // projectOf returns the state of the project that a call is about: this
 // connection, or a visit. The caller calls done after it has the answer.
 func (c *connection) projectOf(ctx context.Context, params *mcp.CallToolParamsRaw) (serving *connection, call *mcp.CallToolParamsRaw, done func(), err error) {
-	paths, relative, call, err := placesOf(params)
+	named, call, err := placesOf(params)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	var target visitKey
-	for i, path := range paths {
-		found, err := c.visitOf(ctx, path)
+	for i, path := range named.paths {
+		found, err := c.visitOf(ctx, path, path == named.dir)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -141,7 +148,7 @@ func (c *connection) projectOf(ctx context.Context, params *mcp.CallToolParamsRa
 	if target.root == "" {
 		return c, call, func() {}, nil
 	}
-	if relative {
+	if named.relative {
 		return nil, nil, nil, contract.NewSeveralProjectsError()
 	}
 	serving, done, err = c.enter(target)
@@ -176,11 +183,15 @@ func (c *connection) forgetLocked(target visitKey) {
 }
 
 // visitOf finds the project with a path. The empty key is the project of the
-// connection.
-func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error) {
+// connection. Its engine reports a file that it does not know. It never sees a
+// dir, and would answer for the wrong project, so that is an error here.
+func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitKey, error) {
 	path, err := project.CanonicalPath(path)
 	if err != nil {
-		return visitKey{}, nil //nolint:nilerr // The engine reports the path.
+		if dir {
+			return visitKey{}, contract.NewDirError(err)
+		}
+		return visitKey{}, nil
 	}
 	if err := c.awaitTarget(ctx); err != nil {
 		return visitKey{}, err
@@ -208,7 +219,7 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 		err = contract.NewContextPathError(true)
 	}
 	if err != nil {
-		if inside && ctx.Err() == nil {
+		if inside && !dir && ctx.Err() == nil {
 			return visitKey{}, nil
 		}
 		return visitKey{}, err
@@ -216,7 +227,7 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 	chosen := bestChoice(choices, own.ContextID, c.ownProfile(ctx, own, choices))
 	if chosen.Failure != nil {
 		// Another profile would answer for the wrong build.
-		if inside {
+		if inside && !dir {
 			return visitKey{}, nil
 		}
 		return visitKey{}, chosen.Failure
@@ -442,7 +453,7 @@ func withPath(tools []*mcp.Tool) []*mcp.Tool {
 	})
 }
 
-// withDir adds the argument dir to the tools that have no file. A client that
+// withDir adds the argument dir to the tools that work without a file. A client that
 // starts in one checkout learns here how to ask about another.
 func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
 	description := "absolute path of a directory in another registered project or Git worktree to ask about"

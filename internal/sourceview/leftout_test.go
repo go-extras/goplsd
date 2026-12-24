@@ -131,6 +131,10 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
 			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n",
 	}, {
+		name: "references without a file", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.Open"},
+		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
+			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n",
+	}, {
 		name: "callers without a file", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open"},
 		want: "The build for linux/amd64 also leaves out these files. They mention `open`, found by name only. " + paths +
 			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n" +

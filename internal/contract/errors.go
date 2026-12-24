@@ -4,7 +4,9 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 	"time"
@@ -282,6 +284,17 @@ func NewContextPathError(absolute bool) *Error {
 	}
 	err := NewError(CodeUnknownContext, Identity{}, nil)
 	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`. For a dependency, use go_package_api"
+	return err
+}
+
+// NewDirError refuses a call for a directory that cannot be resolved.
+func NewDirError(cause error) *Error {
+	code := CodeInvalidConfiguration
+	if errors.Is(cause, fs.ErrPermission) {
+		code = CodePermissionDenied
+	}
+	err := NewError(code, Identity{}, cause)
+	err.failure.Message = "goplsd cannot find out which project the directory in dir belongs to. Check that it exists and that the user can read it"
 	return err
 }
 

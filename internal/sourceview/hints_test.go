@@ -78,6 +78,8 @@ func TestSupplementExplainsAWrongCall(t *testing.T) {
 		name: "unknown symbol", tool: "go_rename_symbol", arguments: symbol("Close"), outcome: refused,
 		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Close\".\ngo_search finds the symbols of all packages.\n",
 	}, {
+		name: "unknown symbol without a file", tool: "go_symbol_references", arguments: map[string]any{"symbol": "Close"}, outcome: refused,
+	}, {
 		name: "own package name", tool: "go_symbol_references", arguments: symbol("store.Open"), outcome: refused,
 		want: "In its own package, the name of this symbol is \"Open\".\n",
 	}, {

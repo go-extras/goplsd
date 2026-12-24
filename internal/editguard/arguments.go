@@ -59,7 +59,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 		for _, selector := range selectors {
 			var file *string
 			// The tool reads an empty path as an omitted one.
-			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && name == "go_call_hierarchy" {
+			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && (name == "go_call_hierarchy" || name == "go_symbol_references") {
 				continue
 			}
 			resolved, err := v.argument(*file, name == "go_rename_symbol")

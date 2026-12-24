@@ -180,6 +180,7 @@ func TestDirSelectsAProject(t *testing.T) {
 		// The engine never sees this argument.
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": roots[1]}), qt.Equals, `other {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": roots[0]}), qt.Equals, `main {"query":"x"}`)
+		c.Check(answer(t, client, "go_symbol_references", map[string]any{"symbol": "T.M", "dir": roots[1]}), qt.Equals, `other {"symbol":"T.M"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": ""}), qt.Equals, `main {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": "pkg"}), qt.Contains, "absolute path")
 		// A relative path belongs to the project of dir.
@@ -187,6 +188,41 @@ func TestDirSelectsAProject(t *testing.T) {
 		// The other project uses the build profile of this session.
 		c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherlinux"})
 	})
+}
+
+// The engine never sees a dir, so nothing else would report a wrong one.
+func TestUnusableDirIsNotIgnored(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	base, roots := checkouts(t, "main", "main/.claude/worktrees/tree", "main/nested")
+	mainRoot, tree, nested := roots[0], roots[1], roots[2]
+	router := newCheckoutRouter(tree, mainRoot)
+	client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot})
+	defer closeClient()
+	loop := filepath.Join(base, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Logf("no symbolic links here: %v", err)
+	} else {
+		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": loop}), qt.Contains, "goplsd cannot find out which project")
+		// The engine reports a file.
+		c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(loop, "x.go")}), qt.Contains, "main ")
+	}
+
+	router.mu.Lock()
+	router.roots = nil // The service does not know the nested checkouts any more.
+	router.mu.Unlock()
+	for _, dir := range []string{tree, nested} {
+		c.Check(answer(t, client, "go_symbol_references", map[string]any{"symbol": "F", "dir": dir}), qt.Contains, "no registered Go project contains this path")
+		c.Check(answer(t, client, "go_symbol_references", map[string]any{"symbol": "F", "file": filepath.Join(dir, "x.go")}), qt.Contains, "main ")
+	}
+	c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": filepath.Join(mainRoot, "pkg")}), qt.Equals, `main {"query":"x"}`)
+
+	router.mu.Lock()
+	router.roots = []string{nested}
+	router.choices = []Choice{{Root: nested, Profile: "default", Default: true, Failure: contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)}}
+	router.mu.Unlock()
+	c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": nested}), qt.Not(qt.Contains), "main ")
+	c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(nested, "x.go")}), qt.Contains, "main ")
 }
 
 // Two profiles of a project can put one directory into different roots.
@@ -446,7 +482,7 @@ func TestToolsTakeADir(t *testing.T) {
 		data, err := json.Marshal(tool.InputSchema)
 		c.Assert(err, qt.IsNil)
 		switch tool.Name {
-		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy":
+		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references":
 			c.Check(string(data), qt.Contains, "(default: /main)", qt.Commentf("%s", tool.Name))
 		default:
 			c.Check(string(data), qt.Not(qt.Contains), "/main", qt.Commentf("%s", tool.Name))

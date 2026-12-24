@@ -177,7 +177,7 @@
       "name": "go_symbol_references",
       "catalog": "default",
       "effect": "read_only",
-      "inputs": "file and symbol (optionally qualified).",
+      "inputs": "symbol, optionally qualified, and file. The embedded engine also finds a symbol without a file; that schema is in internal/service/engine_overrides.json.",
       "outputs": "References to the symbol with their locations.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_symbol_references",
