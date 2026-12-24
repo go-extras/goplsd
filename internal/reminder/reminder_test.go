@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,6 +160,33 @@ func TestShellCommands(t *testing.T) {
 		{"in another module", `cd ../other && grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
 		{"in another module by path", `grep -rn "func NewLease" ` + filepath.ToSlash(filepath.Join(dir, "other")), source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
 		{"with git in another module", `git -C ../other grep -n "func NewLease"`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"in another module by a relative path", `grep -rn "func NewLease" ../other`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"in another module by a wildcard", `grep -n "func NewLease" ../other/*.go`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"in two directories of a module", `rg -t go NewLease lease .`, uses + `{"symbol":"NewLease"}`},
+		{"in two modules", `rg -t go NewLease . ../other`, ""},
+		{"in a module and outside", `rg -t go NewLease . ../scripts`, ""},
+		{"by a relative path in an unknown directory", `cd "$dir" && grep -rn "func NewLease" ../other`, ""},
+		{"after a subshell", `(cd ../other && true); grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"in a subshell", `(cd ../other; grep -rn "func NewLease" .)`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"after a subshell in a subshell", `(cd ../other; (true); true); grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"after a background command in a subshell", `cd ../other && (true & grep -rn "func NewLease" .)`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"after a subshell in the background", `cd ../other && (true) & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"after a background command", `cd ../other && true & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"after a background command in another directory", `cd ../other; true & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"after a redirected change of the directory", `cd ../other &>/dev/null; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"after an end without a start", `true ); cd ../other; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"redirected input", `grep -n "func NewLease" < README.md`, ""},
+		{"text as input", `grep -n "func NewLease" <<< "$text"`, ""},
+		{"document as input", "grep -n 'func NewLease' <<EOF\nfunc NewLease\nEOF", ""},
+		{"after redirected input", `wc -l < README.md; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"patterns of a file", `rg -f patterns.txt -t go NewLease`, ""},
+		{"patterns of a file without a space", `grep -rnfpatterns.txt --include=*.go NewLease`, ""},
+		{"patterns of a file with a long option", `rg --file patterns.txt -t go NewLease`, ""},
+		{"patterns of a file with a sign", `rg --file=patterns.txt -t go NewLease`, ""},
+		{"names of files", `rg --files -t go NewLease`, ""},
+		{"after a document with an indented line", "cat > notes <<EOF\n\tEOF\ngrep -rn 'func NewLease' .\nEOF", ""},
+		{"after an indented document", "cat > notes <<-EOF\n\ttext\n\tEOF\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"lines of a file outside a module", `sed -n '3,4p' ../scripts/tool.go`, ""},
 		{"in an unknown directory", `cd "$dir" && grep -rn "func NewLease" .`, ""},
 		{"outside a module", `cd ../scripts && grep -rn "func NewLease" .`, ""},
 		{"lines of a method", `sed -n '10,13p' lease/lease.go`, source + `{"symbols":["Lease.Release"],"file":` + quoted("app/lease/lease.go") + `}`},
@@ -233,6 +262,27 @@ func TestDirectoryOfTheSession(t *testing.T) {
 	c.Assert(runFrom(c, other, c.TempDir(), "session", app, "Bash", lines, time.Now()), qt.Equals, `go_symbol_source {"symbols":["Lease.Release"],"file":`+string(file)+`}`)
 }
 
+func TestOneReminderForCallsAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app := filepath.Join(project(c), "app")
+	marks := c.TempDir()
+	now := time.Now()
+	for _, after := range []time.Duration{0, 15 * time.Minute} { // The second one follows an old reminder.
+		var shown atomic.Int32
+		var group sync.WaitGroup
+		for range 20 {
+			group.Go(func() {
+				if run(c, marks, "session", app, "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, now.Add(after)) != "" {
+					shown.Add(1)
+				}
+			})
+		}
+		group.Wait()
+		c.Assert(shown.Load(), qt.Equals, int32(1))
+	}
+}
+
 func TestPauseBetweenReminders(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -252,7 +302,7 @@ func TestPauseBetweenReminders(t *testing.T) {
 
 	entries, err := os.ReadDir(marks)
 	c.Assert(err, qt.IsNil)
-	c.Assert(entries, qt.HasLen, 2)
+	c.Assert(entries, qt.HasLen, 3) // Each reminder has a file of its own.
 	for _, entry := range entries {
 		info, err := entry.Info()
 		c.Assert(err, qt.IsNil)

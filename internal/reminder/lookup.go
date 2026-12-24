@@ -26,7 +26,7 @@ type lookup struct {
 	tool    string
 	symbols []string
 	file    string // absolute
-	dir     string // the absolute directory in which the command searches
+	dir     string // the absolute path of a place in which the command searches
 }
 
 // find returns the look-ups of a shell line in the order of its commands.
@@ -86,6 +86,7 @@ type search struct {
 	invert   bool
 	goType   bool
 	noGoType bool
+	unknown  bool // The patterns are in a file, or there are none.
 }
 
 func parseSearch(name string, arguments []word) search {
@@ -104,6 +105,8 @@ func parseSearch(name string, arguments []word) search {
 		case "t", "type":
 			s.goType = s.goType || value.text == "go"
 			s.noGoType = s.noGoType || value.text != "go"
+		case "f", "file":
+			s.unknown = true
 		}
 	}
 	for i := 0; i < len(arguments); i++ {
@@ -128,7 +131,9 @@ func parseSearch(name string, arguments []word) search {
 				s.fixed = true
 			case "invert-match":
 				s.invert = true
-			case "regexp", "glob", "include", "type", "exclude", "exclude-dir", "after-context", "before-context", "context", "max-count":
+			case "files":
+				s.unknown = true
+			case "regexp", "file", "glob", "include", "type", "exclude", "exclude-dir", "after-context", "before-context", "context", "max-count":
 				if set {
 					option(name, word{value, argument.open})
 				} else {
@@ -163,7 +168,7 @@ func parseSearch(name string, arguments []word) search {
 
 func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 	s := parseSearch(name, arguments)
-	if s.invert || len(s.patterns) == 0 {
+	if s.invert || s.unknown || len(s.patterns) == 0 {
 		return lookup{}, false
 	}
 	goFiles, others, file := s.goType, s.noGoType, ""
@@ -176,14 +181,16 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 			others = true
 		}
 	}
-	target := dir
+	var targets []string
 	for _, path := range s.paths {
 		text := path.text
 		if path.open && !strings.HasPrefix(text, ":") {
 			return lookup{}, false // Only the shell knows where it searches.
 		}
+		if strings.HasPrefix(text, ":") {
+			continue // an exclusion of git
+		}
 		switch {
-		case strings.HasPrefix(text, ":"): // an exclusion of git
 		case strings.HasSuffix(text, ".go"):
 			goFiles = true
 			if len(s.paths) == 1 && !strings.ContainsAny(text, "*?[{") {
@@ -192,8 +199,14 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 		case len(filepath.Ext(text)) > 1:
 			others = true
 		}
-		if filepath.IsAbs(text) {
-			target = fixedPart(text)
+		targets = append(targets, resolve(dir, text))
+	}
+	target := dir
+	if len(targets) != 0 {
+		target = targets[0]
+		module := moduleOf(target)
+		if slices.ContainsFunc(targets, func(other string) bool { return moduleOf(other) != module }) {
+			return lookup{}, false // One call answers about one project.
 		}
 	}
 	if others && !goFiles {
@@ -241,16 +254,6 @@ func limit(symbols []string) []string {
 		}
 	}
 	return unique
-}
-
-// fixedPart returns the directory of a path before its first wildcard.
-func fixedPart(path string) string {
-	if at := strings.IndexAny(path, "*?[{"); at >= 0 {
-		path = path[:at]
-	} else if filepath.Ext(path) == "" {
-		return filepath.Clean(path)
-	}
-	return filepath.Dir(path)
 }
 
 // alternatives splits a pattern such as Open\|Close.
@@ -382,7 +385,7 @@ func sedLookup(ctx context.Context, arguments []word, dir string) (lookup, bool)
 	}
 	match := rangeForm.FindStringSubmatch(arguments[1].text)
 	file := resolve(dir, arguments[2].text)
-	if match == nil || file == "" {
+	if match == nil || moduleOf(file) == "" {
 		return lookup{}, false
 	}
 	first, errFirst := strconv.Atoi(match[1])

@@ -10,7 +10,7 @@ import (
 type command struct {
 	words []word
 	dir   string // the working directory, or "" if it is not known
-	input bool   // It reads the output of another command.
+	input bool   // It reads the output of another command or a redirected file.
 }
 
 // word is one argument without its quotes.
@@ -28,6 +28,9 @@ func parseShell(line, dir string) []command {
 	var commands []command
 	var words []word
 	piped := false
+	list := dir // the directory before a list of commands such as a && b
+	type shell struct{ dir, list string }
+	var parents []shell
 	finish := func(pipe bool) {
 		words = withoutPrefix(words)
 		if len(words) != 0 {
@@ -57,14 +60,33 @@ func parseShell(line, dir string) []command {
 		case c == '|':
 			line = strings.TrimPrefix(line[1:], "&")
 			finish(true)
-		case c == ';' || c == '&' || c == '\n' || c == '(' || c == ')':
-			line = line[1:]
-			finish(false)
 		case strings.HasPrefix(line, "<<") && !strings.HasPrefix(line, "<<<"):
 			line = skipDocument(line)
-		case c == '<' || c == '>' || redirects(line):
-			line = strings.TrimLeft(strings.TrimLeft(line, "0123456789&<>|"), " \t")
-			_, line = nextWord(line)
+			piped = true
+		case c == '<' || c == '>' || strings.HasPrefix(line, "&>") || redirects(line):
+			rest := strings.TrimLeft(line, "0123456789&<>|")
+			piped = piped || strings.Contains(line[:len(line)-len(rest)], "<")
+			_, line = nextWord(strings.TrimLeft(rest, " \t"))
+		case c == ';' || c == '\n':
+			line = line[1:]
+			finish(false)
+			list = dir
+		case c == '&':
+			line = line[1:]
+			finish(false)
+			dir = list // The list runs in a shell of its own.
+		case c == '(':
+			line = line[1:]
+			finish(false)
+			parents = append(parents, shell{dir, list})
+			list = dir
+		case c == ')':
+			line = line[1:]
+			finish(false)
+			if last := len(parents) - 1; last >= 0 {
+				dir, list = parents[last].dir, parents[last].list
+				parents = parents[:last]
+			}
 		default:
 			var next word
 			next, line = nextWord(line)
@@ -116,8 +138,8 @@ func resolve(dir, path string) string {
 
 // skipDocument removes a here-document. The rest of its first line stays.
 func skipDocument(line string) string {
-	line = strings.TrimLeft(strings.TrimPrefix(line[2:], "-"), " \t")
-	end, line := nextWord(line)
+	line, indented := strings.CutPrefix(line[2:], "-")
+	end, line := nextWord(strings.TrimLeft(line, " \t"))
 	first, body, found := strings.Cut(line, "\n")
 	if !found {
 		return line
@@ -125,7 +147,10 @@ func skipDocument(line string) string {
 	for body != "" {
 		var text string
 		text, body, _ = strings.Cut(body, "\n")
-		if strings.TrimLeft(text, "\t") == end.text {
+		if indented {
+			text = strings.TrimLeft(text, "\t")
+		}
+		if text == end.text {
 			break
 		}
 	}
