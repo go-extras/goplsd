@@ -127,7 +127,9 @@ External `use` modules and local replacements are readable/watchable dependencie
 They do not become edit roots automatically. `permittedEditRoots` must contain
 absolute paths within those explicitly selected external source roots; broad
 ancestors and unrelated paths are refused. Default edit authority is the selected
-physical checkout, with nested checkout exclusions enforced separately.
+physical checkout, with nested checkout exclusions enforced separately. A path
+inside the checkout is accepted, too. It grants edits in another Git repository
+that a local replacement selects there.
 
 Configuration watch inputs also include `go.work.sum` and the workspace's vendor
 directory, even before they exist. Ordinary source changes leave the logical

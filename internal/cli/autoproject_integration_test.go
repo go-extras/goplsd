@@ -121,8 +121,12 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 	files := map[string]string{
 		".git/HEAD":          "",
 		"web/index.js":       "",
-		"app/go.mod":         "module example.test/app\n\ngo 1.26.11\n",
-		"app/app.go":         "package app\n\nfunc InApp() {}\n",
+		"app/go.mod":         "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/clone v0.0.0\n\nreplace example.test/clone => ../clone\n",
+		"app/app.go":         "package app\n\nimport \"example.test/clone\"\n\nfunc InApp() { clone.InClone() }\n",
+		"app/other.go":       "package app\n\n// In line 5 of this file.\n\nfunc Other() {}\n",
+		"clone/.git/HEAD":    "",
+		"clone/go.mod":       "module example.test/clone\n\ngo 1.26.11\n",
+		"clone/clone.go":     "package clone\n\nfunc InClone() {}\n",
 		"tools/lint/go.mod":  "module example.test/lint\n\ngo 1.26.11\n",
 		"tools/lint/lint.go": "package lint\n\nfunc InLint() {}\n",
 	}
@@ -130,6 +134,13 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		data, err := json.Marshal(path)
 		c.Assert(err, qt.IsNil)
 		return strings.Trim(string(data), `"`)
+	}
+	rename := func(client *mcp.ClientSession, file, symbol string) (string, bool) {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_rename_symbol", Arguments: map[string]any{"file": file, "symbol": symbol, "new_name": "Renamed"}})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		return string(text), answer.IsError
 	}
 	search := func(client *mcp.ClientSession, query, dir string) (string, bool) {
 		arguments := map[string]any{"query": query}
@@ -164,9 +175,30 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		text, failed = search(client, "InLint", tool)
 		c.Check(failed, qt.IsFalse)
 		c.Check(text, qt.Contains, "InLint (function) lint.go:3")
+
+		// The checkout is registered, but not the clone inside it.
+		text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
+		c.Check(failed, qt.IsTrue)
+		c.Check(text, qt.Contains, "Git repository in `"+quoted(filepath.Join(checkout, "clone"))+"`")
+		text, failed = rename(client, filepath.Join(checkout, "app", "other.go"), "InApp")
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "+func Renamed() { clone.InClone() }")
+		c.Check(text, qt.Not(qt.Contains), "Other")
 		c.Assert(client.Close(), qt.IsNil)
 		launcher.wait(t)
 	}
+
+	// With go.work, the clone is a part of the project.
+	checkout := filepath.Join(home, "several-app")
+	c.Assert(os.WriteFile(filepath.Join(checkout, "go.work"), []byte("go 1.26.11\n\nuse (\n\t./app\n\t./clone\n)\n"), 0o600), qt.IsNil)
+	t.Chdir(checkout)
+	launcher := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	client := launcher.connect(t, ctx)
+	text, failed := rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
+	c.Check(failed, qt.IsFalse, qt.Commentf("%s", text))
+	c.Check(text, qt.Contains, "+func Renamed() {}")
+	c.Assert(client.Close(), qt.IsNil)
+	launcher.wait(t)
 }
 
 // The engine does not know a file that the build leaves out. The answers still

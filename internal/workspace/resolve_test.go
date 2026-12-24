@@ -153,6 +153,13 @@ func TestAncestorWorkspaceAndExternalReplacementsHaveExplicitAuthority(t *testin
 	p.PermittedEditRoots = []string{parent}
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodePermissionDenied)
+	// A repository inside the checkout needs the grant as well.
+	inside := filepath.Join(a, "inside")
+	c.Assert(os.Mkdir(inside, 0o700), qt.IsNil)
+	p.PermittedEditRoots = []string{inside}
+	authorized, err = r.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(authorized.EditRoots, qt.DeepEquals, []string{a, inside})
 	p.PermittedEditRoots = nil
 	// A selected explicit file preserves the same logical roots but reports
 	// the user's selection mode separately from automatic discovery.

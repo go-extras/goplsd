@@ -273,6 +273,14 @@ func NewNotListedError(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewOtherRepositoryError refuses an edit in a Git repository that the project
+// only depends on, although it lies in the same checkout.
+func NewOtherRepositoryError(identity Identity, directory string) *Error {
+	err := NewError(CodePermissionDenied, identity, nil)
+	err.failure.Message = "the edit would also change the Git repository in `" + directory + "`, which this project only uses as a dependency. Nothing was proposed. To allow it, add the directory to permittedEditRoots of the project"
+	return err
+}
+
 // NewOutsideProjectError refuses a file outside the project of a tool call.
 func NewOutsideProjectError(identity Identity, cause error) *Error {
 	err := NewError(CodePermissionDenied, identity, cause)

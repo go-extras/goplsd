@@ -123,6 +123,13 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 			"These files mention `limit`, found by name only. " + paths + "\twatch/limit.go: line 5 (selected with GOOS=windows -tags=)\n" +
 			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
 	}, {
+		name: "symbol in several files outside the build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.open"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.open in the workspace"}},
+		want: "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `open`, found by name only. " + paths + "\twatch/watch.go: line 6\n" +
+			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n\twatch/watch_linux.go: line 3\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
 		name: "references that failed for another reason", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"context canceled"}},
 	}, {

@@ -998,7 +998,11 @@ applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
 validated against context edit roots, canonical paths, nested checkout exclusions
 and file content/existence preconditions. An external dependency is read-only
 unless `permittedEditRoots` explicitly grants an appropriate subdirectory of
-that already-resolved dependency. An out-of-scope proposal is rejected as a whole.
+that already-resolved dependency. The same holds for a module of another Git
+repository inside the checkout, such as a clone or a submodule that a `replace`
+directive selects. A repository that contains a main module, for example through
+`use` in `go.work`, belongs to the project and can be edited. An out-of-scope
+proposal is rejected as a whole.
 
 The qualified mutation audit denies `go_vulncheck`: it starts a separate process
 and has cache/network effects outside this release's bounded execution contract.

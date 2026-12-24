@@ -381,6 +381,10 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		if !found && !Contains(selected.Root, permitted) {
 			return Context{}, failure(contract.CodePermissionDenied, nil)
 		}
+		if !found {
+			// It can be a repository of its own inside the checkout.
+			resolved.EditRoots = append(resolved.EditRoots, permitted)
+		}
 	}
 	resolved.EditRoots = uniquePaths(resolved.EditRoots)
 	filters := append([]string{}, config.DirectoryFilters...)

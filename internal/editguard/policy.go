@@ -66,6 +66,7 @@ type Policy struct {
 	Root          string // Relative paths in arguments count from here.
 	ReadRoots     []string
 	EditRoots     []string
+	ModuleRoots   []string // The main modules. Each can be a repository of its own.
 	ExcludedRoots []string
 	Snapshot      watch.Snapshot
 	MaxBytes      int
@@ -203,10 +204,52 @@ func (v *validator) target(path string, edit bool) (string, error) {
 			return "", contract.NewNotListedError(v.policy.Identity, nil)
 		}
 	}
+	if edit {
+		if err := v.sameRepository(resolved); err != nil {
+			return "", err
+		}
+	}
 	if err := v.sameCheckout(path, resolved, roots); err != nil {
 		return "", err
 	}
 	return resolved, nil
+}
+
+// sameRepository refuses an edit in another Git repository below an edit root,
+// such as a clone or a submodule that a replace directive selects. A repository
+// with a main module is the subject of the project itself, and one without any
+// module is a part of the module around it.
+func (v *validator) sameRepository(resolved string) error {
+	stops, err := v.fileInfos(v.policy.EditRoots)
+	if err != nil {
+		return err
+	}
+	module := false
+	for directory := filepath.Dir(resolved); directory != filepath.Dir(directory); directory = filepath.Dir(directory) {
+		if info, err := os.Stat(directory); err == nil && slices.ContainsFunc(stops, func(stop os.FileInfo) bool { return os.SameFile(stop, info) }) {
+			break
+		}
+		if _, err := os.Lstat(filepath.Join(directory, "go.mod")); err == nil {
+			module = true
+		}
+		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil && module &&
+			!slices.ContainsFunc(v.policy.ModuleRoots, func(root string) bool { return withinPhysical(directory, root) }) {
+			return contract.NewOtherRepositoryError(v.policy.Identity, directory)
+		}
+	}
+	return nil
+}
+
+func (v *validator) fileInfos(roots []string) ([]os.FileInfo, error) {
+	infos := make([]os.FileInfo, 0, len(roots))
+	for _, root := range roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			return nil, v.failure(contract.CodeUnavailableRoot, err)
+		}
+		infos = append(infos, info)
+	}
+	return infos, nil
 }
 
 // sameCheckout refuses a path in a linked worktree below the checkout. Coding
@@ -217,13 +260,9 @@ func (v *validator) sameCheckout(path, resolved string, roots []string) error {
 	if entry, observed := v.observedFile(path, resolved); observed && !entry.NotListed() {
 		return nil
 	}
-	var stops []os.FileInfo
-	for _, root := range roots {
-		info, err := os.Stat(root)
-		if err != nil {
-			return v.failure(contract.CodeUnavailableRoot, err)
-		}
-		stops = append(stops, info)
+	stops, err := v.fileInfos(roots)
+	if err != nil {
+		return err
 	}
 	// The original ancestry counts too, as for an excluded root.
 	for _, start := range slices.Compact([]string{resolved, filepath.Clean(path)}) {
