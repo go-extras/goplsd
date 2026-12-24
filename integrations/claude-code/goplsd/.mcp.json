@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "goplsd": {
+      "command": "goplsd",
+      "args": ["mcp", "--auto-project", "--multi", "--resilient"]
+    }
+  }
+}

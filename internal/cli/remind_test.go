@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,9 +93,7 @@ func TestRemindNeverBlocks(t *testing.T) {
 		c.Assert(stderr, qt.Contains, "goplsd: ")
 	}
 
-	// #nosec G304 -- Reads the hook of the plugin in this repository.
-	data, err := os.ReadFile(filepath.Join("..", "..", "integrations", "claude-code", "goplsd-reminder", "hooks", "hooks.json"))
-	c.Assert(err, qt.IsNil)
+	data := readPlugin(c, "hooks", "hooks.json")
 	var plugin struct {
 		Hooks map[string][]struct {
 			Matcher string
@@ -115,4 +114,52 @@ func TestRemindNeverBlocks(t *testing.T) {
 	}
 	// An older goplsd does not know the command and exits with 2.
 	c.Assert(plugin.Hooks["PreToolUse"][0].Hooks[0].Command, qt.Equals, "goplsd remind 2>/dev/null || true")
+}
+
+func readPlugin(c *qt.C, elements ...string) []byte {
+	// #nosec G304 -- Reads a file of the plugin in this repository.
+	data, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "integrations", "claude-code", "goplsd"}, elements...)...))
+	c.Assert(err, qt.IsNil)
+	return data
+}
+
+// The plugin starts goplsd from PATH with arguments that this version knows.
+func TestPluginServers(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	type server struct {
+		Command             string            `json:"command"`
+		Args                []string          `json:"args"`
+		ExtensionToLanguage map[string]string `json:"extensionToLanguage"`
+	}
+	var tools struct {
+		Servers map[string]server `json:"mcpServers"`
+	}
+	c.Assert(json.Unmarshal(readPlugin(c, ".mcp.json"), &tools), qt.IsNil)
+	var languages map[string]server
+	c.Assert(json.Unmarshal(readPlugin(c, ".lsp.json"), &languages), qt.IsNil)
+	c.Assert(languages["go"].ExtensionToLanguage, qt.DeepEquals, map[string]string{".go": "go"})
+	for command, s := range map[string]server{"mcp": tools.Servers["goplsd"], "lsp": languages["go"]} {
+		c.Assert(s.Command, qt.Equals, "goplsd")
+		c.Assert(s.Args, qt.Not(qt.HasLen), 0)
+		c.Assert(s.Args[0], qt.Equals, command)
+		var out, problems strings.Builder
+		cli.RunContext(c.Context(), append(slices.Clone(s.Args), "--help"), strings.NewReader(""), &out, &problems, version.Info{})
+		c.Assert(problems.String(), qt.Contains, "help requested", qt.Commentf(command)) // It comes after all other flags.
+	}
+
+	var marketplace struct {
+		Plugins []struct{ Name, Source string }
+	}
+	// #nosec G304 -- Reads the marketplace of this repository.
+	data, err := os.ReadFile(filepath.Join("..", "..", ".claude-plugin", "marketplace.json"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(json.Unmarshal(data, &marketplace), qt.IsNil)
+	c.Assert(marketplace.Plugins, qt.HasLen, 1)
+	c.Assert(marketplace.Plugins[0].Source, qt.Equals, "./integrations/claude-code/goplsd")
+	var manifest struct{ Name, Version, License string }
+	c.Assert(json.Unmarshal(readPlugin(c, ".claude-plugin", "plugin.json"), &manifest), qt.IsNil)
+	c.Assert(manifest.Name, qt.Equals, marketplace.Plugins[0].Name)
+	c.Assert(manifest.Version, qt.Not(qt.Equals), "")
+	c.Assert(manifest.License, qt.Equals, "MIT")
 }

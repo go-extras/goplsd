@@ -92,6 +92,41 @@ Use the example for your client, then [verify the connection](#verify-the-connec
 The examples show Linux and macOS paths. In JSON, escape backslashes in
 Windows paths. Never put `serve` in each client's startup command.
 
+### Plugin for Claude Code and Codex
+
+The plugin `goplsd` is the shortest way for these two clients. It brings the MCP
+server, the [Go errors after each edit](#go-errors-after-each-edit) and the
+[reminder](#a-reminder-during-long-sessions). It runs `goplsd` from `PATH`, so
+check `command -v goplsd` first.
+
+```sh
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd@goplsd
+```
+
+```sh
+codex plugin marketplace add go-extras/goplsd
+codex plugin add goplsd@goplsd
+```
+
+Then remove what it replaces:
+
+- An MCP entry for goplsd or gopls that you added by hand, for example with
+  `claude mcp remove --scope user gopls` or `codex mcp remove gopls`. Otherwise
+  the agent gets every tool twice.
+- The plugin `gopls-lsp`, with
+  `claude plugin disable gopls-lsp@claude-plugins-official`. Claude Code uses
+  only [one language server](https://code.claude.com/docs/en/plugins/components.md)
+  for `.go` files, and it could be the other one.
+
+Start a new session. Codex runs the reminder only after you trust its hook. A
+new CLI session asks for that, and `/hooks` shows the state. Codex does not use
+the language server of the plugin. This was tested with Claude Code 2.1.358 and
+Codex CLI 0.179.0.
+
+The next two sections describe the setup without the plugin. You need it for
+other arguments, such as `--root`, or for an executable outside of `PATH`.
+
 ### Codex
 
 For Codex CLI, the app and IDE extension, edit the existing table in
@@ -110,23 +145,6 @@ tool_timeout_sec = 120
 Check `codex mcp list` and open `/mcp` in a new CLI session. With
 `--resilient` the connection does not wait for the project, so the default
 startup timeout is enough. The longer values help other modes.
-
-#### A reminder of the goplsd tools
-
-Codex shows the model little about the tools of an MCP server, and an agent
-often searches Go code with `rg` and `sed` instead. The plugin
-`goplsd-reminder` adds the goplsd call for such a search. The
-[section for Claude Code](#a-reminder-during-long-sessions) says what it
-recognizes and what it stores. The same plugin works in Codex:
-
-```sh
-codex plugin marketplace add go-extras/goplsd
-codex plugin add goplsd-reminder@goplsd
-```
-
-Codex runs a hook only after you trust it. A new CLI session asks for that, and
-`/hooks` shows the state. In Codex the plugin reminds only of searches, not of a
-missing `dir` in a call of goplsd. This was tested with Codex CLI 0.179.0.
 
 ### Claude Code
 
@@ -153,30 +171,22 @@ agent edits, also in other worktrees. gopls checks only the checkout where
 the session started. `goplsd lsp --auto-project` checks each file in its own
 checkout.
 
-Install the plugin from this repository. It runs `goplsd` from `PATH`, so check
-`command -v goplsd` first. If the plugin `gopls-lsp` is enabled, disable it.
-Two servers for `.go` files would report every error twice.
-
-```sh
-claude plugin marketplace add go-extras/goplsd
-claude plugin install goplsd-lsp@goplsd
-claude plugin disable gopls-lsp@claude-plugins-official
-```
-
-Start a new session. The first edit opens the checkout, and its errors come
+This is a part of the [plugin](#plugin-for-claude-code-and-codex). The first edit
+in a session opens the checkout, and its errors come
 after the project is loaded. Later errors come within a second or two and
 appear with the agent's next step. The agent also sees errors in files that
 it did not touch, for example in the callers of a changed function.
 
 If a project cannot be checked, the edited file shows one warning with the
-reason. A missing warning means that the project is checked. The plugin works
-next to the MCP server and does not replace it.
+reason. A missing warning means that the project is checked.
 
 #### A reminder during long sessions
 
 An agent reads the instructions of the MCP server at the start. After some
-hours of work it often searches Go code with `grep` and `sed` again. The plugin
-`goplsd-reminder` looks at each shell command before it runs. If it recognizes
+hours of work it often searches Go code with `grep` and `sed` again. Codex shows
+the model little about the tools from the start. The
+[plugin](#plugin-for-claude-code-and-codex) therefore looks at each shell command
+before it runs. If it recognizes
 the search for a Go declaration or for the uses of a name, the agent also gets
 one line with the goplsd call for it, such as
 `go_symbol_source {"symbols":["Lease.Release"]}`. It knows the usual forms of
@@ -184,12 +194,7 @@ one line with the goplsd call for it, such as
 `rg 'func .*Lease'`, it names `go_search`. Other searches, such as one for a
 text or for all functions of a directory, get no reminder.
 
-```sh
-claude plugin marketplace add go-extras/goplsd
-claude plugin install goplsd-reminder@goplsd
-```
-
-The plugin also looks at the calls of goplsd. They are about the directory in
+In Claude Code the plugin also looks at the calls of goplsd. They are about the directory in
 which the session started, unless they name another one. If the shell of the
 agent is in another worktree, the agent gets a line with the `dir` to add.
 

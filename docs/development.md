@@ -70,15 +70,17 @@ a named pipe without a writer, which blocks a reader in the same way.
 to one language client, with an ordinary editor connection for each. It connects
 again after a restart too and may send a request twice, so it must not route
 requests that change files.
-`integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
-`.claude-plugin/marketplace.json` offers it to `claude plugin install`.
-`integrations/claude-code/goplsd-reminder` is a hook that runs
-`goplsd remind`. `internal/reminder` recognizes a search in Go files in a shell
-command and names the MCP call for it. Its parser knows only the usual forms.
-An unknown one must give no reminder, never a wrong one. The hook command ends
-with `|| true`, because Claude Code blocks a tool call if a hook exits with 2.
-Codex runs the same plugin. Its hook gets the shell commands inside of `exec`
-as calls of `Bash`, with the directory of the command in `cwd`.
+The plugin in `integrations/claude-code/goplsd` starts it for Claude Code, and
+`.claude-plugin/marketplace.json` offers the plugin to `claude plugin install`
+and `codex plugin add`. Raise the version in its `plugin.json` with each change,
+because clients keep the files of an installed version.
+The plugin also has the MCP entry and a hook that runs `goplsd remind`.
+`internal/reminder` recognizes a search in Go files in a shell command and names
+the MCP call for it. Its parser knows only the usual forms. An unknown one must
+give no reminder, never a wrong one. The hook command ends with `|| true`,
+because Claude Code blocks a tool call if a hook exits with 2. In Codex the hook
+gets the shell commands inside of `exec` as calls of `Bash`, with the directory
+of the command in `cwd`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
 public module preparation runs in a temporary module before the project is

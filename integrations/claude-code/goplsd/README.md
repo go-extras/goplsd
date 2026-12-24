@@ -1,0 +1,32 @@
+# goplsd for coding agents
+
+Go code intelligence for Claude Code and Codex from one shared
+[goplsd](https://github.com/go-extras/goplsd) service. All agents, sessions and
+Git worktrees use the same service, so ten agents do not start ten copies of
+gopls.
+
+## Before you install
+
+Install the `goplsd` executable and start its service, as the
+[installation guide](https://github.com/go-extras/goplsd/blob/master/docs/install.md)
+describes. The plugin does not download or install anything. It runs the
+`goplsd` that it finds in `PATH`.
+
+## What the plugin runs
+
+- **MCP server:** `goplsd mcp --auto-project --multi --resilient`. The agent gets
+  tools to find a symbol, to read code by name, to list all references and to
+  check files for errors. The first session in a Go project registers this
+  project with your local service.
+- **Language server:** `goplsd lsp --auto-project`. Claude Code shows the agent
+  the compiler errors after an edit, also in another worktree. Codex does not use
+  it.
+- **Hook before shell commands, searches and goplsd calls:** `goplsd remind`. If
+  the agent searches Go code with `grep`, `rg` or `sed`, it also gets one line with
+  the goplsd call for it, at most once in ten minutes. The hook does not change,
+  block or approve a command.
+
+Everything runs on your machine. The plugin sends no code and no commands
+anywhere, and it does not store the commands. The
+[guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md)
+has the details and the setup without the plugin.
