@@ -94,7 +94,8 @@ func TestDeclarationsAtLines(t *testing.T) {
 		{"another build", []string{"shop_windows.go:3"}, codeAt("shop/shop_windows.go:3, not in the build for linux/amd64", "func window() {}\n"), declared("shop_windows.go", "window")},
 		{"before a syntax error", []string{"broken.go:3"}, codeAt("shop/broken.go:3", "func before() {}\n"), declared("broken.go", "before")},
 	} {
-		c.Run(test.name, func(c *qt.C) {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 			answer := askAt(c, view, test.positions...)
 			c.Assert(answer.Text, qt.Equals, "Paths are relative to "+filepath.ToSlash(root)+"\n\n"+test.want+"\n")
 			c.Assert(answer.Failed, qt.IsFalse)

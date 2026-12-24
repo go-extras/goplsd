@@ -89,7 +89,9 @@ worktree of its repository, goplsd registers that worktree separately, also with
 independent. Missing or temporarily unmounted registrations remain in the
 registry, with one exception: a worktree that goplsd registered on its own, for
 a session, an editor or a tool call, disappears from the list within a minute
-after the worktree is deleted. It stays if the repository is not available, if
+after the worktree is deleted. The same goes for any other directory that goplsd
+registered [for a tool call](#automatic-project-selection). A registration stays if
+the repository or the volume is not available, if
 the worktree has a `git worktree lock`, if somebody changed its settings, or if
 somebody also added it with `goplsd project add`. Registrations that an older
 goplsd or launcher made stay, too. Remove them with `goplsd project remove`.
@@ -156,13 +158,26 @@ profile. If discovery cannot establish a linked worktree's owner, the
 launcher leaves it unregistered. With `--multi` the broker tools remain
 available. Check `project list` and Git discovery before reconnecting.
 The launcher preserves existing registrations and never takes
-registration paths from a tool call or the MCP roots list. The service adds a
-path from a tool call only if `git worktree list` of a registered repository
-contains its checkout. A repository inside that checkout does not count. The new
-registration copies the build profiles and directory filters, but no permitted
+registration paths from a tool call or the MCP roots list.
+
+The service adds a path from a tool call in two cases. The first is a worktree:
+`git worktree list` of a registered repository contains its checkout. A repository
+inside that checkout does not count. The new registration copies the build profiles and directory filters, but no permitted
 edit roots. If several checkouts have a registration of the project, the main
 checkout decides. Without one there, the settings must agree, or the call
-returns `ambiguous_context`. With `--multi`
+returns `ambiguous_context`.
+
+The second case is any other Go module, and it needs `--auto-project` with
+`--resilient`. If no project contains the path, the service registers the
+checkout around it, or the directory of the module if there is no Git
+repository. The registration has the default settings. The service then runs
+`go list` there, as it does for the directory in which the agent starts, so a
+session with this option can load any module that your user can read. It
+downloads nothing. The service does not register the module cache, a Go SDK, or a
+directory that contains your home directory or the directory for temporary
+files. Without `--auto-project`, the call returns `unknown_context`.
+
+With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
 an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
 call `goplsd_workspace_status` for the reason a selected project did not
@@ -670,7 +685,7 @@ load takes longer, the call returns a `not_ready` error with `retryable` and
 agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
-A Go tool call can name another registered project or worktree by an absolute
+A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The
 connection then attaches to that checkout as well, with the same background
 load, partial answers and recovery. If the other project has a profile with

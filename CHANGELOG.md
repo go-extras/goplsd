@@ -26,10 +26,13 @@ commands.
   Until it is loaded, questions about names, packages and files get a partial
   answer from the source files. The connection survives a restart or an update of
   the service.
-- `dir` in a call asks about another worktree or project. A new worktree is
-  registered on its own, and the registration goes away with the worktree.
-- `go_symbol_source` shows declarations by name and lists what a file or a
-  package declares. `go_symbol_references` takes several names.
+- `go_query` answers several questions in one call: the code, the uses and the
+  callers of symbols, the declarations of files and packages, and the API of
+  dependencies.
+- `dir` in a call asks about another worktree or project. A new worktree or clone
+  is registered on its own, and the registration goes away with its directory.
+- `go_symbol_source` shows declarations by name or by a place such as
+  `cli.go:133`, and lists what a file or a package declares. `go_symbol_references` takes several names.
   `go_call_hierarchy` finds the paths between two functions. If a name does not
   exist, the answer lists similar ones.
 - Answers are shorter. They name files relative to the project, and they say what

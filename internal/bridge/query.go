@@ -265,7 +265,7 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 		return nil, fmt.Sprintf("A call can have up to %d queries, and this one has %d.", maxQueries, len(call.Queries))
 	}
 	for i, question := range call.Queries {
-		next := question.parts()
+		next := question.clear().parts()
 		for j := range next {
 			next[j].title = fmt.Sprintf("%d. %s", i+1, next[j].title)
 			if call.Dir != "" && !next[j].selectsProject() {
@@ -291,14 +291,21 @@ func (p *queryPart) selectsProject() bool {
 	return err != nil || len(named.paths) != 0
 }
 
-func (q asked) parts() []queryPart {
-	// The meaning of a place or a file is clear in the other argument, too.
-	switch {
+// clear moves a place or a file to its argument. The meaning is the same in
+// the other one.
+func (q asked) clear() asked {
+	switch next := q; {
 	case q.Symbol == "" && isPosition(q.File):
-		q.Symbol, q.File = q.File, ""
+		next.Symbol, next.File = q.File, ""
+		return next
 	case q.File == "" && filepath.Ext(q.Symbol) == ".go":
-		q.Symbol, q.File = "", q.Symbol
+		next.Symbol, next.File = "", q.Symbol
+		return next
 	}
+	return q
+}
+
+func (q asked) parts() []queryPart {
 	named := 0
 	for _, value := range []string{q.Symbol, q.Package, q.Search} {
 		if value != "" {

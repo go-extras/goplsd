@@ -53,8 +53,8 @@ func (s shell) run(words []word) shell {
 	for _, w := range words {
 		name := assigned(w.text)
 		value := word{text: w.text[len(name)+1:], open: w.open}
-		if strings.HasSuffix(name, "+") {
-			name, value.open = strings.TrimSuffix(name, "+"), true
+		if added, ok := strings.CutSuffix(name, "+"); ok {
+			name, value.open = added, true
 		}
 		s = s.set(name, value)
 	}

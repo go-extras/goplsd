@@ -21,10 +21,11 @@ import (
 	"github.com/go-extras/goplsd/internal/workspace"
 )
 
-// Only the local launcher can request registration or module downloads. Resolve
-// the selection before reading stdin. The daemon still sees a normal --root
-// attachment or a broker-only session, never an ambient permission to enroll
-// paths supplied in roots/list or tool arguments.
+// Only the local launcher can request module downloads. Resolve the selection
+// before reading stdin. The daemon then sees a normal --root attachment or a
+// broker-only session. It never registers a path from roots/list. On a resilient
+// connection of this launcher, a tool call can register one, see
+// bridge.EnrollingRouter.
 //
 // found, if set, receives the root before its dependencies are prepared.
 func autoProject(ctx context.Context, opt options, selection *bridge.Selection, stderr io.Writer, found func(string) error) error {

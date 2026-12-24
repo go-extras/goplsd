@@ -46,6 +46,13 @@ but it starts no engine and creates no context. The same package lists the
 declarations of a file or a package for `go_symbol_source` without `symbols`.
 The engine does not know this form of the call: `internal/bridge` answers it, and
 adds it to the description and the schema of the tool.
+It also answers a call with [a place such as
+`cli.go:133`](ai-clients.md#read-code-by-line). For the tools of the engine, the
+bridge replaces the place by the name of the declaration
+(`internal/bridge/gocall.go`).
+[`go_query`](ai-clients.md#ask-several-questions-in-one-call) is a tool of the
+bridge (`internal/bridge/query.go`). It calls the single tools, up to four at a time,
+and checks each answer like that of a separate call.
 The same package looks at the files that the build of a loaded context
 [leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
 classifies the Go files of the checked inventory and finds a setting that
@@ -55,7 +62,9 @@ checked, and only for `--resilient`, so that comparisons with stock gopls see
 native answers.
 A call of such a session for a file of [another
 checkout](ai-clients.md#other-projects-and-worktrees) runs in a nested
-connection with its own load and lease (`internal/bridge/visit.go`). The path
+connection with its own load and lease (`internal/bridge/visit.go`). If the launcher
+runs with `--auto-project`, `Service.Enroll` registers a module that no project
+contains. The path
 selects the checkout with the same lookup as `goplsd_contexts`, once for each
 module or checkout directory.
 The launcher of such a session runs `internal/mcprelay`. It

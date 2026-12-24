@@ -15,9 +15,10 @@ describes. You need v0.2.0 or newer. The plugin does not download or install any
 ## What the plugin runs
 
 - **MCP server:** `goplsd mcp --auto-project --multi --resilient`. The agent gets
-  tools to find a symbol, to read code by name, to list all references and to
-  check files for errors. The first session in a Go project registers this
-  project with your local service.
+  tools to read code by name or line, to list all references and callers and to
+  check files for errors. One call can ask for all of that. The first session in a
+  Go project registers this project with your local service. If a call names a
+  file or a directory in another Go module, it registers that one.
 - **Language server:** `goplsd lsp --auto-project`. Claude Code shows the agent
   the compiler errors after an edit, also in another worktree. Codex does not use
   it.

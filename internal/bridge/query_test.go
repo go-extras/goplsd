@@ -3,10 +3,10 @@ package bridge
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -143,7 +143,9 @@ func TestQueryRefusesAnUnclearCall(t *testing.T) {
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Arguments: arguments})
 		c.Assert(err, qt.IsNil)
 		c.Check(result.IsError, qt.IsTrue)
-		c.Check(fmt.Sprint(result.Content[0].(*mcp.TextContent).Text), qt.Contains, want)
+		text, ok := result.Content[0].(*mcp.TextContent)
+		c.Assert(ok, qt.IsTrue)
+		c.Check(text.Text, qt.Contains, want)
 	}
 }
 
@@ -224,13 +226,17 @@ func TestQueryLimitsItsParts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		router := queryRouter{newCheckoutRouter(roots...)}
-		var running, most atomic.Int32
+		var mu sync.Mutex
+		running, most := 0, 0
 		router.onCall = func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-			now := running.Add(1)
-			defer running.Add(-1)
-			for before := most.Load(); now > before && !most.CompareAndSwap(before, now); before = most.Load() {
-			}
+			mu.Lock()
+			running++
+			most = max(most, running)
+			mu.Unlock()
 			time.Sleep(time.Second)
+			mu.Lock()
+			running--
+			mu.Unlock()
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil
 		}
 		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
@@ -244,7 +250,7 @@ func TestQueryLimitsItsParts(t *testing.T) {
 		for range 2 {
 			c.Check(strings.Count(<-answers, "\ndone\n"), qt.Equals, 6)
 		}
-		c.Assert(most.Load(), qt.Equals, int32(parallelParts))
+		c.Assert(most, qt.Equals, parallelParts)
 	})
 }
 
