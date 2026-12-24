@@ -485,7 +485,8 @@ connection with `"go-extras.github.io/gopls/brief": false` in `_meta`.
 
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only
-a separate gopls, `goplsd serve --backend`, still counts them from zero.
+a separate gopls, `goplsd serve --backend`, still counts them from zero. It has
+no `go_call_hierarchy`, and its `go_symbol_references` needs a file.
 
 ## Other projects and worktrees
 
