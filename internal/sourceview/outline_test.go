@@ -175,6 +175,8 @@ func TestLongOutline(t *testing.T) {
 		"one/a.go":  functions(402),
 		"long/a.go": long,
 		"long/b.go": long,
+		"half/a.go": long[:len(long)*4/5],
+		"half/b.go": long[:len(long)*2/5],
 		"wide/a.go": "package wide\n\nvar " + strings.Join(names, ", ") + " int\n\nfunc Long(" + strings.Repeat("parameter int, ", 20) + ") {}\n\nvar (\n\t" + strings.Join(names, " int\n\t") + " int\n)\n",
 	})
 	answer := outline(t, view, "big")
@@ -185,6 +187,7 @@ func TestLongOutline(t *testing.T) {
 	c.Check(len(answer.Text) > 39<<10 && len(answer.Text) < 41<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))
 	c.Check(answer.Text, qt.Matches, `(?s).*\n\t\.\.\. and \d+ more declarations from line \d+ on\n\nThe answer is long, .*\n\tlong/b\.go \(package big\): 250 declarations\n`)
 	c.Check(outline(t, view, "long/b.go").Text, qt.Contains, "\t2 func F000(")
+	c.Check(outline(t, view, "half").Text, qt.Matches, `(?s).*\n\nThe answer is long, .*\n\thalf/b\.go \(package big\): \d+ declarations\n`)
 	wide := outline(t, view, "wide").Text
 	c.Check(wide, qt.Contains, "\t5 func Long(parameter int, parameter int,")
 	c.Check(wide, qt.Contains, "...\n\t7-20 var N0, N1, N2, N3, N4, N5, N6, N7, N8, N9 and 2 more\n")
