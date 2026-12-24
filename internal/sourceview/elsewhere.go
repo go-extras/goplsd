@@ -22,7 +22,6 @@ const (
 	maxElsewhereTime  = 2 * time.Second // for all modules together
 	maxElsewhereNames = 5               // of one module
 	maxGoModBytes     = 1 << 20
-	maxImportsBytes   = 16 << 20 // the file that a call names
 )
 
 // missing is what a call asked for and the project does not have.
@@ -31,8 +30,9 @@ type missing struct {
 	names    []string // of symbols
 	packages []string // import paths
 
-	// used has the imports of the file that gives a name its meaning.
-	used map[string]imports
+	// used has the imports of the files that give a name its meaning. Both
+	// ends of a path can have the same name in different files.
+	used map[string][]imports
 
 	// similar reports that the answer has other names in place of these. Only a
 	// module with the name is worth a remark then.
@@ -48,36 +48,59 @@ func (m missing) without(found []string) missing {
 	return missing{queries: rest(m.queries), names: rest(m.names), packages: rest(m.packages), used: m.used, similar: m.similar}
 }
 
-// withImports adds the imports of the files in params. Their paths are absolute.
+// withImports adds the imports of the files in params. Their paths are
+// absolute. It reads no file that the session leaves out.
 func (v *View) withImports(ctx context.Context, wanted missing, params callArguments) missing {
-	if len(wanted.names) != 0 {
-		used, from := v.importsIn(ctx, params.File), v.importsIn(ctx, params.FromFile)
-		wanted.used = make(map[string]imports)
-		for _, name := range wanted.names {
-			wanted.used[name] = used
-			if name == plainName(params.From) {
-				wanted.used[name] = from
-			}
+	if len(wanted.names) == 0 || params.File == "" && params.FromFile == "" {
+		return wanted
+	}
+	ctx, cancel := context.WithTimeout(ctx, maxElsewhereTime)
+	defer cancel()
+	used, from := imports{unknown: true}, imports{unknown: true}
+	if tree, err := v.files(ctx); err == nil {
+		used, from = tree.imports(ctx, params.File), tree.imports(ctx, params.FromFile)
+		if tree.Close() != nil {
+			used.unknown, from.unknown = true, true
+		}
+	}
+	wanted.used = make(map[string][]imports)
+	for _, name := range wanted.names {
+		if name == plainName(params.From) {
+			wanted.used[name] = append(wanted.used[name], from)
+		}
+		if name == plainName(params.Symbol) || slices.Contains(plainNames(params.Symbols), name) {
+			wanted.used[name] = append(wanted.used[name], used)
 		}
 	}
 	return wanted
 }
 
-// importsIn returns the imports of a file in the workspace.
-func (v *View) importsIn(ctx context.Context, file string) imports {
-	module, ok := v.module(filepath.Dir(file))
-	if !ok || file == "" {
-		return imports{}
+// meanings returns what each name can mean.
+func (m missing) meanings() map[string][]string {
+	meanings := make(map[string][]string)
+	for _, name := range m.names {
+		if meanings[name] = []string{name}; len(m.used[name]) != 0 {
+			meanings[name] = nil
+			for _, used := range m.used[name] {
+				meanings[name] = append(meanings[name], used.expand(name))
+			}
+		}
 	}
-	name, err := filepath.Rel(module.Directory, file)
-	if err != nil {
-		return imports{}
+	return meanings
+}
+
+// imported returns the packages that a name can mean by their own name.
+func (m missing) imported(name string) (paths []string) {
+	for _, used := range m.used[name] {
+		paths = append(paths, used.paths...)
 	}
-	content, err := readIn(ctx, module.Directory, name, maxImportsBytes)
-	if err != nil {
-		return imports{}
-	}
-	return importsOf(parse(file, content))
+	return paths
+}
+
+// unclear reports whether a name can begin with a name that a file gives a
+// package, and goplsd could not read that file.
+func (m missing) unclear(name string) bool {
+	return strings.Contains(name, ".") && slices.ContainsFunc(m.used[name], func(used imports) bool { return used.unknown })
 }
 
 // missingIn finds the arguments that an answer does not know.
@@ -117,15 +140,23 @@ func missingIn(tool string, params callArguments, answer Outcome) missing {
 
 // elsewhere tells which modules of the checkout have what a call did not find.
 type elsewhere struct {
-	notes    map[string][]string // for each directory
-	found    map[string]bool     // for each argument
+	notes    map[string][]string  // for each directory
+	found    map[string]bool      // for each argument
+	symbols  map[string][]finding // for each name
 	complete bool
+}
+
+// finding is what a name means in one module.
+type finding struct {
+	directory string
+	text      string
+	imported  bool // by the file that gives the name its meaning
 }
 
 // lookElsewhere reads the source files of other modules. It needs no
 // registration of them and loads none.
 func (v *View) lookElsewhere(ctx context.Context, directories []string, wanted missing) elsewhere {
-	result := elsewhere{notes: make(map[string][]string), found: make(map[string]bool), complete: true}
+	result := elsewhere{notes: make(map[string][]string), found: make(map[string]bool), symbols: make(map[string][]finding), complete: !slices.ContainsFunc(wanted.names, wanted.unclear)}
 	if len(wanted.all()) == 0 {
 		return result
 	}
@@ -150,7 +181,29 @@ func (v *View) lookElsewhere(ctx context.Context, directories []string, wanted m
 			result.complete = false
 		}
 	}
+	for _, name := range wanted.names {
+		found := result.symbols[name]
+		// An import says which of the modules is meant.
+		if imported := slices.DeleteFunc(slices.Clone(found), func(entry finding) bool { return !entry.imported }); len(imported) != 0 {
+			found = imported
+		}
+		for _, entry := range found {
+			result.note(entry.directory, name, entry.text)
+		}
+	}
 	return result
+}
+
+func (e *elsewhere) note(directory, argument, text string) {
+	e.found[argument] = true
+	e.notes[directory] = append(e.notes[directory], text)
+}
+
+func andMore(text string, others int) string {
+	if others == 0 {
+		return text
+	}
+	return fmt.Sprintf("%s, and %d more", text, others)
 }
 
 func readIn(ctx context.Context, directory, name string, limit int64) ([]byte, error) {
@@ -176,6 +229,7 @@ func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) er
 		}
 	}
 	if len(wanted.queries)+len(wanted.names) != 0 {
+		meanings := wanted.meanings()
 		var mu sync.Mutex
 		err = tree.each(ctx, func(file watch.GoFile, content []byte) {
 			for i, query := range wanted.queries {
@@ -186,10 +240,9 @@ func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) er
 				matches[i] = append(matches[i], found...)
 				mu.Unlock()
 			}
-			for _, name := range wanted.names {
-				found := v.places(file.Path, content, []string{name}, wanted.used[name])
+			for name, found := range v.places(file.Path, content, meanings) {
 				mu.Lock()
-				places[name] = append(places[name], found[name]...)
+				places[name] = append(places[name], found...)
 				mu.Unlock()
 			}
 		})
@@ -197,28 +250,27 @@ func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) er
 	if closeErr := tree.Close(); err == nil {
 		err = closeErr
 	}
-	note := func(argument, text string, others int) {
-		result.found[argument] = true
-		if others != 0 {
-			text += fmt.Sprintf(", and %d more", others)
-		}
-		result.notes[v.Root] = append(result.notes[v.Root], text)
-	}
 	for i, query := range wanted.queries {
 		if found := matches[i]; len(found) != 0 {
 			best := slices.MinFunc(found, compareMatches)
-			note(query, fmt.Sprintf("%s (%s) %s", best.name, best.kind, v.position(best.file, best.line)), len(found)-1)
+			result.note(v.Root, query, andMore(fmt.Sprintf("%s (%s) %s", best.name, best.kind, v.position(best.file, best.line)), len(found)-1))
 		}
 	}
 	for _, name := range wanted.names {
 		if found := places[name]; len(found) != 0 {
-			meant, _ := best(found, "", wanted.used[name])
-			note(name, fmt.Sprintf("%s (%s) %s", meant[0].name, meant[0].kind, v.position(meant[0].path, meant[0].line(meant[0].at))), len(meant)-1)
+			imported := wanted.imported(name)
+			meant, _ := best(found, "", imported)
+			first := meant[0]
+			result.symbols[name] = append(result.symbols[name], finding{
+				directory: v.Root,
+				text:      andMore(fmt.Sprintf("%s (%s) %s", first.name, first.kind, v.position(first.path, first.line(first.at))), len(meant)-1),
+				imported:  first.fit == fitQualified && slices.Contains(imported, first.importPath),
+			})
 		}
 	}
 	for _, importPath := range wanted.packages {
 		if packages[importPath] {
-			note(importPath, "package "+strconv.Quote(importPath), 0)
+			result.note(v.Root, importPath, "package "+strconv.Quote(importPath))
 		}
 	}
 	if err == nil && tree.unread.Load() {

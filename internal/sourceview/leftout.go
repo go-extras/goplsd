@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -488,15 +489,32 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 	result := Supplement{Text: text.String()}
 	if unknown {
 		// The file can also only use a name of another module.
-		declared, err := l.declaration(ctx, read, asked, true)
+		declared, err := l.declares(ctx, read, file, asked)
 		if err != nil {
 			return Supplement{}, err
 		}
-		if declared != "" {
+		if declared {
 			result.found = []string{asked}
 		}
 	}
 	return result, nil
+}
+
+// declares reports whether the files that the build leaves out have what a name
+// means in one of them.
+func (l *LeftOut) declares(ctx context.Context, read Read, file, name string) (bool, error) {
+	var used imports
+	if err := read(ctx, []string{file}, func(_ string, content []byte) { used = importsOf(parse(file, content)) }); err != nil {
+		return false, err
+	}
+	meanings := used.meanings([]string{name})
+	var declared atomic.Bool
+	err := read(ctx, l.paths(), func(candidate string, content []byte) {
+		if slices.ContainsFunc(l.view.places(candidate, content, meanings)[name], func(p place) bool { return p.fit != fitMember && used.mean(name, file, p) }) {
+			declared.Store(true)
+		}
+	})
+	return declared.Load(), err
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or

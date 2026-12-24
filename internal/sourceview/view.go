@@ -127,6 +127,21 @@ func (s *sources) read(ctx context.Context, file watch.GoFile) ([]byte, bool) {
 	return content, err == nil
 }
 
+// imports returns those of a file. No file has none.
+func (s *sources) imports(ctx context.Context, name string) imports {
+	if name == "" {
+		return imports{}
+	}
+	if i := slices.IndexFunc(s.Files, func(file watch.GoFile) bool { return file.Path == name }); i >= 0 {
+		if content, ok := s.read(ctx, s.Files[i]); ok {
+			if file := parse(name, content); file != nil {
+				return importsOf(file)
+			}
+		}
+	}
+	return imports{unknown: true}
+}
+
 // canMiss completes the text for Answer.CanMiss.
 func (s *sources) canMiss(text string) string {
 	if s.unread.Load() {

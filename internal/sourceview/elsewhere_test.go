@@ -146,6 +146,72 @@ func TestImportsDecideInOtherModules(t *testing.T) {
 	c.Check(text, qt.Contains, "\t\thas Lint (function) lint/lint.go:3\n")
 }
 
+// Several modules can have a package with the same name. The file of a call says
+// which one it means, if goplsd can read it.
+func TestFileChoosesTheModule(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		".git/HEAD":             "",
+		"app/go.mod":            "module example.com/app\n",
+		"app/app.go":            "package app\n\nimport \"example.com/b/store\"\n\nvar _ = store.New\n",
+		"app/first.go":          "package app\n\nimport db \"example.com/a/store\"\n\nvar _ = db.New\n",
+		"app/second.go":         "package app\n\nimport db \"example.com/b/store\"\n\nvar _ = db.New\n",
+		"app/broken.go":         "import db \"example.com/b/store\"\n",
+		"app/private/hidden.go": "package private\n\nimport db \"example.com/b/store\"\n\nvar _ = db.New\n",
+		"app/use_windows.go":    "package app\n\nimport \"example.com/b/store\"\n\nvar _, _ = store.New, db.Close\n",
+		// Another build has a package with the same name.
+		"app/store/store_windows.go": "package store\n\ntype DB struct{}\n\nfunc New() {}\n\nfunc (DB) Close() {}\n",
+		"app/own.go":                 "package app\n\nimport \"example.com/app/store\"\n\nvar _ = store.New\n",
+		"app/renamed.go":             "package app\n\nimport local \"example.com/app/store\"\n\nvar _ = local.New\n",
+		"a/go.mod":                   "module example.com/a\n",
+		"a/store/store.go":           "package store\n\nfunc New() {}\n",
+		"b/go.mod":                   "module example.com/b\n",
+		"b/store/store.go":           "package store\n\n// New is here.\nfunc New() {}\n",
+	})
+	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	view.Root, view.Modules[0].Directory, view.Modules[0].GoMod = in("app"), in("app"), in("app/go.mod")
+	view.Filters = []string{"-private"}
+	tree := &savedTree{t: t}
+	tree.scan(in("app"))
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	const (
+		inA     = "\t\thas New (function) store/store.go:3\n"
+		inB     = "\t\thas New (function) store/store.go:4\n"
+		unclear = "goplsd could not search the whole checkout for db.New.\n"
+	)
+	a, b := "\t"+in("a")+"\n", "\t"+in("b")+"\n"
+	for _, test := range []struct{ name, tool, arguments, symbol, want string }{
+		{name: "import", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"app.go"}`, symbol: "store.New", want: b + inB + a},
+		{name: "no file", tool: "go_call_hierarchy", arguments: `{"symbol":"Run","from":"store.New"}`, symbol: "store.New", want: a + inA + b + inB},
+		{name: "own declaration", tool: "go_call_hierarchy", arguments: `{"symbol":"store.New"}`, symbol: "store.New"},
+		{name: "other build", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"use_windows.go"}`, symbol: "store.New", want: b + inB + a},
+		{name: "source", tool: "go_symbol_source", arguments: `{"symbols":["store.New"],"file":"app.go"}`, symbol: "store.New", want: b + inB + a},
+		{name: "own import", tool: "go_symbol_source", arguments: `{"symbols":["store.New"],"file":"own.go"}`, symbol: "store.New"},
+		{name: "own renamed import", tool: "go_symbol_source", arguments: `{"symbols":["local.New"],"file":"renamed.go"}`, symbol: "local.New"},
+		{name: "own path", tool: "go_symbol_source", arguments: `{"symbols":["example.com/app/store.New"],"file":"app.go"}`, symbol: "example.com/app/store.New"},
+		{name: "own name", tool: "go_symbol_source", arguments: `{"symbols":["New"],"file":"app.go"}`, symbol: "New"},
+		{name: "source without a file", tool: "go_symbol_source", arguments: `{"symbols":["store.New"]}`, symbol: "store.New"},
+		{name: "method of another package", tool: "go_symbol_references", arguments: `{"symbol":"Close","file":"use_windows.go"}`, symbol: "Close",
+			want: a + b + "Not found in their source files either: Close.\n"},
+		{name: "both ends", tool: "go_call_hierarchy", arguments: `{"symbol":"db.New","file":"second.go","from":"db.New","from_file":"first.go"}`, symbol: "db.New", want: a + inA + b + inB},
+		{name: "end", tool: "go_call_hierarchy", arguments: `{"symbol":"db.New","file":"second.go","from":"Run","from_file":"first.go"}`, symbol: "db.New", want: b + inB + a},
+		// The imports of these files are not known, so the name can mean more.
+		{name: "filtered file", tool: "go_symbol_references", arguments: `{"symbol":"db.New","file":"private/hidden.go"}`, symbol: "db.New", want: a + b + unclear},
+		{name: "no package clause", tool: "go_symbol_references", arguments: `{"symbol":"db.New","file":"broken.go"}`, symbol: "db.New", want: a + b + unclear},
+		{name: "plain name", tool: "go_symbol_references", arguments: `{"symbol":"Absent","file":"broken.go"}`, symbol: "Absent", want: a + b + "Not found in their source files either: Absent.\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := files.Supplement(t.Context(), tree.read, test.tool, json.RawMessage(test.arguments),
+				sourceview.Outcome{Failed: test.tool != "go_symbol_source", Texts: []string{"no symbol " + test.symbol + " in the workspace or in a package that it imports."}})
+			c.Assert(err, qt.IsNil)
+			_, text, _ := strings.Cut(got.Text, "Set dir to ask about one of them:\n")
+			c.Check(text, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestSearchInOtherModulesKeepsItsLimits(t *testing.T) {
 	c := qt.New(t)
 	view, root := newView(t, map[string]string{

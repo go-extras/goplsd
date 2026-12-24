@@ -71,8 +71,9 @@ func fitName(name, pkg, importPath, declared string) fit {
 
 // imports are those of a file.
 type imports struct {
-	paths []string          // of packages with the name that they declare
-	names map[string]string // the import path for each name that the file gives a package
+	paths   []string          // of packages with the name that they declare
+	names   map[string]string // the import path for each name that the file gives a package
+	unknown bool              // The file could not be read.
 }
 
 func importsOf(file *sourceFile) imports {
@@ -102,12 +103,36 @@ func (i imports) expand(symbol string) string {
 	return symbol
 }
 
-// places returns the declarations in a file that the names can mean.
-func (v *View) places(name string, content []byte, names []string, used imports) map[string][]place {
+// meanings returns what each name means in a file with these imports.
+func (i imports) meanings(names []string) map[string][]string {
+	meanings := make(map[string][]string)
+	for _, name := range names {
+		meanings[name] = []string{i.expand(name)}
+	}
+	return meanings
+}
+
+// mean reports whether a name in file can mean a place. The name of a package
+// alone says little: file has to be in the package or to import it.
+func (i imports) mean(name, file string, p place) bool {
+	return file == "" || p.fit != fitQualified || strings.HasPrefix(i.expand(name), p.importPath+".") ||
+		filepath.Dir(p.path) == filepath.Dir(file) || slices.Contains(i.paths, p.importPath)
+}
+
+// places returns the declarations in a file that the names can mean. A name
+// can have several meanings.
+func (v *View) places(name string, content []byte, names map[string][]string) map[string][]place {
 	importPath, ok := v.importPath(filepath.Dir(name))
-	if !ok || !slices.ContainsFunc(names, func(wanted string) bool {
-		return bytes.Contains(content, []byte(wanted[strings.LastIndexByte(wanted, '.')+1:]))
-	}) {
+	if !ok {
+		return nil
+	}
+	var mentioned []string
+	for wanted := range names {
+		if bytes.Contains(content, []byte(wanted[strings.LastIndexByte(wanted, '.')+1:])) {
+			mentioned = append(mentioned, wanted)
+		}
+	}
+	if len(mentioned) == 0 {
 		return nil
 	}
 	file := parse(name, content)
@@ -116,8 +141,12 @@ func (v *View) places(name string, content []byte, names []string, used imports)
 	}
 	found := make(map[string][]place)
 	for _, declared := range symbols(file.syntax) {
-		for _, wanted := range names {
-			if kind := fitName(used.expand(wanted), file.syntax.Name.Name, importPath, declared.name); kind != fitNone {
+		for _, wanted := range mentioned {
+			kind := fitNone
+			for _, meaning := range names[wanted] {
+				kind = min(kind, fitName(meaning, file.syntax.Name.Name, importPath, declared.name))
+			}
+			if kind != fitNone {
 				found[wanted] = append(found[wanted], place{declared, file, importPath, kind})
 			}
 		}
@@ -126,8 +155,9 @@ func (v *View) places(name string, content []byte, names []string, used imports)
 }
 
 // best returns the places that a name means, and others with the same name.
-// Names mean first what they mean in file, if it is not empty.
-func best(found []place, file string, used imports) (meant, others []place) {
+// Names mean first what they mean in file, if it is not empty, and then what
+// they mean in the imported packages.
+func best(found []place, file string, imported []string) (meant, others []place) {
 	slices.SortFunc(found, func(a, b place) int {
 		return cmp.Or(cmp.Compare(a.fit, b.fit), cmp.Compare(testOrder(a.path), testOrder(b.path)), cmp.Compare(a.path, b.path), cmp.Compare(a.at, b.at))
 	})
@@ -145,8 +175,8 @@ func best(found []place, file string, used imports) (meant, others []place) {
 	}
 	if qualified := count(fitQualified); qualified != 0 {
 		found = found[:qualified]
-		if imported := slices.DeleteFunc(slices.Clone(found), func(p place) bool { return !slices.Contains(used.paths, p.importPath) }); len(imported) != 0 {
-			found = imported
+		if used := slices.DeleteFunc(slices.Clone(found), func(p place) bool { return !slices.Contains(imported, p.importPath) }); len(used) != 0 {
+			found = used
 		}
 		return found, nil
 	}
@@ -177,16 +207,12 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
-	var used imports
-	if i := slices.IndexFunc(tree.Files, func(file watch.GoFile) bool { return file.Path == params.File }); i >= 0 {
-		if content, ok := tree.read(ctx, tree.Files[i]); ok {
-			used = importsOf(parse(params.File, content))
-		}
-	}
+	used := tree.imports(ctx, params.File)
+	meanings := used.meanings(names)
 	var mu sync.Mutex
 	found := make(map[string][]place)
 	err = tree.each(ctx, func(file watch.GoFile, content []byte) {
-		if places := v.places(file.Path, content, names, used); len(places) != 0 && v.selected(file.Path, content) {
+		if places := v.places(file.Path, content, meanings); len(places) != 0 && v.selected(file.Path, content) {
 			mu.Lock()
 			for name, list := range places {
 				found[name] = append(found[name], list...)
@@ -205,7 +231,7 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 			absent = append(absent, name)
 			continue
 		}
-		meant, others := best(found[name], params.File, used)
+		meant, others := best(found[name], params.File, used.paths)
 		out.symbol(name, meant, others, func(p place) string { return v.methods(ctx, tree, p) })
 	}
 	if err := tree.Close(); err != nil {
@@ -456,10 +482,11 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 			return Supplement{}, err
 		}
 	}
+	meanings := used.meanings(names)
 	var mu sync.Mutex
 	found := make(map[string][]place)
 	if err := read(ctx, paths, func(file string, content []byte) {
-		for name, list := range l.view.places(file, content, names, used) {
+		for name, list := range l.view.places(file, content, meanings) {
 			mu.Lock()
 			found[name] = append(found[name], list...)
 			mu.Unlock()
@@ -469,15 +496,18 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}
 	out := newSourceText(l.view)
 	var variants strings.Builder
-	var absent []string
+	var absent, answered []string
 	for _, name := range names {
+		if slices.ContainsFunc(found[name], func(p place) bool { return used.mean(name, params.File, p) }) {
+			answered = append(answered, name)
+		}
 		if len(found[name]) == 0 {
 			if outcome.missing(name) {
 				absent = append(absent, name)
 			}
 			continue
 		}
-		meant, _ := best(found[name], params.File, used)
+		meant, _ := best(found[name], params.File, used.paths)
 		if outcome.Failed || outcome.missing(name) {
 			for _, p := range meant[:min(len(meant), maxSameName)] {
 				out.code(p, ", "+l.selection(p.path), func(p place) string { return l.methods(ctx, read, p) })
@@ -499,5 +529,5 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 		}
 		return Supplement{Partial: &Answer{Text: text, CanMiss: "the other symbols of the call"}}, nil
 	}
-	return Supplement{Text: text, found: slices.Collect(maps.Keys(found))}, nil
+	return Supplement{Text: text, found: answered}, nil
 }
