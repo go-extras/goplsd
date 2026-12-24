@@ -81,6 +81,51 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 	c.Assert(source(map[string]any{"symbols": []string{"d.T"}, "file": "c/c.go"}), qt.Equals, codeAt("d/d.go:3", "type T struct{}\n")+"Methods in d.go: Close:5\n\n")
 }
 
+// The name of a package can differ from its directory, and can also be the
+// name of a type or of the tests beside it.
+func TestSourceOfAQualifiedName(t *testing.T) {
+	files := map[string]string{
+		"go.mod":           "module example.com/app\n",
+		"go-lib/lib.go":    "package lib\n\ntype T struct{}\n\nfunc (T) Run() {}\n\nfunc Open() {}",
+		"go-lib/a_test.go": "package lib_test\n\ntype T struct{}\n\nfunc (T) TestRun() {}\n\nfunc Open() {}\n",
+		"other/other.go":   "package other\n\ntype lib struct{}\n\nfunc (lib) Open() {}\n",
+	}
+	for i := range 45 {
+		files[fmt.Sprintf("many/p%02d/p.go", i)] = "package p\n\nfunc Many() {}\n"
+	}
+	view, _ := newView(t, files)
+	for _, test := range []struct {
+		name    string
+		symbols []string
+		want    string
+	}{
+		{"package name", []string{"lib.T"}, codeAt("go-lib/lib.go:3", "type T struct{}\n") + "Methods in lib.go: Run:5\n\n"},
+		{"function and method", []string{"lib.Open"}, codeAt("go-lib/lib.go:7", "func Open() {}\n") + "\n"},
+		{
+			"tests last", []string{"T"},
+			codeAt("go-lib/lib.go:3", "type T struct{}\n") + "Methods in lib.go: Run:5\n\n" +
+				codeAt("go-lib/a_test.go:3", "type T struct{}\n") + "Methods in a_test.go: TestRun:5\n\n",
+		},
+		{
+			"repeated", []string{"T.Run", "absent", " absent", ""},
+			codeAt("go-lib/lib.go:5", "func (T) Run() {}\n") + "\nNot found in the source files of the workspace: absent.\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": test.symbols})
+			c.Assert(err, qt.IsNil)
+			_, text, _ = strings.Cut(text, "\n\n")
+			c.Assert(text, qt.Equals, test.want)
+		})
+	}
+	c := qt.New(t)
+	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"Many"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.Count(text, "\tp.Many (function)"), qt.Equals, 40)
+	c.Assert(text, qt.Contains, "\n\t... and 5 more\n")
+}
+
 func TestSourceOfLongDeclarations(t *testing.T) {
 	c := qt.New(t)
 	constants := func(prefix string, count int) string {
