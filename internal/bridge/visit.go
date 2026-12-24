@@ -266,10 +266,7 @@ func (c *connection) modulesInstead(ctx context.Context, own Selection, path str
 	if len(modules) == 0 {
 		modules = modulesAround(ctx, path)
 	}
-	if code != contract.CodeUnavailableRoot {
-		modules = c.served(ctx, own, modules)
-	}
-	return modules
+	return c.served(ctx, own, modules)
 }
 
 func (c *connection) choose(ctx context.Context, own Selection, choices []Choice) Choice {

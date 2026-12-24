@@ -298,6 +298,10 @@ func TestDirOutsideModulesNamesThem(t *testing.T) {
 	defer closeLinux()
 	c.Check(answer(t, linux, "go_search", map[string]any{"query": "x", "dir": in("repo")}), qt.Equals, refused+sdk)
 	c.Check(search(in("repo")), qt.Equals, refused+app+sdk)
+	router.mu.Lock()
+	router.roots = append(router.roots, in("repo"))
+	router.mu.Unlock()
+	c.Check(answer(t, linux, "go_search", map[string]any{"query": "x", "dir": in("repo")}), qt.Equals, refused+sdk)
 
 	// The list of modules must not hide another reason.
 	router.mu.Lock()
