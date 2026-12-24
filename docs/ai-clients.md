@@ -349,6 +349,13 @@ Code loads their definitions at the start. The other tools stay behind the
 search. To defer all of them, set `"alwaysLoad": false` for the server in the
 configuration of Claude Code.
 
+Codex lists an MCP server with the first line of this text and without the names
+of its tools. This line therefore names the most useful ones. The model finds the
+others in the `ALL_TOOLS` list of Codex. To show it the complete text and all
+definitions at the start, add `omit_tools_from = ["deferred"]` to the table of
+the server in `config.toml`. With Codex 0.179.0, it makes each request about
+13 KB longer.
+
 If your client does not show this text, or an agent still searches Go code with
 `grep`, add this to the `AGENTS.md` or `CLAUDE.md` of the project:
 

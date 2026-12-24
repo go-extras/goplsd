@@ -45,9 +45,11 @@ const (
 
 // resilientInstructions is all that many agents see of goplsd before their
 // first call, because the clients list the tools only by name. Claude Code cuts
-// the text after 2 KB, and sessions without Go code pay for it, too.
-const resilientInstructions = "For Go code, use these tools instead of a text search with grep or rg. " +
-	"They know types, scopes, interfaces and build tags, so one call answers what takes several searches:\n" +
+// the text after 2 KB, and sessions without Go code pay for it, too. Codex
+// shows only 250 characters of the first line and no names of the tools.
+const resilientInstructions = "For Go code, use go_search (find a declaration), go_symbol_source (read code by name), " +
+	"go_symbol_references (find all uses) and go_diagnostics (errors after an edit) instead of a text search with grep, rg or sed.\n" +
+	"These tools know types, scopes, interfaces and build tags, so one call answers what takes several searches:\n" +
 	"- go_search: where is a function, method, type or constant declared? A query can have several names: Open|Close.\n" +
 	"- go_symbol_source: read the code of functions, methods and types by name, several at once. " +
 	"Use it instead of grep -A or reading a part of a file. With only a file or a package directory, it lists all declarations there.\n" +

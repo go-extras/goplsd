@@ -7,6 +7,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -479,7 +480,12 @@ func TestResilientInstructionsNameTheTools(t *testing.T) {
 	if size := len(resilientInstructions); size >= 2048 {
 		c.Errorf("%d bytes, and Claude Code cuts the text after 2 KB", size)
 	}
-	c.Assert(resilientInstructions, qt.Contains, "instead of a text search")
+	first, _, _ := strings.Cut(resilientInstructions, "\n")
+	c.Assert(len(first) <= 250, qt.IsTrue, qt.Commentf("Codex cuts the first line, it has %d bytes", len(first)))
+	c.Assert(first, qt.Contains, "instead of a text search")
+	for _, tool := range append([]string{"go_diagnostics"}, frequentTools...) {
+		c.Check(first, qt.Contains, tool)
+	}
 	for _, tool := range []string{"go_search", "go_symbol_source", "go_symbol_references", "go_call_hierarchy", "go_package_api", "go_diagnostics"} {
 		c.Check(resilientInstructions, qt.Contains, "\n- "+tool+": ")
 	}
