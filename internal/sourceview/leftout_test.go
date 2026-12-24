@@ -76,6 +76,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	paths := "Paths are relative to " + filepath.ToSlash(root) + "\n"
+	nested := "The project does not include these modules of the checkout. Set dir to ask about one of them:\n\t" + in("nested") + "\n"
 	refused := sourceview.Outcome{Failed: true}
 	const noTests = "Of the files outside this build, _test.go files with matches are left out. Set include_tests to search them.\n"
 	nothing := sourceview.Outcome{Texts: []string{"No symbols found.\n"}}
@@ -90,14 +91,14 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "The project is loaded for linux/amd64. This build leaves out 7 Go files:\n" +
 			"\t2 selected with GOOS=darwin\n\t1 that no known platform or tag selects\n\t1 selected with -tags=chosen,ignore\n" +
 			"\t1 selected with -tags=chosen,integration\n\t1 selected with GOOS=windows\n\t1 selected with GOOS=windows -tags=\n" +
-			"go_search also finds declarations in these files.\n",
+			"go_search also finds declarations in these files.\n" + nested,
 	}, {
 		name: "match", tool: "go_search", arguments: map[string]any{"query": "darwin"}, outcome: nothing,
 		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
 			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
 	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
-		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n",
+		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
 	}, {

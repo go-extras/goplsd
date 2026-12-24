@@ -226,6 +226,59 @@ func TestUnusableDirIsNotIgnored(t *testing.T) {
 	c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(nested, "x.go")}), qt.Contains, "main ")
 }
 
+// An agent can only choose a module that it knows.
+func TestDirOutsideModulesNamesThem(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
+	for _, name := range []string{"repo/.git", "repo/app/go.mod", "repo/sdk/go/go.mod", "repo/web/a.js", "plain/a.js"} {
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
+	}
+	router := newCheckoutRouter(in("repo/app"))
+	client, closeClient := resilientClientOf(t, router, Selection{CWD: in("repo/web")})
+	defer closeClient()
+	app, sdk := "\n\t"+in("repo/app"), "\n\t"+in("repo/sdk/go")
+	const start = "This session did not start in a Go module, but its checkout has some."
+	const refused = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:"
+	search := func(dir string) string {
+		return answer(t, client, "go_search", map[string]any{"query": "x", "dir": dir})
+	}
+	c.Check(search(""), qt.Equals, start+" Set dir to one of them, or give the absolute path of a file:"+app+sdk)
+	c.Check(search(in("repo")), qt.Equals, refused+app+sdk)
+	c.Check(search(in("repo/sdk")), qt.Equals, refused+sdk)
+	c.Check(search(in("repo/web")), qt.Equals, refused+app+sdk)
+	c.Check(search(in("repo/app")), qt.Equals, `app {"query":"x"}`)
+	// The reason is another one inside a module, and here there is none.
+	c.Check(search(in("repo/sdk/go")), qt.Contains, "no registered Go project contains this path")
+	c.Check(search(in("plain")), qt.Contains, "no registered Go project contains this path")
+}
+
+func TestContextsNameModulesBelowARoot(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	var want strings.Builder
+	want.WriteString("\n" + base)
+	for i := range 12 {
+		module := filepath.Join(base, fmt.Sprintf("m%02d", i))
+		c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(module, "go.mod"), nil, 0o600), qt.IsNil)
+		if i < 10 {
+			want.WriteString("\n\t" + module)
+		}
+	}
+	want.WriteString("\n\t... and 2 more")
+	router := &listRouter{checkoutRouter: newCheckoutRouter(), projects: []Project{{Root: base}, {Root: filepath.Join(base, "m03")}}}
+	client, closeClient := resilientClientOf(t, router, Selection{})
+	defer closeClient()
+	text := answer(t, client, "goplsd_contexts", nil)
+	_, list, found := strings.Cut(text, "need a context ID.\n")
+	c.Assert(found, qt.IsTrue)
+	c.Check(list, qt.Equals, want.String()+"\n"+filepath.Join(base, "m03"))
+}
+
 // Two profiles of a project can put one directory into different roots.
 func TestProfileSelectsTheRoot(t *testing.T) {
 	t.Parallel()
@@ -254,6 +307,8 @@ func TestProfileSelectsTheRoot(t *testing.T) {
 			}
 			client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot, Profile: selected})
 			defer closeClient()
+			// The two projects load independently of each other.
+			answer(t, client, "go_search", map[string]any{"query": "x"})
 			answer(t, client, "go_search", map[string]any{"query": "x", "dir": test.dir})
 			want := []string{"main" + selected}
 			if test.load != "" {

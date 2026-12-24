@@ -377,7 +377,11 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	}
 	c.mu.Lock()
 	timedOut := c.workspace.State == stateDegraded && c.workspace.Failure.Code == contract.CodeTimeout
+	inactive := c.workspace.State == stateInactive
 	c.mu.Unlock()
+	if inactive {
+		return nil, contract.NewWorkspaceInactive(modulesAround(ctx, c.selection.CWD))
+	}
 	if timedOut {
 		if err := c.blockedAccess(ctx); err != nil {
 			return nil, err
@@ -398,7 +402,7 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	case stateDegraded:
 		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
 	default:
-		return nil, contract.NewWorkspaceInactive()
+		return nil, contract.NewWorkspaceInactive(nil)
 	}
 }
 

@@ -27,7 +27,9 @@ func TestLaunchRoot(t *testing.T) {
 		{name: "never pick a sibling", cwd: "one/web", markers: []string{"one/.git", "one/backend/go.mod"}},
 		{name: "ambiguous children", cwd: "one", markers: []string{"one/.git", "one/a/go.mod", "one/b/go.mod"}},
 		{name: "nested checkout is separate", cwd: "one", markers: []string{"one/.git", "one/sub/.git", "one/sub/go.mod"}},
-		{name: "no recursive discovery", cwd: "one", markers: []string{"one/.git", "one/sub/app/go.mod"}},
+		{name: "single module further down", cwd: "one", markers: []string{"one/.git", "one/sub/app/go.mod"}, want: "one/sub/app"},
+		{name: "examples below the single module", cwd: "one", markers: []string{"one/.git", "one/app/go.mod", "one/app/examples/a/go.mod", "one/web/tools/b/go.mod"}, want: "one/app"},
+		{name: "ambiguous modules further down", cwd: "one", markers: []string{"one/.git", "one/a/app/go.mod", "one/b/app/go.mod"}},
 		{name: "no home scan", cwd: ".", markers: []string{"go.mod", "one/go.mod"}},
 		{name: "stop before home", cwd: "one", markers: []string{"go.work"}},
 	} {

@@ -222,6 +222,15 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 		if inside && !dir && ctx.Err() == nil {
 			return visitKey{}, nil
 		}
+		if dir && workspace.ModuleOf(path) == "" {
+			modules, _ := workspace.Modules(ctx, path)
+			if len(modules) == 0 {
+				modules = modulesAround(ctx, path)
+			}
+			if len(modules) != 0 {
+				err = contract.NewNoModuleError(modules)
+			}
+		}
 		return visitKey{}, err
 	}
 	chosen := bestChoice(choices, own.ContextID, c.ownProfile(ctx, own, choices))
@@ -305,6 +314,23 @@ func (c *connection) awaitTarget(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return nil
+}
+
+// modulesAround returns the Go modules of the checkout around a directory.
+func modulesAround(ctx context.Context, directory string) []string {
+	if directory == "" {
+		return nil
+	}
+	directory, err := project.CanonicalPath(directory)
+	if err != nil {
+		return nil
+	}
+	checkout := workspace.CheckoutOf(directory)
+	if checkout == "" {
+		return nil
+	}
+	modules, _ := workspace.Modules(ctx, checkout)
+	return modules
 }
 
 // moduleOf returns the innermost directory around a path that begins a module

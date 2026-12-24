@@ -190,11 +190,30 @@ func (f Failure) blockedDirectory() (string, accessText, bool) {
 }
 
 // NewWorkspaceInactive answers a Go tool call of a connection without a
-// default project.
-func NewWorkspaceInactive() *Error {
+// default project. modules are the Go modules of the checkout around it.
+func NewWorkspaceInactive(modules []string) *Error {
 	err := NewError(CodeUnavailableRoot, Identity{}, nil)
 	err.failure.Message = "This session did not start in a Go project. Give the absolute path of a file, or set dir to a directory of a registered project. goplsd_contexts lists the projects."
+	if len(modules) != 0 {
+		err.failure.Message = "This session did not start in a Go module, but its checkout has some. Set dir to one of them, or give the absolute path of a file:" + moduleList(modules)
+	}
 	return err
+}
+
+// NewNoModuleError refuses a directory outside the Go modules of its checkout.
+func NewNoModuleError(modules []string) *Error {
+	err := NewError(CodeUnavailableRoot, Identity{}, nil)
+	err.failure.Message = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:" + moduleList(modules)
+	return err
+}
+
+func moduleList(modules []string) string {
+	const limit = 10
+	text := "\n\t" + strings.Join(modules[:min(len(modules), limit)], "\n\t")
+	if len(modules) > limit {
+		text += fmt.Sprintf("\n\t... and %d more", len(modules)-limit)
+	}
+	return text
 }
 
 // NewGoSDKError reports an unavailable SDK without exposing launcher paths.

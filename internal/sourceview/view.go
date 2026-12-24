@@ -87,7 +87,11 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")
 	}
-	return ask(v, ctx, arguments)
+	answer, err := ask(v, ctx, arguments)
+	if err == nil && (tool == "go_workspace" || (Outcome{Texts: []string{answer.Text}}).unknown()) {
+		answer.Text += v.otherModules(ctx)
+	}
+	return answer, err
 }
 
 // sources are the Go files of the workspace during one call.

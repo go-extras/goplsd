@@ -55,9 +55,10 @@ URLs cannot run this local command.
 | Outside a checkout, choosing between registered projects for each call | `mcp --multi --resilient` |
 
 Automatic mode registers a missing project from the launch directory. It
-recognizes a containing Go workspace, a Go module or a single unambiguous
-child module at a Git root. In a repository with several independent
-modules, start the client in the right one. A global `cwd` or `--root` pointing
+recognizes a containing Go workspace, a Go module or, at a Git root, the only
+module below it. In a repository with several independent modules, start the
+client in the one that you work on most. The tools reach the others with
+[`dir`](#several-modules-in-one-repository). A global `cwd` or `--root` pointing
 at last week's project pins every session to it. Remove that override before
 using automatic selection. Changing directories in a terminal after startup
 does not move the MCP connection.
@@ -516,7 +517,21 @@ the answer uses it. Otherwise it uses the default profile of that project. If
 the chosen profile does not work, the call reports why. It does not answer for
 another build.
 
-This also works in a session that did not start in a Go project, for example in
+### Several modules in one repository
+
+A session loads one module or one `go.work`. Modules beside it, such as
+`examples` or an SDK, are projects of their own. If a tool does not find a name
+or a package, the answer lists the other modules of the checkout, and `dir`
+selects one of them. `go_workspace` lists them, too. Automatic mode registers
+the checkout if the session's module does not contain them all.
+
+If `go.work` exists but does not use a module, the `go` command refuses to work
+there, and so the tools cannot answer for it. The answer names these modules
+separately. Add them to `go.work`, or use a profile with `gowork` set to `off`.
+
+### Sessions outside a Go project
+
+`dir` also works in a session that did not start in a Go project, for example in
 a directory with several repositories. Every call then needs an absolute path
 or `dir`, and only the tools that take one are listed.
 
@@ -554,7 +569,7 @@ shell.
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
-| `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
+| `inactive` | No default was selected. Set `dir`, start in the module, set an explicit root, or dispatch by context ID. |
 | "no registered Go project contains this path" | Start a session in that project once, or run `goplsd project add --root DIRECTORY`. For a dependency, use `go_package_api`. |
 | `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available by their paths. |
 | Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |

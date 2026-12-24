@@ -6,7 +6,12 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/workspace"
 )
+
+// maxListedModules bounds the modules of a checkout without one in its root.
+const maxListedModules = 10
 
 // Project is a registered project with the contexts of its own directory.
 type Project struct {
@@ -66,6 +71,15 @@ func (c *connection) projectList(ctx context.Context, path string) (*mcp.CallToo
 				text.WriteString(choice.Profile + " ")
 			}
 			text.WriteString(choice.ContextID)
+		}
+		if len(p.Contexts) == 0 && workspace.ModuleOf(p.Root) == "" {
+			modules, _ := workspace.Modules(ctx, p.Root)
+			for _, module := range modules[:min(len(modules), maxListedModules)] {
+				text.WriteString("\n\t" + module)
+			}
+			if len(modules) > maxListedModules {
+				fmt.Fprintf(&text, "\n\t... and %d more", len(modules)-maxListedModules)
+			}
 		}
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text.String()}}}, nil

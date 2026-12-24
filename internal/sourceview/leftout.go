@@ -168,7 +168,11 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		return supplement, err
 	}
 	hint, err := l.hint(ctx, read, tool, params, outcome)
+	elsewhere := strings.Contains(supplement.Text, "found by name only") || strings.Contains(supplement.Text, "with these declarations")
 	supplement.Text += hint
+	if tool == "go_workspace" || !elsewhere && (outcome.unknown() || (Outcome{Texts: []string{hint}}).unknown()) {
+		supplement.Text += l.view.otherModules(ctx)
+	}
 	return supplement, err
 }
 

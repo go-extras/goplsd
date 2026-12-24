@@ -128,12 +128,19 @@ If the active profile sets `gowork` to `off`, automatic mode selects the
 nearest module. Otherwise, when a workspace leaves out the launch module,
 the launcher declines to select the other members. This also applies when
 `go.work` and `go.mod` share a directory.
-When started at a checkout root with neither file, it can select one
-unambiguous module or workspace in an immediate child. This check reads
-at most 257 entries and declines directories with more than 256. It skips
-hidden directories, nested checkouts, `node_modules`, `vendor` and `testdata`.
-Start in the intended module if you have several. A later `cd` in a shell
-does not move the connection.
+When started at a checkout root with neither file, it selects the module or
+workspace that is the least deep, if there is only one at that depth. This
+search reads at most 20,000 directories and selects nothing in a larger
+checkout. It skips hidden directories, names that begin with an underscore,
+nested checkouts, `node_modules`, `vendor` and `testdata`. A later `cd` in a
+shell does not move the connection.
+
+With `--multi`, the launcher also registers the checkout if it has modules
+outside the selected one and no registration covers them. The tools can then
+answer for these modules with `dir`. An edit plan of a module can then also
+change other files of the checkout, for example if a `replace` directive points
+to a module beside it. A checkout that contains the home directory is never
+searched or registered.
 
 Automatic registrations persist under `project list` with discovery set to
 `none`. A linked worktree covered by a Git registration uses that project's

@@ -93,6 +93,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Assert(broker.Close(), qt.IsNil)
 	broken.wait(t)
 
+	checkOtherModules(t, ctx, runtimeDir, sdk, home)
+
 	// Launching outside a Go project retains explicit broker tools only.
 	t.Chdir(home)
 	outside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
@@ -109,6 +111,62 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Check(names, qt.Not(qt.Contains), "go_workspace")
 	c.Assert(client.Close(), qt.IsNil)
 	outside.wait(t)
+}
+
+// A session finds the other modules of its checkout without a registration by
+// hand, also if the checkout has none in its root.
+func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home string) {
+	t.Helper()
+	c := qt.New(t)
+	files := map[string]string{
+		".git/HEAD":          "",
+		"web/index.js":       "",
+		"app/go.mod":         "module example.test/app\n\ngo 1.26.11\n",
+		"app/app.go":         "package app\n\nfunc InApp() {}\n",
+		"tools/lint/go.mod":  "module example.test/lint\n\ngo 1.26.11\n",
+		"tools/lint/lint.go": "package lint\n\nfunc InLint() {}\n",
+	}
+	quoted := func(path string) string {
+		data, err := json.Marshal(path)
+		c.Assert(err, qt.IsNil)
+		return strings.Trim(string(data), `"`)
+	}
+	search := func(client *mcp.ClientSession, query, dir string) (string, bool) {
+		arguments := map[string]any{"query": query}
+		if dir != "" {
+			arguments["dir"] = dir
+		}
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: arguments})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		return string(text), answer.IsError
+	}
+	for _, launch := range []struct{ directory, state string }{{"web", "inactive"}, {"app", "attached"}} {
+		// Each launch has to register its own checkout.
+		checkout := filepath.Join(home, "several-"+launch.directory)
+		for name, content := range files {
+			file := filepath.Join(checkout, filepath.FromSlash(name))
+			c.Assert(os.MkdirAll(filepath.Dir(file), 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(file, []byte(content), 0o600), qt.IsNil)
+		}
+		cwd, tool := filepath.Join(checkout, launch.directory), filepath.Join(checkout, "tools", "lint")
+		t.Chdir(cwd)
+		launcher := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+		client := launcher.connect(t, ctx)
+		checkAutomaticStatus(t, ctx, client, launch.state)
+		text, failed := search(client, "InLint", "")
+		c.Check(failed, qt.Equals, launch.state == "inactive")
+		c.Check(text, qt.Contains, quoted(tool))
+		text, failed = search(client, "InLint", cwd)
+		c.Check(failed, qt.Equals, launch.state == "inactive")
+		c.Check(text, qt.Contains, quoted(tool))
+		text, failed = search(client, "InLint", tool)
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "InLint (function) lint.go:3")
+		c.Assert(client.Close(), qt.IsNil)
+		launcher.wait(t)
+	}
 }
 
 // The engine does not know a file that the build leaves out. The answers still
