@@ -21,31 +21,39 @@ type word struct {
 	open bool
 }
 
+// block is a part of a line between two words or signs, such as if and fi.
+type block struct {
+	opening string // its first word, or "(" for a subshell
+	// changed names what its commands set. They perhaps did not run.
+	changed []string
+	outside shell // the state before a subshell
+	list    list  // the one that the block belongs to
+}
+
+// list is a sequence such as a && b || c.
+type list struct {
+	before  shell
+	failing bool     // An earlier command can have ended it.
+	either  bool     // It has ||, so each later command runs only sometimes.
+	changed []string // by commands that perhaps did not run
+}
+
+// lineParser reads a line. now has the state for the next command.
+type lineParser struct {
+	now      shell
+	list     list
+	blocks   []block
+	words    []word
+	piped    bool // The command reads the output of another one.
+	input    bool // It reads a file or a text of the line.
+	commands []command
+}
+
 // parseShell finds the simple commands of a line. It knows the parts of the
 // shell language that agents use for look-ups, and is no complete parser: a
 // construct that it does not know only costs a reminder.
 func parseShell(line string, now shell) []command {
-	var commands []command
-	var words []word
-	piped := false
-	list := now // the state before a list of commands such as a && b
-	type subshell struct{ parent, list shell }
-	var parents []subshell
-	finish := func(pipe bool) {
-		words = withoutKeyword(words)
-		if len(words) != 0 && !piped && !pipe {
-			now = now.run(words) // Each part of a pipe runs in a shell of its own.
-		}
-		words = withoutPrefix(words)
-		if len(words) != 0 {
-			if words[0].text == "cd" && !piped && !pipe {
-				now.dir = now.changeDirectory(words[1:])
-			} else {
-				commands = append(commands, command{words: words, dir: now.dir, input: piped})
-			}
-		}
-		words, piped = nil, pipe
-	}
+	p := lineParser{now: now, list: list{before: now}}
 	for len(line) != 0 {
 		switch c := line[0]; {
 		case c == ' ' || c == '\t' || c == '\r':
@@ -59,46 +67,152 @@ func parseShell(line string, now shell) []command {
 				line = ""
 			}
 		case strings.HasPrefix(line, "||"), strings.HasPrefix(line, "&&"):
+			p.finish(false)
+			if c == '|' {
+				p.now, p.list.either = p.now.forget(p.list.changed), true
+			}
 			line = line[2:]
-			finish(false)
 		case c == '|':
 			line = strings.TrimPrefix(line[1:], "&")
-			finish(true)
+			p.finish(true)
 		case strings.HasPrefix(line, "<<") && !strings.HasPrefix(line, "<<<"):
 			line = skipDocument(line)
-			piped = true
+			p.input = true
 		case c == '<' || c == '>' || strings.HasPrefix(line, "&>") || redirects(line):
 			rest := strings.TrimLeft(line, "0123456789&<>|")
-			piped = piped || strings.Contains(line[:len(line)-len(rest)], "<")
-			_, line = now.nextWord(strings.TrimLeft(rest, " \t"))
+			p.input = p.input || strings.Contains(line[:len(line)-len(rest)], "<")
+			_, line = p.now.nextWord(strings.TrimLeft(rest, " \t"))
 		case c == ';' || c == '\n':
+			p.finish(false)
+			p.endList()
+			if last := len(p.blocks) - 1; last >= 0 && strings.HasPrefix(line, ";;") {
+				p.now = p.now.forget(p.blocks[last].changed) // The next case begins.
+			}
 			line = line[1:]
-			finish(false)
-			list = now
 		case c == '&':
 			line = line[1:]
-			finish(false)
-			now = list // The list runs in a shell of its own.
+			p.finish(false)
+			p.now, p.list.changed = p.list.before, nil // The list runs in a shell of its own.
+			p.endList()
 		case c == '(':
 			line = line[1:]
-			finish(false)
-			parents = append(parents, subshell{now, list})
-			list = now
+			p.finish(false)
+			p.open("(")
 		case c == ')':
 			line = line[1:]
-			finish(false)
-			if last := len(parents) - 1; last >= 0 {
-				now, list = parents[last].parent, parents[last].list
-				parents = parents[:last]
+			p.finish(false)
+			if last := len(p.blocks) - 1; last >= 0 && p.blocks[last].opening == "(" {
+				p.close()
 			}
 		default:
+			state := p.now
+			if len(p.words) != 0 && isAssignment(line) && len(withoutPrefix(p.words)) == 0 {
+				state = p.now.run(p.words) // B=$A in A=1 B=$A has the new value.
+			}
 			var next word
-			next, line = now.nextWord(line)
-			words = append(words, next)
+			next, line = state.nextWord(line)
+			if p.words = append(p.words, next); len(p.words) == 1 {
+				p.enterBlock()
+			}
 		}
 	}
-	finish(false)
-	return commands
+	p.finish(false)
+	return p.commands
+}
+
+// finish ends a simple command. With pipe, another one reads its output.
+func (p *lineParser) finish(pipe bool) {
+	before := p.now
+	alone := !p.piped && !pipe // Each part of a pipe runs in a shell of its own.
+	if len(p.words) != 0 && alone {
+		p.now = p.now.run(p.words)
+	}
+	words := withoutPrefix(p.words)
+	changes := len(words) == 0 // only assignments
+	if len(words) != 0 {
+		var dir string
+		if dir, changes = p.now.changeDirectory(words); !changes {
+			p.commands = append(p.commands, command{words: words, dir: p.now.dir, input: p.piped || p.input})
+		} else if alone {
+			p.now.dir = dir
+		}
+	}
+	changed := p.now.differences(before)
+	if p.list.either {
+		p.now = p.now.forget(changed)
+	} else if p.list.failing {
+		p.list.changed = append(p.list.changed, changed...)
+	}
+	if last := len(p.blocks) - 1; last >= 0 {
+		p.blocks[last].changed = append(p.blocks[last].changed, changed...)
+	}
+	if !changes || !alone {
+		p.list.failing = p.list.failing || !alone || !succeeds(words)
+	}
+	p.words, p.piped, p.input = nil, pipe, false
+}
+
+// endList forgets what the commands set that perhaps did not run.
+func (p *lineParser) endList() {
+	p.now = p.now.forget(p.list.changed)
+	p.list = list{before: p.now}
+}
+
+func (p *lineParser) open(opening string) {
+	p.blocks = append(p.blocks, block{opening: opening, outside: p.now, list: p.list})
+	p.list = list{before: p.now}
+}
+
+func (p *lineParser) close() {
+	last := len(p.blocks) - 1
+	if last < 0 {
+		return
+	}
+	p.endList()
+	ended := p.blocks[last]
+	p.blocks = p.blocks[:last]
+	if ended.opening == "(" {
+		p.now = ended.outside
+	} else {
+		p.now = p.now.forget(ended.changed)
+		if last > 0 {
+			p.blocks[last-1].changed = append(p.blocks[last-1].changed, ended.changed...)
+		}
+	}
+	p.list = ended.list
+	p.list.failing = true
+}
+
+// enterBlock removes the first word if it belongs to a compound command and
+// not to a simple one.
+func (p *lineParser) enterBlock() {
+	last := len(p.blocks) - 1
+	switch first := p.words[0].text; first {
+	case "if", "while", "until", "{":
+		p.open(first)
+	case "for", "select", "case":
+		p.open(first)
+		return // The next words are not a command.
+	case "else", "elif":
+		if last >= 0 {
+			p.now = p.now.forget(p.blocks[last].changed)
+		}
+	case "fi", "done", "esac", "}":
+		if last >= 0 && p.blocks[last].opening != "(" {
+			p.close()
+		}
+	default:
+		if !isKeyword(p.words[0]) {
+			return
+		}
+	}
+	p.words = nil
+}
+
+// succeeds reports whether a command always succeeds, as far as it matters for
+// the commands after &&.
+func succeeds(words []word) bool {
+	return slices.Contains([]string{"echo", "printf", "true", ":", "set", "export", "declare", "typeset", "readonly", "local", "unset"}, words[0].text)
 }
 
 // redirects reports whether a line begins with a redirection such as 2>&1.
@@ -107,10 +221,13 @@ func redirects(line string) bool {
 	return len(rest) != len(line) && rest != "" && (rest[0] == '<' || rest[0] == '>')
 }
 
+func isKeyword(w word) bool {
+	return slices.Contains([]string{"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "command", "exec"}, w.text)
+}
+
 // withoutKeyword removes the parts of a compound command before a simple one.
 func withoutKeyword(words []word) []word {
-	keywords := []string{"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "command", "exec"}
-	for len(words) != 0 && slices.Contains(keywords, words[0].text) {
+	for len(words) != 0 && isKeyword(words[0]) {
 		words = words[1:]
 	}
 	return words
@@ -124,11 +241,20 @@ func withoutPrefix(words []word) []word {
 	return words
 }
 
-func (s shell) changeDirectory(arguments []word) string {
-	if len(arguments) != 1 || arguments[0].open || strings.HasPrefix(arguments[0].text, "~") || arguments[0].text == "-" {
-		return ""
+// changeDirectory returns the new directory after a command such as cd, or ""
+// if it is not known. It reports whether the command is one.
+func (s shell) changeDirectory(words []word) (string, bool) {
+	switch words[0].text {
+	case "cd", "pushd":
+	case "popd":
+		return "", true
+	default:
+		return "", false
 	}
-	return resolve(s.dir, arguments[0].text)
+	if len(words) != 2 || words[1].open || strings.HasPrefix(words[1].text, "~") || words[1].text == "-" {
+		return "", true
+	}
+	return resolve(s.dir, words[1].text), true
 }
 
 // resolve returns an absolute path, or "" if the directory is not known.
@@ -169,10 +295,6 @@ func (s shell) nextWord(line string) (word, string) {
 	var text strings.Builder
 	open := false
 	i := 0
-	if home, ok := s.value("HOME"); ok && (line == "~" || strings.HasPrefix(line, "~/")) {
-		text.WriteString(home)
-		i++
-	}
 	for i < len(line) {
 		switch c := line[i]; c {
 		case ' ', '\t', '\r', '\n', ';', '&', '|', '<', '>', '(', ')':
@@ -200,12 +322,29 @@ func (s shell) nextWord(line string) (word, string) {
 			// Without quotes, the shell can split a value or look for files.
 			open = open || !known || strings.ContainsAny(value, " \t\n*?[")
 			i += length
+		case '~':
+			// The home directory is at the start of a word or of a value.
+			value := assigned(text.String()) != "" && (line[i-1] == '=' || line[i-1] == ':')
+			home, ok := s.value("HOME")
+			if ok = ok && (i+1 == len(line) || strings.IndexByte("/ \t\r\n;&|<>()", line[i+1]) >= 0); ok && (i == 0 || value) {
+				text.WriteString(home)
+			} else {
+				text.WriteByte(c)
+				open = open || value
+			}
+			i++
 		default:
 			text.WriteByte(c)
 			i++
 		}
 	}
 	return word{text.String(), open}, ""
+}
+
+// isAssignment reports whether a line begins with a word such as name=value.
+func isAssignment(line string) bool {
+	name, _, ok := strings.Cut(line, "=")
+	return ok && isIdentifier(strings.TrimSuffix(name, "+"))
 }
 
 // doubleQuoted reads up to the closing quote and returns the length with it.

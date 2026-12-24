@@ -439,15 +439,18 @@ searches into one command. `go_query` does the same with one call:
 | `package` | The API of a package, also of a dependency. |
 | `search` | The symbols with this part of a name. `include_tests` adds test files. |
 
-The answer has one part for each question, in the same order and with the text of
-the single tool. A question that fails does not affect the others. `dir` selects
+The answer has one or more parts for each question, in the order of the questions
+and with the text of the single tools. `"show":["source","references"]` gives two
+parts, for example. A part that fails does not affect the others. `dir` selects
 [another project](#other-projects-and-worktrees) for all relative paths and names.
 
 A call takes up to 20 queries. The answer has at most 60 KB. If it would be
 longer, each part gets a fair share, and the answer names the call for the rest.
 While a project loads, the parts are [partial
 answers](runtime.md#keep-the-connection-open-during-a-load-failure). If one of them
-has to wait for the project, for example for references, all of them are complete.
+has to wait for the project, for example for references, the others wait, too, and
+all are complete if the load ends in time. Otherwise, the call returns what the
+source files tell, and the other parts say that the project is still loading.
 
 Only a `--resilient` connection has this tool.
 

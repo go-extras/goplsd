@@ -10,7 +10,8 @@ import (
 
 // VolumeOf returns the highest directory around an existing one that is on the
 // same file system. That of a volume that is not mounted anymore is different,
-// even if the directory for the mount is still there.
+// even if the directory for the mount is still there. A bind mount of the same
+// file system does not count as a volume.
 func VolumeOf(directory string) (string, error) {
 	device, err := deviceOf(directory)
 	if err != nil {

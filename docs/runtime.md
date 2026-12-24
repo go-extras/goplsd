@@ -95,6 +95,10 @@ the repository or the volume is not available, if
 the worktree has a `git worktree lock`, if somebody changed its settings, or if
 somebody also added it with `goplsd project add`. Registrations that an older
 goplsd or launcher made stay, too. Remove them with `goplsd project remove`.
+goplsd cannot tell a deleted directory outside Git from one behind a bind mount
+of the same file system, or behind a volume that Windows mounts in a folder. If
+such a mount goes away, the registration goes, too, and the next call for the
+directory registers it again.
 Refreshing discovery never creates, moves, repairs or prunes a worktree.
 
 ```sh

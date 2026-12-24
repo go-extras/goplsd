@@ -416,7 +416,7 @@ func sedLookup(ctx context.Context, arguments []word, dir string) (lookup, bool)
 	if errFirst != nil || errLast != nil {
 		return lookup{}, false
 	}
-	if first == 1 || last-first >= maxInRange || !declaredIn(ctx, file, first, last) {
+	if first == 1 || last < first || last-first >= maxInRange || !declaredIn(ctx, file, first, last) {
 		return lookup{}, false
 	}
 	return lookup{tool: symbolTool, symbols: []string{fmt.Sprintf("%s:%d-%d", file, first, last)}, place: file}, true

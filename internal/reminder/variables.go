@@ -26,7 +26,42 @@ func (s shell) set(name string, value word) shell {
 	return s
 }
 
+// workingDirectory stands for the directory in a list of changed variables.
+const workingDirectory = "PWD"
+
+// forget returns the state with unknown values.
+func (s shell) forget(names []string) shell {
+	for _, name := range names {
+		if name == workingDirectory {
+			s.dir = ""
+		} else {
+			s = s.set(name, word{open: true})
+		}
+	}
+	return s
+}
+
+// differences names what has another value than in an earlier state.
+func (s shell) differences(before shell) []string {
+	var names []string
+	for name, value := range s.variables {
+		if old, ok := before.variables[name]; !ok || old != value {
+			names = append(names, name)
+		}
+	}
+	if s.dir != before.dir {
+		names = append(names, workingDirectory)
+	}
+	return names
+}
+
 func (s shell) value(name string) (string, bool) {
+	switch name {
+	case workingDirectory:
+		return s.dir, s.dir != ""
+	case "OLDPWD":
+		return "", false
+	}
 	if set, ok := s.variables[name]; ok {
 		return set.text, !set.open
 	}
@@ -45,20 +80,47 @@ func (s shell) run(words []word) shell {
 		}
 		return s
 	case "export", "local", "declare", "typeset", "readonly":
-		words = words[1:]
+		return s.declare(words[0].text, words[1:])
+	case "eval", "source", ".":
+		s.variables, s.environment = nil, nil // It can change all of them.
+		if words[0].text == "eval" {
+			s.dir = ""
+		}
+		return s
 	}
 	if slices.ContainsFunc(words, func(w word) bool { return assigned(w.text) == "" }) {
 		return s // The assignments are only for the command after them.
 	}
 	for _, w := range words {
-		name := assigned(w.text)
-		value := word{text: w.text[len(name)+1:], open: w.open}
-		if added, ok := strings.CutSuffix(name, "+"); ok {
-			name, value.open = added, true
-		}
-		s = s.set(name, value)
+		s = s.assign(w, true)
 	}
 	return s
+}
+
+// declare applies a command such as export or declare with its arguments.
+func (s shell) declare(builtin string, arguments []word) shell {
+	plain := true // No option changes the value or its meaning.
+	for _, w := range arguments {
+		switch {
+		case strings.HasPrefix(w.text, "-") || strings.HasPrefix(w.text, "+"):
+			plain = plain && strings.Trim(w.text[1:], "grx") == ""
+		case assigned(w.text) != "":
+			s = s.assign(w, plain)
+		case isIdentifier(w.text) && (!plain || builtin != "export" && builtin != "readonly"):
+			s = s.set(w.text, word{open: true}) // In a function, it is a new variable.
+		}
+	}
+	return s
+}
+
+// assign applies one word such as name=value.
+func (s shell) assign(w word, known bool) shell {
+	name := assigned(w.text)
+	value := word{text: w.text[len(name)+1:], open: w.open || !known}
+	if added, ok := strings.CutSuffix(name, "+"); ok {
+		name, value.open = added, true
+	}
+	return s.set(name, value)
 }
 
 // assigned returns the name in a word such as name=value, or in name+=value

@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -314,13 +316,33 @@ func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
 		{title: "3. code", tool: outlineTool, arguments: map[string]any{"symbols": []string{"F"}}, texts: []string{"note", "Paths are relative to /b\n```go\n" + long(3000) + "```"}},
 	}
 	text := writeParts(parts)
-	c.Assert(len(text) < maxQueryText+2<<10, qt.IsTrue)
+	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(len(text) > maxQueryText-2<<10, qt.IsTrue, qt.Commentf("%d", len(text)))
 	c.Assert(strings.Count(text, "Paths are relative to /a\n"), qt.Equals, 1)
 	c.Assert(strings.Count(text, "Paths are relative to /b\n"), qt.Equals, 1)
 	c.Assert(strings.Count(text, "note\n"), qt.Equals, 1)
 	c.Assert(text, qt.Contains, "# 1. short\nshort\n")
 	c.Assert(text, qt.Matches, "(?s).*it\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_references \\{\"symbol\":\"F\"\\}\n\n# 3.*")
 	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_source \\{\"symbols\":\\[\"F\"\\]\\}\n")
+}
+
+// Headings and notes count, too.
+func TestQueryAnswerHasALimit(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	name := strings.Repeat("é", maxQueryText)
+	parts := make([]queryPart, maxQueryParts)
+	for i := range parts {
+		parts[i] = queryPart{
+			title: fmt.Sprintf("%d. source of %s", i+1, name), tool: outlineTool, arguments: map[string]any{"symbols": []string{name}},
+			texts: []string{"Paths are relative to /a", "```go\n" + strings.Repeat("a line\n", 5000) + "```"}, failed: i%2 == 0,
+		}
+	}
+	text := writeParts(parts)
+	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(utf8.ValidString(text), qt.IsTrue)
+	c.Assert(strings.Count(text, "é (failed)\n```go\na line\n"), qt.Equals, maxQueryParts/2)
+	c.Assert(strings.Count(text, "more lines are in the answer of go_symbol_source\n"), qt.Equals, maxQueryParts)
 }
 
 func TestQueryToolIsListedFirst(t *testing.T) {

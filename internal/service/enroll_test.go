@@ -45,6 +45,7 @@ func TestEnrollModule(t *testing.T) {
 		"text/notes.txt":          "text",
 		"sdk/src/go.mod":          "module std" + version,
 		"sdk/src/cmd/go.mod":      "module cmd" + version,
+		"sdk/src/cmd/x/y/go.mod":  "module cmd/x/y" + version,
 		"registered/go.mod":       "module example.com/registered" + version,
 		"registered/sub/x/go.mod": "module example.com/x" + version,
 	})
@@ -68,6 +69,7 @@ func TestEnrollModule(t *testing.T) {
 		{"text", ""},
 		{"sdk/src", ""},
 		{"sdk/src/cmd", ""},
+		{"sdk/src/cmd/x/y", ""},
 	} {
 		note := qt.Commentf(test.path)
 		added, err := s.Enroll(ctx, in(test.path))
@@ -142,6 +144,34 @@ func TestEnrollWithABrokenRepository(t *testing.T) {
 	projects, err := s.registry.List(ctx)
 	c.Assert(err, qt.IsNil)
 	c.Assert(projects, qt.HasLen, 1)
+}
+
+// A bare repository has its worktrees elsewhere. A registered project beside it
+// has nothing to do with them.
+func TestEnrollAWorktreeOfABareRepository(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx := t.Context()
+	in := enrollFiles(t, map[string]string{
+		"source/go.mod":      "module example.com/source\n\ngo 1.26.11\n",
+		"repos/other/go.mod": "module example.com/other\n\ngo 1.26.11\n",
+	})
+	gitRun(t, ctx, in("source"), "init", "-q")
+	gitRun(t, ctx, in("source"), "add", ".")
+	gitRun(t, ctx, in("source"), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
+	gitRun(t, ctx, in("source"), "clone", "-q", "--bare", ".", in("repos/new.git"))
+	gitRun(t, ctx, in("repos/new.git"), "worktree", "add", "-q", "--detach", in("linked"))
+	gitRun(t, ctx, in("repos/other"), "init", "-q")
+	s, _ := testService(t)
+	config := project.Config{Root: in("repos/other"), Discovery: "git"}
+	c.Assert(s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+	added, err := s.Enroll(ctx, in("linked"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(added, qt.IsTrue)
+	choices, err := s.Choices(ctx, in("linked"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 1)
+	c.Assert(choices[0].Root, qt.Equals, in("linked"))
 }
 
 func TestRegistrationsOfDeletedClones(t *testing.T) {

@@ -1,6 +1,6 @@
 {
   "name": "goplsd",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Go code intelligence from one shared service: search, code by name, references, and the errors after each edit, in every worktree. Needs goplsd in PATH and its service running.",
   "author": {
     "name": "go-extras",

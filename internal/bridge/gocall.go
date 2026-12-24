@@ -76,6 +76,10 @@ func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, m
 		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 		answer.result, answer.meta, answer.temporary, err = callNative(ctx, answer.binding, call, minimum)
 		if isStale(err) {
+			if answer.temporary != nil {
+				c.releaseTemporary(answer.temporary)
+				answer.temporary = nil
+			}
 			if serving, answer.leave, err = c.projectAgain(ctx, asked, serving, answer.leave); err != nil {
 				return answer, err
 			}

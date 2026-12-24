@@ -98,24 +98,47 @@ func (s *Service) isDependency(module string) bool {
 			return true
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(module, "go.mod")) // #nosec G304 -- Only the module path is used.
-	if err != nil {
-		return false
+	// The SDK has more modules below these two, for example as test data.
+	for directory := module; ; directory = filepath.Dir(directory) {
+		data, err := os.ReadFile(filepath.Join(directory, "go.mod")) // #nosec G304 -- Only the module path is used.
+		if name := modfile.ModulePath(data); err == nil && (name == "std" || name == "cmd") {
+			return true
+		}
+		if directory == filepath.Dir(directory) {
+			return false
+		}
 	}
-	name := modfile.ModulePath(data)
-	return name == "std" || name == "cmd"
 }
 
 // mayHaveWorktree reports whether a checkout is a worktree of a project that
 // covers its worktrees. The project should have answered for it, so Git fails
 // there. Another registration would answer with other settings.
 func mayHaveWorktree(p project.Project, checkout string) bool {
-	git, err := watch.WorktreeGitDirectory(checkout)
-	if err != nil || git == "" {
+	linked, err := watch.LinkedWorktree(checkout)
+	if err != nil || !linked {
 		return err != nil
 	}
-	repository := filepath.Dir(filepath.Dir(filepath.Dir(git))) // of .git/worktrees/NAME
-	return workspace.Contains(repository, p.ResolvedRoot)
+	registered := workspace.CheckoutOf(p.ResolvedRoot)
+	if registered == "" {
+		return false
+	}
+	own, errOwn := repositoryOf(checkout)
+	other, errOther := repositoryOf(registered)
+	return errOwn != nil || errOther != nil || own == other
+}
+
+// repositoryOf returns the Git directory that all worktrees of a checkout share.
+func repositoryOf(checkout string) (string, error) {
+	git, err := watch.WorktreeGitDirectory(checkout)
+	if err != nil {
+		return "", err
+	}
+	if git == "" {
+		git = filepath.Join(checkout, ".git")
+	} else {
+		git = filepath.Dir(filepath.Dir(git)) // without worktrees/NAME
+	}
+	return project.CanonicalPath(git)
 }
 
 // noteOf tells how to find out that the directory of a registration is gone.

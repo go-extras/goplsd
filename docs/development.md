@@ -51,8 +51,13 @@ It also answers a call with [a place such as
 bridge replaces the place by the name of the declaration
 (`internal/bridge/gocall.go`).
 [`go_query`](ai-clients.md#ask-several-questions-in-one-call) is a tool of the
-bridge (`internal/bridge/query.go`). It calls the single tools, up to four at a time,
-and checks each answer like that of a separate call.
+bridge (`internal/bridge/query.go`). It calls the single tools and checks each
+answer like that of a separate call, so two parts can come from different
+generations, as two calls can. It does not keep the first parts pinned until the
+last one is ready: a refresh would wait for the pins, and a part for the refresh.
+On one connection, up to four parts wait for the loaded project at a time. Parts
+that the source files can answer have four places of their own, so that a load does
+not hold them back.
 The same package looks at the files that the build of a loaded context
 [leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
 classifies the Go files of the checked inventory and finds a setting that

@@ -34,7 +34,9 @@ const (
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
 	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
-	minQueryPart    = 1 << 10         // of each part in a long answer
+	maxQueryTitle   = 300             // with the names or the path of a question
+	maxQueryCall    = 160             // in the note about a part that is cut
+	queryCutNote    = 300             // with the call
 	allLines        = ":1-999999999"
 	queryExample    = `{"queries":[{"symbol":"Lease.Release","show":["source","references"]},{"symbol":"internal/cli/cli.go:133"},{"file":"internal/bridge"},{"search":"Open|Close"}]}`
 	queryArguments  = "Each query has one of symbol, file, package and search, as in " + queryExample
@@ -500,32 +502,47 @@ func writeParts(parts []queryPart) string {
 		}
 		bodies[i] = strings.Join(kept, "\n") + "\n"
 	}
-	limit := partLimit(bodies)
+	titles := make([]string, len(parts))
+	room := maxQueryText - head.Len()
+	for i, part := range parts {
+		titles[i] = "\n# " + shortened(part.title, maxQueryTitle)
+		if part.failed {
+			titles[i] += " (failed)"
+		}
+		titles[i] += "\n"
+		room -= len(titles[i])
+	}
+	limit := partLimit(bodies, room)
 	var text strings.Builder
 	text.WriteString(head.String())
 	for i, part := range parts {
-		title := part.title
-		if part.failed {
-			title += " (failed)"
-		}
-		text.WriteString("\n# " + title + "\n" + part.cut(bodies[i], limit))
+		text.WriteString(titles[i] + part.cut(bodies[i], limit))
 	}
 	return strings.TrimLeft(text.String(), "\n")
 }
 
+// shortened cuts the middle of a text, because a path has its file at the end.
+func shortened(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	const dots = "..."
+	end := limit / 2
+	return strings.ToValidUTF8(text[:limit-end-len(dots)], "") + dots + strings.ToValidUTF8(text[len(text)-end:], "")
+}
+
 // partLimit returns the length up to which each part is complete, so that the
 // long ones share the room that the short ones leave.
-func partLimit(bodies []string) int {
+func partLimit(bodies []string, left int) int {
 	lengths := make([]int, len(bodies))
 	for i, body := range bodies {
 		lengths[i] = len(body)
 	}
 	slices.Sort(lengths)
-	left := maxQueryText
 	for i, length := range lengths {
 		share := left / (len(lengths) - i)
 		if length > share {
-			return max(share, minQueryPart)
+			return share
 		}
 		left -= length
 	}
@@ -536,13 +553,13 @@ func (p queryPart) cut(body string, limit int) string {
 	if len(body) <= limit {
 		return body
 	}
-	end := strings.LastIndexByte(body[:limit], '\n') + 1
+	end := strings.LastIndexByte(body[:max(0, limit-queryCutNote)], '\n') + 1
 	kept := body[:end]
 	if strings.Count(kept, "```")%2 != 0 {
 		kept += "```\n"
 	}
 	call := p.tool
-	if data, err := json.Marshal(p.arguments); err == nil {
+	if data, err := json.Marshal(p.arguments); err == nil && len(call)+len(data) < maxQueryCall {
 		call += " " + string(data)
 	}
 	return kept + fmt.Sprintf("Cut, because the whole answer is long. %d more lines are in the answer of %s\n", strings.Count(body[end:], "\n"), call)

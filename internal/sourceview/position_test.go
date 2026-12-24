@@ -59,6 +59,7 @@ func TestDeclarationsAtLines(t *testing.T) {
 		"shop/long.go":         long.String(),
 		"shop/shop_windows.go": "package shop\n\nfunc window() {}\n",
 		"shop/empty.go":        "package shop\n",
+		"shop/units.go":        "package shop\n\nconst (\n\tgram = 1\n\t// kilo is more.\n\tkilo = 1000 * gram\n)\n",
 		"shop/doc.go":          "package shop\n\nfunc doc() {}\n",
 		"store/doc.go":         "package store\n",
 		"shop/broken.go":       "package shop\n\nfunc before() {}\n\nfunc broken() {\n\treturn (\n}\n",
@@ -83,6 +84,8 @@ func TestDeclarationsAtLines(t *testing.T) {
 		{"twice", []string{"shop.go:28", "shop/shop.go:29"}, codeAt("shop/shop.go:27-30", method), declared("shop.go", "Item.String", "Item.String")},
 		{"constant of a group", []string{"shop.go:8"}, codeAt("shop/shop.go:6-10", "// Limits of a shop.\nconst (\n\tMaxItems = 10\n\tmaxNames = 5\n)\n"), declared("shop.go", "MaxItems")},
 		{"second constant of a group", []string{"shop.go:9"}, codeAt("shop/shop.go:6-10", "// Limits of a shop.\nconst (\n\tMaxItems = 10\n\tmaxNames = 5\n)\n"), declared("shop.go", "maxNames")},
+		{"two constants of a group", []string{"shop.go:8-9"}, codeAt("shop/shop.go:6-10", "// Limits of a shop.\nconst (\n\tMaxItems = 10\n\tmaxNames = 5\n)\n"), declared("shop.go", "MaxItems", "maxNames")},
+		{"comment in a group", []string{"units.go:5"}, codeAt("shop/units.go:3-7", "const (\n\tgram = 1\n\t// kilo is more.\n\tkilo = 1000 * gram\n)\n"), declared("units.go", "kilo")},
 		{"type of a group", []string{"shop.go:19"}, codeAt("shop/shop.go:17-20", "\t// Item is for sale.\n\tItem struct {\n\t\tName string\n\t}\n"), declared("shop.go", "Item.Name")},
 		{"several", []string{"shop.go:14-21"},
 			codeAt("shop/shop.go:14", "var ErrClosed = fmt.Errorf(\"closed\")\n") + "\n" +

@@ -205,22 +205,24 @@ func (f *sourceFile) declaredAt(position Position) []declaration {
 		if f.line(declarationStart(decl)) > position.Last || f.line(decl.End()) < position.First {
 			continue
 		}
-		at := []token.Pos{decl.Pos()}
+		type part struct{ at, from, to token.Pos }
+		at := []part{{decl.Pos(), declarationStart(decl), decl.End()}}
 		if group, ok := decl.(*ast.GenDecl); ok && group.Lparen.IsValid() {
-			at = nil
+			var specs []part
 			for _, spec := range group.Specs {
 				if f.line(specStart(spec)) <= position.Last && f.line(spec.End()) >= position.First {
-					at = append(at, spec.Pos())
+					specs = append(specs, part{spec.Pos(), specStart(spec), spec.End()})
 				}
 			}
-			if len(at) == 0 {
-				at = append(at, group.Pos()) // The position is a comment or a parenthesis.
+			if len(specs) != 0 { // Otherwise, the position is a comment or a parenthesis.
+				at = specs
 			}
 		}
-		for _, pos := range at {
-			from, to := f.around(pos)
-			next := declaration{name: f.nameAt(pos, position), first: f.line(from), last: f.line(to), head: f.oneLine(pos, f.endOfLine(pos))}
-			if len(found) == 0 || found[len(found)-1].first != next.first {
+		for _, p := range at {
+			// The code can be the whole group, and the name is that of the member.
+			from, to := f.around(p.at)
+			next := declaration{name: f.nameIn(p.from, p.to, position), first: f.line(from), last: f.line(to), head: f.oneLine(p.at, f.endOfLine(p.at))}
+			if last := len(found) - 1; last < 0 || found[last].first != next.first || found[last].name != next.name {
 				found = append(found, next)
 			}
 		}
@@ -228,11 +230,10 @@ func (f *sourceFile) declaredAt(position Position) []declaration {
 	return found
 }
 
-// nameAt returns the name of the declaration that begins at a position, or the
+// nameIn returns the name of the declaration between two positions, or the
 // field or method of a type if the call asks for its line.
-func (f *sourceFile) nameAt(start token.Pos, position Position) string {
+func (f *sourceFile) nameIn(from, to token.Pos, position Position) string {
 	name, line := "", 0
-	from, to := f.around(start)
 	for _, declared := range symbols(f.syntax) {
 		if declared.at < from || declared.at > to {
 			continue

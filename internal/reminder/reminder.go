@@ -141,9 +141,13 @@ func wrongPlace(ctx context.Context, c call, started string) string {
 	if slices.ContainsFunc(append([]string{c.Input.File, c.Input.FromFile}, c.Input.Files...), absolute) {
 		return ""
 	}
+	// A symbol can be a list of names and places.
+	all := func(list string) bool {
+		return !slices.ContainsFunc(strings.Split(list, "|"), func(name string) bool { return !absolute(strings.TrimSpace(name)) })
+	}
 	elsewhere := 0
 	for _, query := range c.Input.Queries {
-		if absolute(query.File) || absolute(query.Symbol) {
+		if absolute(query.File) || all(query.Symbol) {
 			elsewhere++
 		}
 	}
