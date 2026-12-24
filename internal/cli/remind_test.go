@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/cli"
 	"github.com/go-extras/goplsd/internal/version"
 )
@@ -72,6 +74,14 @@ func TestRemindNeverBlocks(t *testing.T) {
 	c.Assert(plugin.Hooks, qt.HasLen, 1)
 	c.Assert(plugin.Hooks["PreToolUse"], qt.HasLen, 1)
 	c.Assert(plugin.Hooks["PreToolUse"][0].Hooks, qt.HasLen, 1)
+	matcher, err := regexp.Compile(plugin.Hooks["PreToolUse"][0].Matcher)
+	c.Assert(err, qt.IsNil)
+	for _, tool := range []string{"Bash", "Grep", "BashOutput", "Read", "mcp__goplsd__goplsd_contexts"} {
+		c.Assert(matcher.MatchString(tool), qt.Equals, tool == "Bash" || tool == "Grep", qt.Commentf(tool))
+	}
+	for _, tool := range bridge.NativeTools() {
+		c.Assert(matcher.MatchString("mcp__goplsd__"+tool.Name), qt.Equals, bridge.TakesDir(tool.Name), qt.Commentf(tool.Name))
+	}
 	// An older goplsd does not know the command and exits with 2.
 	c.Assert(plugin.Hooks["PreToolUse"][0].Hooks[0].Command, qt.Equals, "goplsd remind 2>/dev/null || true")
 }

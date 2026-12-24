@@ -68,7 +68,8 @@ For the other two modes, register the intended checkout once with
 first to check existing profiles. For a directory without Git, add
 `--discovery none`. Use `--discovery git` on registration if
 one project should cover its linked Git worktrees. Automatic registrations
-cover only the selected physical tree. See [selection details](runtime.md#automatic-project-selection).
+cover only the selected physical tree, and each other worktree gets its own when
+a tool call names it. See [selection details](runtime.md#automatic-project-selection).
 
 The examples keep the service and launcher offline for analysis. To allow
 the launcher to fetch missing, checksum-pinned public modules on startup,
@@ -168,9 +169,13 @@ claude plugin marketplace add go-extras/goplsd
 claude plugin install goplsd-reminder@goplsd
 ```
 
+The plugin also looks at the calls of goplsd. They are about the directory in
+which the session started, unless they name another one. If the shell of the
+agent is in another worktree, the agent gets a line with the `dir` to add.
+
 The plugin runs `goplsd remind` from `PATH`. It does not change, block or
 approve a command, and the command runs also if the reminder fails. A session
-gets at most one reminder in 10 minutes. The commands are not stored and not
+gets at most one reminder about a search in 10 minutes. The commands are not stored and not
 sent anywhere. The cache directory of goplsd only has an empty file for each
 session, named by a hash, and removes it after a day.
 
@@ -570,7 +575,9 @@ On a `--resilient` connection the Go tools take an absolute path for that:
   `go_call_hierarchy`, `go_package_api` and `go_diagnostics` also work without a file. They take `dir`, for example
   `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
 
-A new worktree of a registered project needs no registration. For a project
+A new worktree of a registered project needs no registration, wherever it is.
+If the project was registered automatically, the first call with a path in the
+worktree registers this worktree with the same build profiles. For a project
 that goplsd does not know, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of

@@ -1,7 +1,8 @@
 // Package reminder names the goplsd call that answers what an agent is about
 // to search in Go files with a shell command.
 //
-// It runs as a hook of an agent before a tool call. It only adds a text to the
+// It also tells an agent that a goplsd call is about another worktree than its
+// shell. It runs as a hook of an agent before a tool call. It only adds a text to the
 // call. It never blocks, changes or approves one, and it keeps no commands.
 package reminder
 
@@ -19,7 +20,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
+	"github.com/go-extras/goplsd/internal/watch"
+	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 const (
@@ -45,6 +50,12 @@ type call struct {
 		Path    string `json:"path"`
 		Glob    string `json:"glob"`
 		Type    string `json:"type"`
+
+		// The places in a call of goplsd.
+		Location string   `json:"dir"`
+		File     string   `json:"file"`
+		FromFile string   `json:"from_file"`
+		Files    []string `json:"files"`
 	} `json:"tool_input"`
 }
 
@@ -83,6 +94,9 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if c.Event != event {
 		return nil
 	}
+	if text := wrongPlace(c, s.Project); text != "" {
+		return write(stdout, text) // Each such answer is about the wrong code.
+	}
 	text := remind(ctx, c, s.Project)
 	if text == "" {
 		return nil
@@ -91,10 +105,56 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if err != nil || !due {
 		return err
 	}
+	return write(stdout, text)
+}
+
+func write(stdout io.Writer, text string) error {
 	return json.NewEncoder(stdout).Encode(answer{output{Event: event, Context: text}})
 }
 
-func remind(ctx context.Context, c call, project string) string {
+// wrongPlace tells an agent that a call of goplsd is about another checkout or
+// module than the one in which the agent works. goplsd itself does not learn
+// where the shell is.
+func wrongPlace(c call, started string) string {
+	// The name of the server is up to the user, as in mcp__goplsd__go_search.
+	if !filepath.IsAbs(started) || !strings.HasPrefix(c.Tool, "mcp__") || !bridge.TakesDir(c.Tool[strings.LastIndex(c.Tool, "__")+2:]) {
+		return ""
+	}
+	for _, path := range append([]string{c.Input.Location, c.Input.File, c.Input.FromFile}, c.Input.Files...) {
+		if path != "" {
+			return "" // The call names its place, or goplsd explains a relative path.
+		}
+	}
+	started, errStarted := project.CanonicalPath(started)
+	shell, errShell := project.CanonicalPath(c.Dir)
+	if errStarted != nil || errShell != nil {
+		return ""
+	}
+	works := moduleOf(shell)
+	if works == "" || works == moduleOf(started) || coveredFrom(started, works) {
+		return ""
+	}
+	data, err := json.Marshal(works)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("goplsd answers about %s here, but the shell is in %s. For the code there, repeat the call with \"dir\": %s.", started, works, data)
+}
+
+// coveredFrom reports whether goplsd includes a module if it starts in a
+// directory of another one: both belong to a workspace, or the directory is
+// above the only module of the checkout. A worktree is a checkout of its own.
+func coveredFrom(started, module string) bool {
+	if workspace.CheckoutOf(started) != workspace.CheckoutOf(module) {
+		return false
+	}
+	if all := closest(started, "go.work"); all != "" {
+		return watch.Within(all, module)
+	}
+	return moduleOf(started) == ""
+}
+
+func remind(ctx context.Context, c call, started string) string {
 	var lookups []lookup
 	switch c.Tool {
 	case "Bash":
@@ -103,7 +163,7 @@ func remind(ctx context.Context, c call, project string) string {
 		lookups = grepTool(c)
 	}
 	for _, l := range lookups {
-		if arguments := l.arguments(project); arguments != "" {
+		if arguments := l.arguments(started); arguments != "" {
 			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
 		}
 	}
@@ -131,7 +191,7 @@ func grepTool(c call) []lookup {
 
 // arguments returns the input of the goplsd call, or "" if the files do not
 // belong to a Go module.
-func (l lookup) arguments(project string) string {
+func (l lookup) arguments(started string) string {
 	at := l.dir
 	if l.file != "" {
 		at = filepath.Dir(l.file)
@@ -151,7 +211,7 @@ func (l lookup) arguments(project string) string {
 	} else {
 		input.Symbols = l.symbols
 	}
-	if l.file == "" && module != moduleOf(project) { // A file already selects its project.
+	if l.file == "" && module != moduleOf(started) { // A file already selects its project.
 		input.Dir = module
 	}
 	data, err := json.Marshal(input)
@@ -162,9 +222,12 @@ func (l lookup) arguments(project string) string {
 }
 
 // moduleOf returns the closest directory with a go.mod, or "".
-func moduleOf(dir string) string {
+func moduleOf(dir string) string { return closest(dir, "go.mod") }
+
+// closest returns the directory itself or the first one above it with a file.
+func closest(dir, name string) string {
 	for filepath.IsAbs(dir) {
-		if info, err := os.Lstat(filepath.Join(dir, "go.mod")); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
 			return dir
 		}
 		parent := filepath.Dir(dir)

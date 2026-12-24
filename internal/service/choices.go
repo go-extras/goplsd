@@ -40,7 +40,7 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 	}
 	var targets []choiceTarget
 	if path != "" {
-		targets, err = s.targetsOf(ctx, projects, path)
+		targets, err = s.targetsAt(ctx, projects, path)
 	} else {
 		targets, err = s.allTargets(ctx, projects)
 	}
@@ -157,9 +157,9 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// targetsOf finds the project with a file or directory, as a new session in
-// that directory would.
-func (s *Service) targetsOf(ctx context.Context, projects []project.Project, path string) ([]choiceTarget, error) {
+// targetsAt finds the project with a file or directory. It adds the worktree of
+// a registered project if that is missing.
+func (s *Service) targetsAt(ctx context.Context, projects []project.Project, path string) ([]choiceTarget, error) {
 	if strings.HasPrefix(path, "file://") {
 		var err error
 		if path, err = watch.URIPath(path); err != nil {
@@ -176,6 +176,26 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	for !isDirectory(directory) && directory != filepath.Dir(directory) {
 		directory = filepath.Dir(directory)
 	}
+	targets, unknown := s.targetsOf(ctx, projects, directory)
+	if codeOf(unknown) != contract.CodeUnknownContext {
+		return targets, unknown
+	}
+	added, err := s.addWorktree(ctx, projects, directory)
+	if err != nil {
+		return nil, err
+	}
+	if !added {
+		return nil, unknown
+	}
+	if projects, err = s.registry.List(ctx); err != nil {
+		return nil, err
+	}
+	return s.targetsOf(ctx, projects, directory)
+}
+
+// targetsOf finds the project with a directory, as a new session in that
+// directory would.
+func (s *Service) targetsOf(ctx context.Context, projects []project.Project, directory string) ([]choiceTarget, error) {
 	owner, checkout, root, err := owner(ctx, projects, directory, s.resolver.DiscoverContaining)
 	if err != nil {
 		return nil, err

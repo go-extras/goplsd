@@ -233,6 +233,78 @@ func TestDirectoryOfTheSession(t *testing.T) {
 	c.Assert(runFrom(c, other, c.TempDir(), "session", app, "Bash", lines, time.Now()), qt.Equals, `go_symbol_source {"symbols":["Lease.Release"],"file":`+string(file)+`}`)
 }
 
+func TestCallAboutAnotherWorktree(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir, err := filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
+	for _, name := range []string{
+		"app/.git/HEAD", "app/go.mod", "app/lease/lease.go", "app/tools/go.mod",
+		"app/worktrees/fix/.git", "app/worktrees/fix/go.mod", "app/worktrees/fix/lease/lease.go",
+		"below/.git/HEAD", "below/go/go.mod", "below/web/index.ts",
+		"below/worktrees/fix/.git", "below/worktrees/fix/go/go.mod",
+		"work/.git/HEAD", "work/go.work", "work/a/go.mod", "work/b/go.mod",
+		"work/worktrees/fix/.git", "work/worktrees/fix/go.work", "work/worktrees/fix/a/go.mod",
+	} {
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
+	}
+	const search = "mcp__goplsd__go_search"
+	for _, test := range []struct{ name, started, shell, tool, arguments, want string }{
+		{"same directory", "app", "app", search, `{}`, ""},
+		{"same module", "app", "app/lease", search, `{}`, ""},
+		{"worktree", "app", "app/worktrees/fix/lease", search, `{"query":"Lease"}`, "app/worktrees/fix"},
+		{"main checkout from a worktree", "app/worktrees/fix", "app", search, `{}`, "app"},
+		{"other server name", "app", "app/worktrees/fix", "mcp__my__go__go_symbol_references", `{"symbol":"Lease"}`, "app/worktrees/fix"},
+		{"other module", "app", "app/tools", search, `{}`, "app/tools"},
+		{"with a directory", "app", "app/worktrees/fix", search, `{"dir":"/somewhere"}`, ""},
+		{"with a file", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"/somewhere/a.go"}`, ""},
+		{"with the file of a caller", "app", "app/worktrees/fix", "mcp__goplsd__go_call_hierarchy", `{"from_file":"/somewhere/a.go"}`, ""},
+		{"with files", "app", "app/worktrees/fix", "mcp__goplsd__go_diagnostics", `{"files":["/somewhere/a.go"]}`, ""},
+		{"tool without a directory", "app", "app/worktrees/fix", "mcp__goplsd__goplsd_contexts", `{}`, ""},
+		{"tool of Claude Code", "app", "app/worktrees/fix", "go_search", `{}`, ""},
+		{"no tool", "app", "app/worktrees/fix", "", `{}`, ""},
+		{"outside a module", "app", "below/web", search, `{}`, ""},
+		{"module below the start", "below", "below/go", search, `{}`, ""},
+		{"module below another checkout", "below", "below/worktrees/fix/go", search, `{}`, "below/worktrees/fix/go"},
+		{"module of the workspace", "work/a", "work/b", search, `{}`, ""},
+		{"worktree of the workspace", "work", "work/worktrees/fix/a", search, `{}`, "work/worktrees/fix/a"},
+		{"unknown start", "", "app", search, `{}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			shell, err := json.Marshal(in(test.shell))
+			c.Assert(err, qt.IsNil)
+			started := test.started
+			if started != "" {
+				started = in(started)
+			}
+			marks := c.TempDir()
+			for range 2 { // There is no pause.
+				var out strings.Builder
+				err := reminder.Run(c.Context(), strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"one","cwd":`+string(shell)+`,"tool_name":"`+test.tool+`","tool_input":`+test.arguments+`}`), &out, reminder.Session{Project: started, Marks: marks, Now: time.Now()})
+				c.Assert(err, qt.IsNil)
+				if test.want == "" {
+					c.Assert(out.String(), qt.Equals, "")
+					continue
+				}
+				var answer struct {
+					Output map[string]string `json:"hookSpecificOutput"`
+				}
+				c.Assert(json.Unmarshal([]byte(out.String()), &answer), qt.IsNil)
+				place, err := json.Marshal(in(test.want))
+				c.Assert(err, qt.IsNil)
+				c.Assert(answer.Output, qt.DeepEquals, map[string]string{
+					"hookEventName":     "PreToolUse",
+					"additionalContext": "goplsd answers about " + started + " here, but the shell is in " + in(test.want) + `. For the code there, repeat the call with "dir": ` + string(place) + ".",
+				})
+			}
+		})
+	}
+}
+
 func TestPauseBetweenReminders(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

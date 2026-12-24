@@ -32,6 +32,9 @@ const (
 // dir. The engine does not know it.
 var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source"}
 
+// TakesDir reports whether a tool can be asked about another project by a dir.
+func TakesDir(tool string) bool { return slices.Contains(dirTools, tool) }
+
 // fileTools take one file, and it must be a Go file.
 var fileTools = []string{"go_file_context", "go_symbol_references", "go_symbol_source", "go_rename_symbol"}
 

@@ -83,7 +83,9 @@ In another terminal, register a repository:
 
 Registration and discovery create no gopls process. `--discovery git` is the
 default and reads `git worktree list --porcelain -z`; `--discovery none` registers
-one directory without Git discovery. Branches with identical module paths stay
+one directory without Git discovery. If a tool call names a path in another
+worktree of its repository, goplsd registers that worktree separately, also with
+`none`. Branches with identical module paths stay
 independent. Missing or temporarily unmounted registrations remain in the
 registry. Refreshing discovery never creates, moves, repairs or prunes a worktree.
 
@@ -148,7 +150,10 @@ profile. If discovery cannot establish a linked worktree's owner, the
 launcher leaves it unregistered. With `--multi` the broker tools remain
 available. Check `project list` and Git discovery before reconnecting.
 The launcher preserves existing registrations and never takes
-registration paths from a tool call or the MCP roots list. With `--multi`
+registration paths from a tool call or the MCP roots list. The service adds a
+path from a tool call only if `git worktree list` of a registered repository
+contains its checkout. The new registration copies the build profiles and
+directory filters, but no permitted edit roots. With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
 an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
 call `goplsd_workspace_status` for the reason a selected project did not

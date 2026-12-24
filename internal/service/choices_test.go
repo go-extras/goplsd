@@ -172,6 +172,110 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 	c.Assert(projects[1].Contexts, qt.HasLen, 1)
 }
 
+// Automatic registrations cover one checkout. A path in another worktree of its
+// repository works as if a session had started there.
+func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx := t.Context()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
+	write := func(name, text string) {
+		t.Helper()
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
+	}
+	for _, repository := range []string{"app", "free"} {
+		write(repository+"/README.md", "# Project\n")
+		write(repository+"/go/go.mod", "module example.com/"+repository+"\n\ngo 1.26.11\n")
+		write(repository+"/go/pkg/a.go", "package pkg\n")
+		write(repository+"/go/all/go.work", "go 1.26.11\n\nuse ..\n")
+		write(repository+"/tools/go.mod", "module example.com/"+repository+"/tools\n\ngo 1.26.11\n")
+		gitRun(t, ctx, in(repository), "init", "-q")
+		gitRun(t, ctx, in(repository), "add", ".")
+		gitRun(t, ctx, in(repository), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
+		gitRun(t, ctx, in(repository), "worktree", "add", "-q", "--detach", in(repository+"-fix"))
+	}
+	// This directory claims to be a worktree, but Git does not list it.
+	write("claims/go.mod", "module example.com/claims\n\ngo 1.26.11\n")
+	write("claims/.git", "gitdir: "+in("app/.git")+"\n")
+
+	registered := func(s *Service) map[string]project.Config {
+		t.Helper()
+		projects, err := s.registry.List(ctx)
+		c.Assert(err, qt.IsNil)
+		found := make(map[string]project.Config)
+		for _, p := range projects {
+			found[p.ResolvedRoot] = p.Config
+		}
+		return found
+	}
+	add := func(s *Service, config project.Config) {
+		t.Helper()
+		config.Discovery = "none"
+		c.Assert(s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+	}
+	rootOf := func(s *Service, path string) string {
+		t.Helper()
+		choices, err := s.Choices(ctx, path)
+		c.Assert(err, qt.IsNil, qt.Commentf(path))
+		c.Assert(choices, qt.HasLen, 1, qt.Commentf(path))
+		c.Assert(choices[0].Failure, qt.IsNil, qt.Commentf(path))
+		resolved, err := s.resolve(ctx, bridge.Selection{Root: choices[0].Root})
+		c.Assert(err, qt.IsNil)
+		c.Assert(resolved.ID, qt.Equals, choices[0].ContextID)
+		return choices[0].Root
+	}
+
+	s, factory := testService(t)
+	add(s, project.Config{Root: in("app/go"), DefaultProfile: "work", DirectoryFilters: []string{"-pkg/generated"}, PermittedEditRoots: []string{in("app/tools")},
+		Profiles: map[string]project.Profile{"work": {Tags: []string{"special"}, GOWORK: in("app/go/all/go.work")}}})
+	for _, path := range []string{"free-fix/go", "claims", "app-fix/README.md", "app/README.md"} {
+		_, err := s.Choices(ctx, in(path))
+		c.Assert(failureData(err).Code, qt.Equals, contract.CodeUnknownContext, qt.Commentf(path))
+	}
+	c.Assert(registered(s), qt.HasLen, 1)
+	c.Assert(rootOf(s, in("app-fix/go/pkg/a.go")), qt.Equals, in("app-fix/go"))
+	c.Assert(rootOf(s, in("app-fix/go")), qt.Equals, in("app-fix/go"))
+	c.Assert(registered(s), qt.HasLen, 2)
+	c.Assert(registered(s)[in("app-fix/go")], qt.DeepEquals, project.Config{Name: "go", Root: in("app-fix/go"), Discovery: "none", DefaultProfile: "work", DirectoryFilters: []string{"-pkg/generated"},
+		Profiles: map[string]project.Profile{"work": {Tags: []string{"special"}, GOWORK: in("app-fix/go/all/go.work")}}})
+	// Another module of the worktree is a project of its own.
+	c.Assert(rootOf(s, in("app-fix/tools")), qt.Equals, in("app-fix/tools"))
+	c.Assert(registered(s)[in("app-fix/tools")].DefaultProfile, qt.Equals, "default")
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+
+	// The session can also have started in the worktree.
+	s, _ = testService(t)
+	add(s, project.Config{Root: in("app-fix/go")})
+	add(s, project.Config{Root: in("app-fix/tools")})
+	c.Assert(rootOf(s, in("app/tools")), qt.Equals, in("app/tools"))
+	write("app/other/go.mod", "module example.com/app/other\n\ngo 1.26.11\n")
+	c.Assert(rootOf(s, in("app/other")), qt.Equals, in("app/other"))
+	c.Assert(registered(s), qt.HasLen, 4)
+
+	// Another client can add the same worktree with other settings.
+	s, _ = testService(t)
+	add(s, project.Config{Root: in("app/go")})
+	projects, err := s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	add(s, project.Config{Root: in("app-fix/go"), Profiles: map[string]project.Profile{"default": {Tags: []string{"other"}}}})
+	added, err := s.addWorktree(ctx, projects, in("app-fix/go"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(added, qt.IsTrue)
+	c.Assert(registered(s)[in("app-fix/go")].Profiles["default"].Tags, qt.DeepEquals, []string{"other"})
+
+	// Only a workspace file of the repository has a counterpart.
+	outside := map[string]project.Profile{"outside": {GOWORK: in("free/go/all/go.work")}, "off": {GOWORK: "off"}, "found": {}}
+	c.Assert(inWorktree(project.Config{Profiles: outside}, in("app/go"), in("app-fix/go")).Profiles, qt.DeepEquals, outside)
+
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = s.addWorktree(ended, projects, in("app-fix/go"))
+	c.Assert(failureData(err).Code, qt.Equals, contract.CodeCancelled)
+}
+
 func TestChoicesWithoutAUsableProfileGiveTheReason(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
