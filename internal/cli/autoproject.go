@@ -343,6 +343,12 @@ func (projects launchRegistry) withCheckout(ctx context.Context, runtimeDir, cwd
 	return added
 }
 
+// hasOtherModules reports whether a checkout can have modules outside the root
+// of the session. A search that ended early does not rule them out.
+func hasOtherModules(root string, modules []string, complete bool) bool {
+	return !complete || slices.ContainsFunc(modules, func(module string) bool { return root == "" || !workspace.Contains(root, module) })
+}
+
 func (projects launchRegistry) addCheckout(ctx context.Context, runtimeDir, cwd, root string) (launchRegistry, error) {
 	start, err := project.CanonicalPath(cwd)
 	if err != nil {
@@ -352,8 +358,7 @@ func (projects launchRegistry) addCheckout(ctx context.Context, runtimeDir, cwd,
 	if checkout == "" || checkout == root {
 		return projects, nil // The registration of the root covers all modules below it.
 	}
-	modules, _ := workspace.Modules(ctx, checkout)
-	if !slices.ContainsFunc(modules, func(module string) bool { return root == "" || !workspace.Contains(root, module) }) {
+	if modules, complete := workspace.Modules(ctx, checkout); !hasOtherModules(root, modules, complete) {
 		return projects, nil
 	}
 	owned, err := projects.registeredRoot(ctx, checkout)

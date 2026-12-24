@@ -21,6 +21,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
+	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 // checkoutRouter knows the projects in some directories. The ID of a context
@@ -236,23 +237,50 @@ func TestDirOutsideModulesNamesThem(t *testing.T) {
 		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
 		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
 	}
-	router := newCheckoutRouter(in("repo/app"))
+	router := &moduleRouter{newCheckoutRouter(in("repo/app"))}
 	client, closeClient := resilientClientOf(t, router, Selection{CWD: in("repo/web")})
 	defer closeClient()
+	const noProject = "no registered Go project contains this path"
 	app, sdk := "\n\t"+in("repo/app"), "\n\t"+in("repo/sdk/go")
 	const start = "This session did not start in a Go module, but its checkout has some."
 	const refused = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:"
 	search := func(dir string) string {
 		return answer(t, client, "go_search", map[string]any{"query": "x", "dir": dir})
 	}
+	// The service knows only one of the modules.
+	c.Check(search(""), qt.Equals, start+" Set dir to one of them, or give the absolute path of a file:"+app)
+	c.Check(search(in("repo")), qt.Equals, refused+app)
+	c.Check(search(in("repo/sdk")), qt.Contains, noProject)
+	c.Check(search(in("repo/sdk/go")), qt.Contains, noProject)
+
+	router.mu.Lock()
+	router.roots = append(router.roots, in("repo"))
+	router.mu.Unlock()
 	c.Check(search(""), qt.Equals, start+" Set dir to one of them, or give the absolute path of a file:"+app+sdk)
 	c.Check(search(in("repo")), qt.Equals, refused+app+sdk)
 	c.Check(search(in("repo/sdk")), qt.Equals, refused+sdk)
 	c.Check(search(in("repo/web")), qt.Equals, refused+app+sdk)
 	c.Check(search(in("repo/app")), qt.Equals, `app {"query":"x"}`)
-	// The reason is another one inside a module, and here there is none.
-	c.Check(search(in("repo/sdk/go")), qt.Contains, "no registered Go project contains this path")
-	c.Check(search(in("plain")), qt.Contains, "no registered Go project contains this path")
+	c.Check(search(in("plain")), qt.Contains, noProject)
+
+	// The reason is another one inside a module.
+	router.mu.Lock()
+	router.roots = nil
+	router.mu.Unlock()
+	c.Check(search(in("repo/sdk/go")), qt.Contains, noProject)
+	c.Check(search(""), qt.Contains, "goplsd_contexts lists the projects")
+}
+
+// moduleRouter refuses a registered directory outside of all modules, like the
+// service.
+type moduleRouter struct{ *checkoutRouter }
+
+func (r *moduleRouter) Choices(ctx context.Context, path string) ([]Choice, error) {
+	choices, err := r.checkoutRouter.Choices(ctx, path)
+	if err == nil && workspace.ModuleOf(path) == "" {
+		return nil, contract.NewError(contract.CodeUnavailableRoot, contract.Identity{}, nil)
+	}
+	return choices, err
 }
 
 func TestContextsNameModulesBelowARoot(t *testing.T) {

@@ -53,6 +53,10 @@ type Supplement struct {
 	Text string
 	// Partial replaces the answer about a file that the engine does not know.
 	Partial *Answer
+
+	// found reports that the files outside the build have everything that the
+	// engine does not know, so no other module has to be searched.
+	found bool
 }
 
 // Complete reports whether all files are classified. An incomplete result is a
@@ -168,9 +172,8 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		return supplement, err
 	}
 	hint, err := l.hint(ctx, read, tool, params, outcome)
-	elsewhere := strings.Contains(supplement.Text, "found by name only") || strings.Contains(supplement.Text, "with these declarations")
 	supplement.Text += hint
-	if tool == "go_workspace" || !elsewhere && (outcome.unknown() || (Outcome{Texts: []string{hint}}).unknown()) {
+	if tool == "go_workspace" || !supplement.found && (outcome.unknown() || (Outcome{Texts: []string{hint}}).unknown()) {
 		supplement.Text += l.view.otherModules(ctx)
 	}
 	return supplement, err
@@ -186,8 +189,7 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
 	case "go_search":
-		text, err := l.searchAll(ctx, read, paths, params, outcome)
-		return Supplement{Text: text}, err
+		return l.searchAll(ctx, read, paths, params, outcome)
 	case "go_package_api":
 		return Supplement{Text: l.packages(paths, params.PackagePaths)}, nil
 	case "go_file_context":
@@ -206,8 +208,7 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 		if l.files[params.File].out != nil {
 			paths = slices.Sorted(maps.Keys(l.files))
 		}
-		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, tool == "go_rename_symbol")
-		return Supplement{Text: text}, err
+		return l.mentions(ctx, read, paths, params.File, params.Symbol, tool == "go_rename_symbol")
 	case "go_call_hierarchy":
 		if l.files[params.File].out == nil && l.files[params.FromFile].out != nil {
 			params.File, params.Symbol = params.FromFile, params.From
@@ -225,8 +226,7 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 		if !params.IncludeTests && !isTest(params.File) {
 			paths = slices.DeleteFunc(paths, isTest)
 		}
-		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, false)
-		return Supplement{Text: text}, err
+		return l.mentions(ctx, read, paths, params.File, params.Symbol, false)
 	}
 	return Supplement{}, nil
 }
@@ -264,30 +264,29 @@ func countFiles(count int) string {
 }
 
 // searchAll searches each name of a query such as "Open|Close".
-func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, params callArguments, outcome Outcome) (string, error) {
-	queries := alternatives(params.Query)
-	if len(queries) < 2 {
-		return l.search(ctx, read, paths, params, outcome.empty())
-	}
-	var all strings.Builder
+func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, params callArguments, outcome Outcome) (Supplement, error) {
+	queries, _ := alternatives(params.Query) // The engine names those that are too many.
+	all := Supplement{found: true}
 	for _, query := range queries {
 		params.Query = query
-		text, err := l.search(ctx, read, paths, params, outcome.emptyFor(query))
+		prefix, empty := "", outcome.empty()
+		if len(queries) > 1 {
+			prefix, empty = query+": ", outcome.emptyFor(query)
+		}
+		text, matched, err := l.search(ctx, read, paths, params, empty)
 		if err != nil {
-			return "", err
+			return Supplement{}, err
 		}
 		if text != "" {
-			all.WriteString(query + ": " + text)
+			all.Text += prefix + text
 		}
+		all.found = all.found && (matched || !empty)
 	}
-	return all.String(), nil
+	return all, nil
 }
 
-func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params callArguments, empty bool) (string, error) {
+func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params callArguments, empty bool) (_ string, matched bool, _ error) {
 	words := queryWords(params.Query)
-	if len(words) == 0 {
-		return "", nil
-	}
 	var mu sync.Mutex
 	var matches []match
 	if err := read(ctx, paths, func(file string, content []byte) {
@@ -296,7 +295,7 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 		matches = append(matches, found...)
 		mu.Unlock()
 	}); err != nil {
-		return "", err
+		return "", false, err
 	}
 	tests := ""
 	if other := withoutTestFiles(params.Query, params.IncludeTests, matches); len(other) != len(matches) && (len(other) != 0 || !empty) {
@@ -308,9 +307,9 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 	}
 	if len(matches) == 0 {
 		if !empty {
-			return tests, nil
+			return tests, false, nil
 		}
-		return fmt.Sprintf("The %s that the build for %s leaves out have no match either.\n", countFiles(len(paths)), l.platform()), nil
+		return fmt.Sprintf("The %s that the build for %s leaves out have no match either.\n", countFiles(len(paths)), l.platform()), false, nil
 	}
 	slices.SortFunc(matches, compareMatches)
 	var text strings.Builder
@@ -321,7 +320,7 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 	if len(matches) > maxLeftOutMatches {
 		fmt.Fprintf(&text, "\t... and %d more\n", len(matches)-maxLeftOutMatches)
 	}
-	return text.String() + tests, nil
+	return text.String() + tests, true, nil
 }
 
 func (l *LeftOut) packages(paths, importPaths []string) string {
@@ -393,22 +392,22 @@ func environmentPrefix(environment string) string {
 // mentions lists the candidates that contain the name of a symbol and can mean
 // it: they are in the same package or import it. If the build leaves out the
 // declaration itself, the candidates are files of the build as well.
-func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, file, name string, rename bool) (string, error) {
+func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, file, name string, rename bool) (Supplement, error) {
 	unknown := l.files[file].out != nil
 	if !unknown && (file == "" || strings.Contains(name, ".")) {
 		if len(candidates) == 0 {
-			return "", nil
+			return Supplement{}, nil
 		}
 		declared, err := l.declaration(ctx, read, name)
 		if err != nil {
-			return "", err
+			return Supplement{}, err
 		}
 		file = cmp.Or(declared, file)
 	}
 	name = name[strings.LastIndexByte(name, '.')+1:]
 	importPath, ok := l.view.importPath(filepath.Dir(file))
 	if !ok || name == "" || file == "" {
-		return "", nil
+		return Supplement{}, nil
 	}
 	var mu sync.Mutex
 	lines := make(map[string][]int)
@@ -422,14 +421,14 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 			mu.Unlock()
 		}
 	}); err != nil {
-		return "", err
+		return Supplement{}, err
 	}
 	var text strings.Builder
 	if unknown {
 		text.WriteString(l.unknownFile(file))
 	}
 	if len(lines) == 0 {
-		return text.String(), nil
+		return Supplement{Text: text.String()}, nil
 	}
 	switch {
 	case unknown:
@@ -462,7 +461,7 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		text.WriteString("\n")
 	}
-	return text.String(), nil
+	return Supplement{Text: text.String(), found: true}, nil
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or

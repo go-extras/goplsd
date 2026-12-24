@@ -60,6 +60,18 @@ func TestLaunchRoot(t *testing.T) {
 	}
 }
 
+func TestOtherModulesOfCheckout(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := t.TempDir()
+	app, tool := filepath.Join(root, "app"), filepath.Join(root, "tool")
+	c.Check(hasOtherModules(app, []string{app, filepath.Join(app, "examples")}, true), qt.IsFalse)
+	c.Check(hasOtherModules(app, []string{app, tool}, true), qt.IsTrue)
+	c.Check(hasOtherModules("", []string{app}, true), qt.IsTrue)
+	c.Check(hasOtherModules("", nil, true), qt.IsFalse)
+	c.Check(hasOtherModules(app, []string{app}, false), qt.IsTrue)
+}
+
 func TestAutoProjectOptIn(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

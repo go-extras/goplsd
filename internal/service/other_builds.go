@@ -103,7 +103,7 @@ func (b *checkedBinding) leftOutFiles(ctx context.Context, read sourceview.Read,
 	if entry.files != nil && entry.revision == snapshot.Revision {
 		return entry.files, nil
 	}
-	view, err := sourceView(b.resolved, b.service.config.Limits.MaxFiles)
+	view, err := b.service.sourceView(b.resolved)
 	if err != nil {
 		return nil, err
 	}

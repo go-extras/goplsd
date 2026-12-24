@@ -42,7 +42,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return Answer{}, ErrNoAnswer
 	}
-	queries := alternatives(params.Query)
+	queries, tooMany := alternatives(params.Query)
 	if len(queries) == 0 {
 		return Answer{}, ErrNoAnswer
 	}
@@ -82,6 +82,9 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 			header = "" // Once is enough.
 		}
 	}
+	if len(tooMany) != 0 {
+		fmt.Fprintf(&text, "Not searched, because one call takes %d names: %s\n", maxQueries, strings.Join(tooMany, ", "))
+	}
 	if withoutTests {
 		text.WriteString("Left out: _test.go files. Set include_tests to search them.\n")
 	}
@@ -89,14 +92,19 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 }
 
 // alternatives splits a query such as "Open|Close". Agents know this form from
-// a text search.
-func alternatives(query string) (queries []string) {
+// a text search. The second result has those above the limit of a call.
+func alternatives(query string) (queries, tooMany []string) {
 	for part := range strings.SplitSeq(strings.ReplaceAll(query, `\|`, "|"), "|") {
-		if part = strings.TrimSpace(part); len(queryWords(part)) != 0 && !slices.Contains(queries, part) && len(queries) < maxQueries {
+		if part = strings.TrimSpace(part); len(queryWords(part)) == 0 || slices.Contains(queries, part) || slices.Contains(tooMany, part) {
+			continue
+		}
+		if len(queries) < maxQueries {
 			queries = append(queries, part)
+		} else {
+			tooMany = append(tooMany, part)
 		}
 	}
-	return queries
+	return queries, tooMany
 }
 
 // withoutTestFiles follows the rule of the complete search: an agent rarely

@@ -76,7 +76,7 @@ func TestModuleOfPath(t *testing.T) {
 
 func TestCheckoutAroundDirectory(t *testing.T) {
 	c := qt.New(t)
-	root := tree(t, ".git", "home/.git", "home/repo/.git", "home/repo/pkg/a.go", "home/loose/a.go", "elsewhere/a.go")
+	root := tree(t, ".git", "home/.git", "home/repo/.git", "home/repo/pkg/go.mod", "home/loose/a.go", "elsewhere/a.go")
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	t.Setenv("HOME", in("home"))
 	t.Setenv("USERPROFILE", in("home"))
@@ -86,4 +86,12 @@ func TestCheckoutAroundDirectory(t *testing.T) {
 	c.Check(workspace.CheckoutOf(in("home/loose")), qt.Equals, "")
 	c.Check(workspace.CheckoutOf(in("home")), qt.Equals, "")
 	c.Check(workspace.CheckoutOf(in("elsewhere")), qt.Equals, "")
+	for _, directory := range []string{"home", "."} {
+		modules, complete := workspace.Modules(t.Context(), in(directory))
+		c.Check(modules, qt.HasLen, 0)
+		c.Check(complete, qt.IsFalse)
+	}
+	modules, complete := workspace.Modules(t.Context(), in("home/repo"))
+	c.Check(modules, qt.DeepEquals, []string{in("home/repo/pkg")})
+	c.Check(complete, qt.IsTrue)
 }

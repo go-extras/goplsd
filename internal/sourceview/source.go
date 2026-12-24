@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -25,6 +27,7 @@ const (
 	maxSourceLines   = 400      // of one declaration
 	maxGroupLines    = 60       // of constants or variables that stay together
 	maxSourceBytes   = 60 << 10 // of an answer
+	maxSourceMethods = 100      // of one type, with their lines
 )
 
 // place is a declaration that a name can mean.
@@ -151,7 +154,7 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, errors.Join(err, tree.Close())
 	}
-	out := sourceText{view: v, shown: make(map[string]bool)}
+	out := newSourceText(v)
 	out.text.WriteString(v.relativePaths() + "\n\n")
 	var missing []string
 	for _, name := range names {
@@ -171,7 +174,7 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		return Answer{}, ErrNoAnswer
 	}
 	if len(missing) != 0 {
-		fmt.Fprintf(&out.text, "Not found in the source files of the workspace: %s.\n", strings.Join(missing, ", "))
+		fmt.Fprintf(&out.text, notInSources+"%s.\n", strings.Join(missing, ", "))
 	}
 	return Answer{Text: out.text.String(), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and methods of embedded types")}, nil
 }
@@ -187,23 +190,40 @@ func plainNames(symbols []string) (names []string) {
 
 // sourceText is an answer with the code of declarations.
 type sourceText struct {
-	view  *View
-	text  strings.Builder
-	shown map[string]bool
+	view    *View
+	text    strings.Builder
+	shown   map[string]bool // the positions of declarations
+	methods map[string]bool // those of types whose methods are listed, too
+	full    bool
+}
+
+func newSourceText(view *View) sourceText {
+	return sourceText{view: view, shown: make(map[string]bool), methods: make(map[string]bool)}
+}
+
+// add writes a list unless the answer is too long for it.
+func (s *sourceText) add(list string) {
+	switch {
+	case s.text.Len()+len(list) <= maxSourceBytes:
+		s.text.WriteString(list)
+	case !s.full:
+		s.full = true
+		s.text.WriteString("Some lists are left out, because the answer is long. Ask for fewer names in one call.\n\n")
+	}
 }
 
 // symbol writes the declarations that a name means.
 func (s *sourceText) symbol(name string, found []place, file string, methods func(place) string) {
 	meant, others := best(found, file)
 	if len(meant) > maxSameName {
-		fmt.Fprintf(&s.text, "%s is ambiguous. Qualify it with the package path and the type:\n%s\n", name, s.view.placeList(meant, nil))
+		s.add(fmt.Sprintf("%s is ambiguous. Qualify it with the package path and the type:\n%s\n", name, s.view.placeList(meant, nil)))
 		return
 	}
 	for _, p := range meant {
 		s.code(p, "", methods)
 	}
 	if len(others) != 0 {
-		fmt.Fprintf(&s.text, "Other symbols have the name %s:\n%s\n", name, s.view.placeList(others, nil))
+		s.add(fmt.Sprintf("Other symbols have the name %s:\n%s\n", name, s.view.placeList(others, nil)))
 	}
 }
 
@@ -216,7 +236,16 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 	if last > first {
 		position += fmt.Sprintf("-%d", last)
 	}
+	list := ""
+	if !strings.Contains(p.name, ".") && !s.methods[position] {
+		s.methods[position] = true
+		list = methods(p)
+	}
 	if s.shown[position] {
+		// The code was an answer about a field of the type.
+		if list != "" {
+			s.add(position + note + "\n" + list + "\n")
+		}
 		return
 	}
 	s.shown[position] = true
@@ -239,9 +268,7 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 		code = append(code, '\n')
 	}
 	fmt.Fprintf(&s.text, "%s%s\n```go\n%s```\n%s", position, note, code, cut)
-	if !strings.Contains(p.name, ".") && methods != nil {
-		s.text.WriteString(methods(p))
-	}
+	s.add(list)
 	s.text.WriteString("\n")
 }
 
@@ -282,19 +309,64 @@ func (f *sourceFile) around(at token.Pos) (from, to token.Pos) {
 // methods lists the methods of a type with their lines, by file.
 func (v *View) methods(ctx context.Context, tree *sources, p place) string {
 	var text strings.Builder
+	left := maxSourceMethods
 	for _, file := range v.directory(ctx, tree, filepath.Dir(p.path), isTest(p.path)) {
-		if file.syntax.Name.Name != p.syntax.Name.Name {
-			continue
+		text.WriteString(file.methods(p, "", &left))
+	}
+	return text.String()
+}
+
+// methods lists the methods of a type in one file, or only counts them if there
+// are more than left.
+func (f *sourceFile) methods(p place, note string, left *int) string {
+	if f.syntax.Name.Name != p.syntax.Name.Name {
+		return ""
+	}
+	var methods []string
+	for _, decl := range f.syntax.Decls {
+		if method, ok := decl.(*ast.FuncDecl); ok && receiverName(method) == p.name {
+			methods = append(methods, fmt.Sprintf("%s:%d", method.Name.Name, f.line(method.Name.Pos())))
 		}
-		var methods []string
-		for _, decl := range file.syntax.Decls {
-			if method, ok := decl.(*ast.FuncDecl); ok && receiverName(method) == p.name {
-				methods = append(methods, fmt.Sprintf("%s:%d", method.Name.Name, file.line(method.Name.Pos())))
-			}
+	}
+	if len(methods) == 0 {
+		return ""
+	}
+	list := strings.Join(methods, ", ")
+	if len(methods) > *left {
+		list = strconv.Itoa(len(methods))
+	} else {
+		*left -= len(methods)
+	}
+	return fmt.Sprintf("Methods in %s%s: %s\n", filepath.Base(f.path), note, list)
+}
+
+// methods also lists those in files that the build leaves out.
+func (l *LeftOut) methods(ctx context.Context, read Read, p place) string {
+	var files []string
+	for file := range l.files {
+		if filepath.Dir(file) == filepath.Dir(p.path) && (!isTest(file) || isTest(p.path)) {
+			files = append(files, file)
 		}
-		if len(methods) != 0 {
-			fmt.Fprintf(&text, "Methods in %s: %s\n", filepath.Base(file.path), strings.Join(methods, ", "))
+	}
+	var mu sync.Mutex
+	parsed := make(map[string]*sourceFile)
+	if err := read(ctx, files, func(name string, content []byte) {
+		if file := parse(name, content); file != nil {
+			mu.Lock()
+			parsed[name] = file
+			mu.Unlock()
 		}
+	}); err != nil {
+		return ""
+	}
+	var text strings.Builder
+	left := maxSourceMethods
+	for _, name := range slices.Sorted(maps.Keys(parsed)) {
+		note := ""
+		if l.files[name].out != nil {
+			note = ", " + l.selection(name)
+		}
+		text.WriteString(parsed[name].methods(p, note, &left))
 	}
 	return text.String()
 }
@@ -333,16 +405,20 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}); err != nil {
 		return Supplement{}, err
 	}
-	out := sourceText{view: l.view, shown: make(map[string]bool)}
+	out := newSourceText(l.view)
 	var variants strings.Builder
+	var missing []string
 	for _, name := range names {
 		if len(found[name]) == 0 {
+			if outcome.missing(name) {
+				missing = append(missing, name)
+			}
 			continue
 		}
 		meant, _ := best(found[name], params.File)
 		if outcome.Failed || outcome.missing(name) {
 			for _, p := range meant[:min(len(meant), maxSameName)] {
-				out.code(p, ", "+l.selection(p.path), nil)
+				out.code(p, ", "+l.selection(p.path), func(p place) string { return l.methods(ctx, read, p) })
 			}
 			meant = meant[min(len(meant), maxSameName):]
 		}
@@ -356,7 +432,10 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 		text += fmt.Sprintf("Files that the build for %s leaves out also declare these names. %s\n", l.platform(), l.view.relativePaths()) + variants.String()
 	}
 	if outcome.Failed && out.text.Len() != 0 {
+		if len(missing) != 0 {
+			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(missing, ", ")) + l.view.otherModules(ctx)
+		}
 		return Supplement{Partial: &Answer{Text: text, CanMiss: "the other symbols of the call"}}, nil
 	}
-	return Supplement{Text: text}, nil
+	return Supplement{Text: text, found: len(missing) == 0}, nil
 }

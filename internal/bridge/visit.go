@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -227,6 +228,9 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 			if len(modules) == 0 {
 				modules = modulesAround(ctx, path)
 			}
+			if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeUnknownContext {
+				modules = c.served(ctx, modules)
+			}
 			if len(modules) != 0 {
 				err = contract.NewNoModuleError(modules)
 			}
@@ -331,6 +335,28 @@ func modulesAround(ctx context.Context, directory string) []string {
 	}
 	modules, _ := workspace.Modules(ctx, checkout)
 	return modules
+}
+
+// served returns those of the first modules that a call can select with dir. An
+// agent would only get another error for the rest.
+func (c *connection) served(ctx context.Context, modules []string) []string {
+	modules = modules[:min(len(modules), maxListedModules)]
+	known := make([]bool, len(modules))
+	var checks sync.WaitGroup
+	for i, module := range modules {
+		checks.Go(func() {
+			choices, err := c.router.Choices(ctx, module)
+			known[i] = err == nil && len(working(choices)) != 0
+		})
+	}
+	checks.Wait()
+	var served []string
+	for i, module := range modules {
+		if known[i] {
+			served = append(served, module)
+		}
+	}
+	return served
 }
 
 // moduleOf returns the innermost directory around a path that begins a module

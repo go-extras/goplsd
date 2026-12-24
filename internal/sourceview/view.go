@@ -47,6 +47,9 @@ type View struct {
 	Filters       []string
 	ExcludedRoots []string
 	MaxFiles      int
+	// Serves reports whether a call can select a directory of another module.
+	// Without it, every directory counts.
+	Serves func(ctx context.Context, directory string) bool
 }
 
 // Answer is a partial answer. CanMiss names what the complete answer can

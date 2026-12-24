@@ -16,17 +16,7 @@ const maxModuleWalk = 20_000
 // path, or "" if there is none. A checkout that contains the home directory,
 // such as one for its settings, does not count: it can have all other projects.
 func CheckoutOf(directory string) string {
-	home, err := os.UserHomeDir()
-	if err == nil {
-		home, err = project.CanonicalPath(home)
-	}
-	if err != nil {
-		home = ""
-	}
-	return checkoutOf(directory, home)
-}
-
-func checkoutOf(directory, home string) string {
+	home := homeDirectory()
 	for dir := directory; home == "" || !Contains(dir, home); dir = filepath.Dir(dir) {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			return dir
@@ -36,6 +26,18 @@ func checkoutOf(directory, home string) string {
 		}
 	}
 	return ""
+}
+
+// homeDirectory returns "" if the user has none.
+func homeDirectory() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if home, err = project.CanonicalPath(home); err != nil {
+		return ""
+	}
+	return home
 }
 
 // ModuleOf returns the innermost directory around a path, up to the root of its
@@ -59,8 +61,12 @@ func ModuleOf(path string) string {
 // Modules returns the directories in a checkout that have a go.mod or a
 // go.work file, the least deep first. It leaves out other checkouts and the
 // directories that the go command ignores. The second result is false if the
-// walk ended early.
+// walk ended early. A directory that contains the home directory is not
+// searched at all.
 func Modules(ctx context.Context, root string) ([]string, bool) {
+	if home := homeDirectory(); home != "" && Contains(root, home) {
+		return nil, false
+	}
 	var modules []string
 	read := 0
 	for level := []string{root}; len(level) != 0; {

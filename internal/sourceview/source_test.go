@@ -31,6 +31,7 @@ func TestSourceShowsDeclarationsByName(t *testing.T) {
 		{name: "end of the import path", symbols: []string{"app/store.Store.Add"}, want: add + "\n"},
 		{name: "type in a group", symbols: []string{"Store"}, want: codeAt("store/store.go:12-16", store) + methods + "\n"},
 		{name: "field", symbols: []string{"Store.Items"}, want: codeAt("store/store.go:12-16", store) + "\n"},
+		{name: "field and its type", symbols: []string{"Store.Items", "Store", "store.Store"}, want: codeAt("store/store.go:12-16", store) + "\nstore/store.go:12-16\n" + methods + "\n"},
 		{name: "constant", symbols: []string{"Limit"}, want: codeAt("store/store.go:8-9", "// Limit bounds a store.\nconst Limit, hidden = 10, 5\n") + "\n"},
 		{
 			name: "several", symbols: []string{"New", "store.New", "helper", "Println"},
@@ -159,6 +160,62 @@ func TestSourceOfLongDeclarations(t *testing.T) {
 	c.Assert(text, qt.Contains, "a/few.go:3-10\n```go\n")
 }
 
+func TestSourceListsKeepTheLimits(t *testing.T) {
+	c := qt.New(t)
+	methods := func(typ string, count, length int) string {
+		var text strings.Builder
+		text.WriteString("type " + typ + " struct{}\n")
+		for i := range count {
+			fmt.Fprintf(&text, "\nfunc (%s) M%0*d() {}\n", typ, length, i)
+		}
+		return text.String()
+	}
+	files := map[string]string{
+		"go.mod":    "module example.com/app\n",
+		"a/many.go": "package a\n\n" + methods("Many", 101, 3),
+	}
+	names := make([]string, 0, 10)
+	for i := range 10 {
+		name := fmt.Sprintf("T%d", i)
+		names = append(names, name)
+		files["a/"+name+".go"] = "package a\n\n" + methods(name, 90, 100)
+	}
+	view, _ := newView(t, files)
+	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"Many"}})
+	c.Assert(err, qt.IsNil)
+	c.Check(text, qt.Contains, "Methods in many.go: 101\n")
+
+	text, err = ask(t, view, "go_symbol_source", map[string]any{"symbols": names})
+	c.Assert(err, qt.IsNil)
+	c.Check(len(text) < 61<<10, qt.IsTrue)
+	c.Check(text, qt.Contains, "Methods in T4.go: M")
+	c.Check(text, qt.Not(qt.Contains), "Methods in T9.go")
+	c.Check(text, qt.Contains, "type T9 struct{}")
+	c.Check(strings.Count(text, "Some lists are left out, because the answer is long."), qt.Equals, 1)
+}
+
+func TestSourceOfATypeInAnotherBuild(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		"go.mod":                "module example.com/app\n",
+		"win/win_windows.go":    "package win\n\ntype Win struct{}\n\nfunc (Win) Close() {}\n",
+		"win/more.go":           "package win\n\nfunc (*Win) Open() {}\n",
+		"win/other_darwin.go":   "package win\n\nfunc (Other) Close() {}\n",
+		"win/a_windows_test.go": "package win\n\nfunc (Win) inTest() {}\n",
+	})
+	tree := &savedTree{t: t}
+	tree.scan(root)
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	got, err := files.Supplement(t.Context(), tree.read, "go_symbol_source", json.RawMessage(`{"symbols":["Win"]}`),
+		sourceview.Outcome{Failed: true, Texts: []string{"no symbol Win in the workspace"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Partial, qt.IsNotNil)
+	c.Check(got.Partial.Text, qt.Contains, codeAt("win/win_windows.go:3, selected with GOOS=windows", "type Win struct{}\n")+
+		"Methods in more.go: Open:3\nMethods in win_windows.go, selected with GOOS=windows: Close:5\n")
+	c.Check(got.Partial.Text, qt.Not(qt.Contains), "inTest")
+}
+
 func TestSourceOfOtherBuilds(t *testing.T) {
 	view, tree, root := builds(t)
 	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
@@ -166,6 +223,7 @@ func TestSourceOfOtherBuilds(t *testing.T) {
 	paths := "Paths are relative to " + filepath.ToSlash(root) + "\n"
 	code := "The build for linux/amd64 leaves out the files with these declarations. " + paths + "\n" +
 		codeAt("watch/watch_darwin.go:3, selected with GOOS=darwin", "type darwinSource struct{ Source }\n") + "\n"
+	others := "The project does not include these modules of the checkout. Set dir to ask about one of them:\n\t" + filepath.Join(root, "nested") + "\n"
 	for _, test := range []struct {
 		name          string
 		symbols       []string
@@ -181,6 +239,15 @@ func TestSourceOfOtherBuilds(t *testing.T) {
 			name: "variants", symbols: []string{"open"},
 			text: "Files that the build for linux/amd64 leaves out also declare these names. " + paths +
 				"\twatch.open (function) watch/watch_darwin.go:5, selected with GOOS=darwin\n\twatch.open (function) watch/watch_windows.go:3, selected with GOOS=windows\n",
+		},
+		{
+			name: "missing beside it", symbols: []string{"darwinSource", "absent"},
+			outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol darwinSource in the workspace\nno symbol absent in the workspace"}},
+			partial: code + "Not found in this module: absent.\n" + others,
+		},
+		{
+			name: "one of two in no build", symbols: []string{"watch.Source", "absent"}, text: others,
+			outcome: sourceview.Outcome{Texts: []string{"watch/watch.go:3-4\nNot shown: no symbol absent in the workspace"}},
 		},
 		{name: "in no build", symbols: []string{"nowhere"}, outcome: sourceview.Outcome{Failed: true}},
 		{name: "complete", symbols: []string{"watch.Source"}},
@@ -199,6 +266,14 @@ func TestSourceOfOtherBuilds(t *testing.T) {
 			c.Assert(partial, qt.Equals, test.partial)
 		})
 	}
+}
+
+func TestSearchNamesWhatItLeavesOut(t *testing.T) {
+	c := qt.New(t)
+	view, _ := project(t)
+	text, err := ask(t, view, "go_search", map[string]any{"query": "a0|a1|a2|a3|a4|a5|a6|a7|a8|a9|helper|a9|helper|New"})
+	c.Assert(err, qt.IsNil)
+	c.Check(text, qt.Contains, "a9: No symbols found.\nNot searched, because one call takes 10 names: helper, New\n")
 }
 
 func TestSearchForSeveralNames(t *testing.T) {

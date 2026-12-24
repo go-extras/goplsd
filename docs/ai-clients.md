@@ -523,7 +523,8 @@ A session loads one module or one `go.work`. Modules beside it, such as
 `examples` or an SDK, are projects of their own. If a tool does not find a name
 or a package, the answer lists the other modules of the checkout, and `dir`
 selects one of them. `go_workspace` lists them, too. Automatic mode registers
-the checkout if the session's module does not contain them all.
+the checkout if the session's module does not contain them all. Without a
+registration the answer lists them separately and says how to add one.
 
 If `go.work` exists but does not use a module, the `go` command refuses to work
 there, and so the tools cannot answer for it. The answer names these modules

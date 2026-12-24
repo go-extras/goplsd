@@ -44,13 +44,16 @@ func (o Outcome) missing(name string) bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains(text, "no symbol "+name+" in the workspace") })
 }
 
+// notInSources begins the end of a partial answer that lacks some names.
+const notInSources = "Not found in the source files of the workspace: "
+
 const noPackage = "Neither the project nor its dependencies have a package"
 
 // unknown reports whether an answer says that the project does not have
 // something. Another module of the checkout can have it.
 func (o Outcome) unknown() bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool {
-		return strings.Contains(text, "No symbols found") || strings.Contains(text, noPackage) ||
+		return strings.Contains(text, "No symbols found") || strings.Contains(text, noPackage) || strings.Contains(text, notInSources) ||
 			strings.Contains(text, " in the workspace") && (strings.Contains(text, "no symbol ") || strings.Contains(text, "no function or method "))
 	})
 }
@@ -58,19 +61,22 @@ func (o Outcome) unknown() bool {
 // otherModules lists the modules of the checkout that are not in the view.
 func (v *View) otherModules(ctx context.Context) string {
 	modules, _ := workspace.Modules(ctx, cmp.Or(workspace.CheckoutOf(v.Root), v.Root))
-	var others, unused []string
+	var others, unused, foreign []string
 	for _, directory := range modules {
 		switch {
 		case directory == v.Root || slices.ContainsFunc(v.Modules, func(module Module) bool { return module.Directory == directory }):
 		case slices.ContainsFunc(v.ExcludedRoots, func(root string) bool { return watch.Within(root, directory) }):
 		case v.WorkspaceFile != "" && watch.Within(filepath.Dir(v.WorkspaceFile), directory):
 			unused = append(unused, directory)
+		case v.Serves != nil && !v.Serves(ctx, directory):
+			foreign = append(foreign, directory)
 		default:
 			others = append(others, directory)
 		}
 	}
 	return list("The project does not include these modules of the checkout. Set dir to ask about one of them:", others) +
-		list("The go.work file does not use these modules of the checkout, so no answer covers them:", unused)
+		list("The go.work file does not use these modules of the checkout, so no answer covers them:", unused) +
+		list("The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:", foreign)
 }
 
 // hint tells what is wrong with the arguments of a call that failed or found

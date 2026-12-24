@@ -57,7 +57,7 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	if selection.ContextID != "" && (resolved.ID != selection.ContextID || resolved.ProjectRevision != target.contextRevision) {
 		return bridge.SourceAnswer{}, failure(contract.CodeStaleGeneration, nil)
 	}
-	view, err := sourceView(resolved, s.config.Limits.MaxFiles)
+	view, err := s.sourceView(resolved)
 	if err != nil {
 		return bridge.SourceAnswer{}, err
 	}
@@ -68,7 +68,7 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	return bridge.SourceAnswer{Text: answer.Text, CanMiss: answer.CanMiss}, err
 }
 
-func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, error) {
+func (s *Service) sourceView(resolved workspace.Context) (*sourceview.View, error) {
 	spec, err := contextSpec(resolved)
 	if err != nil {
 		return nil, err
@@ -90,11 +90,24 @@ func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, err
 	target.ToolTags = slices.DeleteFunc(slices.Clone(target.ToolTags), func(tag string) bool { return !strings.HasPrefix(tag, "goexperiment.") })
 	target.ToolTags = append(target.ToolTags, project.ArchitectureTags(target.GOARCH, environment[project.ArchitectureFeatureKey(target.GOARCH)])...)
 	view := &sourceview.View{Root: resolved.Root, WorkspaceFile: resolved.WorkspaceFile, Build: target,
-		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: maxFiles}
+		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: s.config.Limits.MaxFiles}
+	view.Serves = func(ctx context.Context, directory string) bool {
+		return s.serves(ctx, resolved.Checkout.Root, directory)
+	}
 	for _, module := range resolved.Modules {
 		view.Modules = append(view.Modules, sourceview.Module{Path: module.Path, Directory: filepath.Clean(module.Directory), GoMod: module.GoMod})
 	}
 	return view, nil
+}
+
+// serves reports whether a registration covers a directory next to a context.
+// The checkout of the context has one, also if it is a linked worktree.
+func (s *Service) serves(ctx context.Context, checkout, directory string) bool {
+	if workspace.Contains(checkout, directory) {
+		return true
+	}
+	projects, err := s.registry.Registrations(ctx)
+	return err == nil && slices.ContainsFunc(projects, func(p project.Project) bool { return workspace.Contains(p.ResolvedRoot, directory) })
 }
 
 // releaseTags lists go1.1 up to the language version of the Go command.

@@ -97,6 +97,26 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
 			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
 	}, {
+		name: "match for the only name", tool: "go_search", arguments: map[string]any{"query": "darwinSource|"}, outcome: nothing,
+		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
+	}, {
+		name: "match for one of two names", tool: "go_search", arguments: map[string]any{"query": "darwinSource|absent"},
+		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: No symbols found.\n"}},
+		want: "darwinSource: Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n" +
+			"absent: The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
+	}, {
+		name: "match for the only missing name", tool: "go_search", arguments: map[string]any{"query": "darwinSource|absent"},
+		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: Symbols that contain the query\n"}},
+		want: "darwinSource: Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
+	}, {
+		name: "references of a symbol that only another build has", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.darwinSource in the workspace"}},
+		want: "The build for linux/amd64 also leaves out these files. They mention `darwinSource`, found by name only. " + paths +
+			"\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n",
+	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
 		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
 	}, {
