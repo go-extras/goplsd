@@ -266,8 +266,55 @@ func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
 	c.Assert(added, qt.IsTrue)
 	c.Assert(registered(s)[in("app-fix/go")].Profiles["default"].Tags, qt.DeepEquals, []string{"other"})
 
+	// The settings can change while Git runs.
+	s, _ = testService(t)
+	add(s, project.Config{Root: in("app/go")})
+	projects, err = s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	_, err = s.registry.Update(ctx, projects[0].ID, projects[0].Revision, project.Config{Root: in("app/go"), Discovery: "none", DirectoryFilters: []string{"-pkg"}})
+	c.Assert(err, qt.IsNil)
+	_, err = s.addWorktree(ctx, projects, in("app-fix/go"))
+	c.Assert(failureData(err).Code, qt.Equals, contract.CodeStaleGeneration)
+	c.Assert(registered(s), qt.HasLen, 1)
+	c.Assert(rootOf(s, in("app-fix/go")), qt.Equals, in("app-fix/go"))
+	c.Assert(registered(s)[in("app-fix/go")].DirectoryFilters, qt.DeepEquals, []string{"-pkg"})
+
+	// A repository inside a worktree is not a part of it.
+	write("app-fix/foreign/go.mod", "module example.com/foreign\n\ngo 1.26.11\n")
+	gitRun(t, ctx, in("app-fix/foreign"), "init", "-q")
+	_, err = s.Choices(ctx, in("app-fix/foreign"))
+	c.Assert(failureData(err).Code, qt.Equals, contract.CodeUnknownContext)
+
+	// Several checkouts can have a registration of the same project.
+	tagged := func(tag string) map[string]project.Profile {
+		return map[string]project.Profile{"default": {Tags: []string{tag}}}
+	}
+	for _, name := range []string{"app-two", "app-three"} {
+		gitRun(t, ctx, in("app"), "worktree", "add", "-q", "--detach", in(name))
+	}
+	s, _ = testService(t)
+	add(s, project.Config{Root: in("app-fix/go"), Profiles: tagged("fix")})
+	add(s, project.Config{Root: in("app-two/go"), Profiles: tagged("two")})
+	_, err = s.Choices(ctx, in("app-three/go"))
+	c.Assert(failureData(err).Code, qt.Equals, contract.CodeAmbiguousContext)
+	c.Assert(registered(s), qt.HasLen, 2)
+	add(s, project.Config{Root: in("app/go"), Profiles: tagged("main")})
+	c.Assert(rootOf(s, in("app-three/go")), qt.Equals, in("app-three/go"))
+	c.Assert(registered(s)[in("app-three/go")].Profiles, qt.DeepEquals, tagged("main"))
+
+	s, _ = testService(t)
+	add(s, project.Config{Root: in("app-fix/go"), Profiles: tagged("same")})
+	add(s, project.Config{Root: in("app-two/go"), Profiles: tagged("same")})
+	c.Assert(rootOf(s, in("app-three/go")), qt.Equals, in("app-three/go"))
+	c.Assert(registered(s)[in("app-three/go")].Profiles, qt.DeepEquals, tagged("same"))
+
+	// The environment of a profile can select the workspace file, too.
+	selected := project.Config{Profiles: map[string]project.Profile{"work": {Env: map[string]string{"GOWORK": in("app/go/all/go.work"), "GOFLAGS": "-v"}}}}
+	c.Assert(inWorktree(selected, in("app/go"), in("app-fix/go")).Profiles["work"].Env, qt.DeepEquals, map[string]string{"GOWORK": in("app-fix/go/all/go.work"), "GOFLAGS": "-v"})
+	c.Assert(selected.Profiles["work"].Env["GOWORK"], qt.Equals, in("app/go/all/go.work"))
+
 	// Only a workspace file of the repository has a counterpart.
-	outside := map[string]project.Profile{"outside": {GOWORK: in("free/go/all/go.work")}, "off": {GOWORK: "off"}, "found": {}}
+	outside := map[string]project.Profile{"outside": {GOWORK: in("free/go/all/go.work")}, "off": {GOWORK: "off"}, "found": {}, "environment": {Env: map[string]string{"GOWORK": "off"}}}
 	c.Assert(inWorktree(project.Config{Profiles: outside}, in("app/go"), in("app-fix/go")).Profiles, qt.DeepEquals, outside)
 
 	ended, cancel := context.WithCancel(ctx)

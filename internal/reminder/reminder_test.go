@@ -273,11 +273,20 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		"app/worktrees/fix/.git", "app/worktrees/fix/go.mod", "app/worktrees/fix/lease/lease.go",
 		"below/.git/HEAD", "below/go/go.mod", "below/web/index.ts",
 		"below/worktrees/fix/.git", "below/worktrees/fix/go/go.mod",
-		"work/.git/HEAD", "work/go.work", "work/a/go.mod", "work/b/go.mod",
+		"work/.git/HEAD", "work/go.work", "work/a/go.mod", "work/b/go.mod", "work/alone/go.mod",
 		"work/worktrees/fix/.git", "work/worktrees/fix/go.work", "work/worktrees/fix/a/go.mod",
+		"broken/.git/HEAD", "broken/go.work", "broken/a/go.mod", "broken/b/go.mod",
+		"plain/start/README.md", "plain/other/go.mod",
 	} {
+		var text string
+		if filepath.Base(name) == "go.work" {
+			text = "go 1.26.11\n\nuse (\n\t./a\n\t./b\n)\n"
+		}
+		if name == "broken/go.work" {
+			text = "use (\n"
+		}
 		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
-		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
 	}
 	const search = "mcp__goplsd__go_search"
 	for _, test := range []struct{ name, started, shell, tool, arguments, want string }{
@@ -291,6 +300,9 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		{"with a file", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"/somewhere/a.go"}`, ""},
 		{"with the file of a caller", "app", "app/worktrees/fix", "mcp__goplsd__go_call_hierarchy", `{"from_file":"/somewhere/a.go"}`, ""},
 		{"with files", "app", "app/worktrees/fix", "mcp__goplsd__go_diagnostics", `{"files":["/somewhere/a.go"]}`, ""},
+		{"with a file URI", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"file:///somewhere/a.go"}`, ""},
+		{"with a relative file", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"lease/lease.go"}`, "app/worktrees/fix"},
+		{"with relative files", "app", "app/worktrees/fix", "mcp__goplsd__go_diagnostics", `{"files":["lease/lease.go"]}`, "app/worktrees/fix"},
 		{"tool without a directory", "app", "app/worktrees/fix", "mcp__goplsd__goplsd_contexts", `{}`, ""},
 		{"tool of Claude Code", "app", "app/worktrees/fix", "go_search", `{}`, ""},
 		{"no tool", "app", "app/worktrees/fix", "", `{}`, ""},
@@ -298,6 +310,10 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		{"module below the start", "below", "below/go", search, `{}`, ""},
 		{"module below another checkout", "below", "below/worktrees/fix/go", search, `{}`, "below/worktrees/fix/go"},
 		{"module of the workspace", "work/a", "work/b", search, `{}`, ""},
+		{"module of the workspace from above", "work", "work/b", search, `{}`, ""},
+		{"module outside the workspace", "work/a", "work/alone", search, `{}`, "work/alone"},
+		{"unreadable workspace", "broken/a", "broken/b", search, `{}`, ""},
+		{"without checkouts", "plain/start", "plain/other", search, `{}`, "plain/other"},
 		{"worktree of the workspace", "work", "work/worktrees/fix/a", search, `{}`, "work/worktrees/fix/a"},
 		{"unknown start", "", "app", search, `{}`, ""},
 	} {

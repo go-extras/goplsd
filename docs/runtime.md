@@ -156,8 +156,11 @@ available. Check `project list` and Git discovery before reconnecting.
 The launcher preserves existing registrations and never takes
 registration paths from a tool call or the MCP roots list. The service adds a
 path from a tool call only if `git worktree list` of a registered repository
-contains its checkout. The new registration copies the build profiles and
-directory filters, but no permitted edit roots. With `--multi`
+contains its checkout. A repository inside that checkout does not count. The new
+registration copies the build profiles and directory filters, but no permitted
+edit roots. If several checkouts have a registration of the project, the main
+checkout decides. Without one there, the settings must agree, or the call
+returns `ambiguous_context`. With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
 an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
 call `goplsd_workspace_status` for the reason a selected project did not

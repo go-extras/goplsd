@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
@@ -21,31 +24,31 @@ import (
 // all the time. The path can come from a tool call, so the directory itself
 // cannot claim that it belongs to the repository.
 func (s *Service) addWorktree(ctx context.Context, projects []project.Project, directory string) (added bool, err error) {
-	if workspace.CheckoutOf(directory) == "" {
+	checkout := workspace.CheckoutOf(directory)
+	if checkout == "" {
 		return false, nil // The projects need no Git process.
 	}
-	projects = slices.DeleteFunc(slices.Clone(projects), func(p project.Project) bool { return p.Discovery != "none" })
-	for i := range projects {
-		projects[i].Discovery = "git" // Only to ask for the checkouts.
+	relatives, err := s.relatives(ctx, projects, checkout)
+	if err != nil || len(relatives) == 0 {
+		return false, err
 	}
-	related, checkout, root, err := owner(ctx, projects, directory, s.resolver.DiscoverContaining)
-	module := workspace.ModuleOf(directory)
 	config := project.Config{Discovery: "none"}
+	original, err := closestRelative(relatives, directory)
 	switch {
-	case ctx.Err() != nil:
-		return false, interrupted(ctx.Err())
-	case err != nil && codeOf(err) == contract.CodeAmbiguousContext:
-		// Several projects have this checkout, and the directory is in none.
-		config.Root = module
-	case err != nil || related == nil:
-		return false, nil // The path stays unknown.
-	case workspace.Contains(root, directory):
-		config = inWorktree(related.Config, related.ResolvedRoot, root)
+	case err != nil:
+		return false, err
+	case original != nil:
+		config = inWorktree(original.project.Config, original.project.ResolvedRoot, original.root)
+		// The user can have changed the settings while Git ran.
+		current, err := s.registry.Get(ctx, original.project.ID)
+		if err != nil || current.Revision != original.project.Revision {
+			return false, failure(contract.CodeStaleGeneration, err)
+		}
 	default:
-		config.Root = moduleIn(checkout, directory)
-	}
-	if config.Root == "" {
-		return false, nil
+		// No registration is for this directory, so its module is a new project.
+		if config.Root = workspace.ModuleOf(directory); config.Root == "" || !workspace.Contains(checkout, config.Root) {
+			return false, nil
+		}
 	}
 	p, err := s.registry.Add(ctx, config)
 	if codeOf(err) == contract.CodeConflict {
@@ -56,6 +59,84 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 	}
 	s.noteWorktree(ctx, p)
 	return true, nil
+}
+
+// relative is a project in another checkout of the same repository.
+type relative struct {
+	project project.Project
+	root    string // the directory of the project in the new checkout
+}
+
+func (s *Service) relatives(ctx context.Context, projects []project.Project, checkout string) ([]relative, error) {
+	found := make([]*relative, len(projects))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxChoiceWorkers)
+	for i, p := range projects {
+		if p.Discovery != "none" || !p.Available {
+			continue // A Git registration already covers its worktrees.
+		}
+		group.Go(func() error {
+			git := p
+			git.Discovery = "git" // Only to ask for the checkouts.
+			around, err := s.resolver.DiscoverContaining(groupCtx, git, checkout)
+			if err != nil {
+				return ctx.Err() // One broken project must not hide the others.
+			}
+			// A repository below a worktree is not a part of it.
+			at := slices.IndexFunc(around, func(c workspace.Checkout) bool { return c.Root == checkout })
+			if at < 0 {
+				return nil
+			}
+			registered, err := s.resolver.DiscoverContaining(groupCtx, git, p.ResolvedRoot)
+			if err != nil {
+				return ctx.Err()
+			}
+			found[i] = &relative{p, projectRoot(git, registered, around[at])}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, interrupted(err)
+	}
+	var relatives []relative
+	for _, r := range found {
+		if r != nil {
+			relatives = append(relatives, *r)
+		}
+	}
+	return relatives, nil
+}
+
+// closestRelative returns the project whose settings fit a directory, or nil if
+// none is for it. The same project can have a registration in several checkouts.
+// That of the main checkout counts, because the user sets it up. Without one,
+// the settings must agree.
+func closestRelative(relatives []relative, directory string) (*relative, error) {
+	var closest []relative
+	for _, r := range relatives {
+		switch {
+		case !workspace.Contains(r.root, directory):
+		case len(closest) == 0 || len(r.root) > len(closest[0].root):
+			closest = []relative{r}
+		case r.root == closest[0].root:
+			closest = append(closest, r)
+		}
+	}
+	if len(closest) == 0 {
+		return nil, nil
+	}
+	for i := range closest {
+		if linked, err := watch.LinkedWorktree(workspace.CheckoutOf(closest[i].project.ResolvedRoot)); err == nil && !linked {
+			return &closest[i], nil
+		}
+	}
+	settings := func(r relative) project.Config { return inWorktree(r.project.Config, r.project.ResolvedRoot, r.root) }
+	for _, other := range closest[1:] {
+		if !reflect.DeepEqual(settings(other), settings(closest[0])) {
+			return nil, failure(contract.CodeAmbiguousContext, nil)
+		}
+	}
+	return &closest[0], nil
 }
 
 // noteWorktree remembers a registration that goplsd made on its own for a
@@ -124,12 +205,18 @@ func worktreeGone(worktree project.Worktree) bool {
 // checkout.
 func inWorktree(config project.Config, registered, root string) project.Config {
 	from, to := workspace.CheckoutOf(registered), workspace.CheckoutOf(root)
+	moved := func(path string) string {
+		if inside, err := filepath.Rel(from, path); err == nil && workspace.Contains(from, path) {
+			return filepath.Join(to, inside)
+		}
+		return path
+	}
 	profiles := make(map[string]project.Profile, len(config.Profiles))
 	for name, profile := range config.Profiles {
-		if workspace.Contains(from, profile.GOWORK) {
-			if inside, err := filepath.Rel(from, profile.GOWORK); err == nil {
-				profile.GOWORK = filepath.Join(to, inside)
-			}
+		profile.GOWORK = moved(profile.GOWORK)
+		if file, ok := profile.Env["GOWORK"]; ok {
+			profile.Env = maps.Clone(profile.Env)
+			profile.Env["GOWORK"] = moved(file)
 		}
 		profiles[name] = profile
 	}

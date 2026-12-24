@@ -17,14 +17,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
-	"github.com/go-extras/goplsd/internal/watch"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
 
@@ -95,7 +97,7 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if c.Event != event {
 		return nil
 	}
-	if text := wrongPlace(c, s.Project); text != "" {
+	if text := wrongPlace(ctx, c, s.Project); text != "" {
 		return write(stdout, text) // Each such answer is about the wrong code.
 	}
 	text := remind(ctx, c, s.Project)
@@ -116,14 +118,18 @@ func write(stdout io.Writer, text string) error {
 // wrongPlace tells an agent that a call of goplsd is about another checkout or
 // module than the one in which the agent works. goplsd itself does not learn
 // where the shell is.
-func wrongPlace(c call, started string) string {
+func wrongPlace(ctx context.Context, c call, started string) string {
 	// The name of the server is up to the user, as in mcp__goplsd__go_search.
 	if !filepath.IsAbs(started) || !strings.HasPrefix(c.Tool, "mcp__") || !bridge.TakesDir(c.Tool[strings.LastIndex(c.Tool, "__")+2:]) {
 		return ""
 	}
-	for _, path := range append([]string{c.Input.Location, c.Input.File, c.Input.FromFile}, c.Input.Files...) {
-		if path != "" {
-			return "" // The call names its place, or goplsd explains a relative path.
+	if c.Input.Location != "" {
+		return ""
+	}
+	// A relative path is below the project of the session, too.
+	for _, path := range append([]string{c.Input.File, c.Input.FromFile}, c.Input.Files...) {
+		if filepath.IsAbs(path) || strings.HasPrefix(path, "file://") {
+			return ""
 		}
 	}
 	started, errStarted := project.CanonicalPath(started)
@@ -132,7 +138,7 @@ func wrongPlace(c call, started string) string {
 		return ""
 	}
 	works := moduleOf(shell)
-	if works == "" || works == moduleOf(started) || coveredFrom(started, works) {
+	if works == "" || works == moduleOf(started) || coveredFrom(ctx, started, works) {
 		return ""
 	}
 	data, err := json.Marshal(works)
@@ -145,14 +151,24 @@ func wrongPlace(c call, started string) string {
 // coveredFrom reports whether goplsd includes a module if it starts in a
 // directory of another one: both belong to a workspace, or the directory is
 // above the only module of the checkout. A worktree is a checkout of its own.
-func coveredFrom(started, module string) bool {
-	if workspace.CheckoutOf(started) != workspace.CheckoutOf(module) {
+func coveredFrom(ctx context.Context, started, module string) bool {
+	checkout := workspace.CheckoutOf(started)
+	if checkout == "" || checkout != workspace.CheckoutOf(module) {
 		return false
 	}
-	if all := closest(started, "go.work"); all != "" {
-		return watch.Within(all, module)
+	all := closest(started, "go.work")
+	if all == "" {
+		return moduleOf(started) == ""
 	}
-	return moduleOf(started) == ""
+	name := filepath.Join(all, "go.work")
+	data, err := readSource(ctx, name)
+	if err != nil {
+		return true // Without the list, nobody knows it better than goplsd.
+	}
+	file, err := modfile.ParseWork(name, data, nil)
+	return err != nil || slices.ContainsFunc(file.Use, func(use *modfile.Use) bool {
+		return resolve(all, filepath.FromSlash(use.Path)) == module
+	})
 }
 
 func remind(ctx context.Context, c call, started string) string {
