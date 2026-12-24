@@ -145,16 +145,23 @@ def environment(workspace, go, offline):
         GOMODCACHE=str(workspace / "modcache"), GOCACHE=str(workspace / "gocache"),
         GOPACKAGESDRIVER="off", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
     )
-    if os.name == "nt":
-        # goplsd and Go look for the user's directories here and not in HOME.
-        env.update(USERPROFILE=env["HOME"], LOCALAPPDATA=str(workspace / "home" / "local"),
-                   APPDATA=str(workspace / "home" / "roaming"))
     # Keep archived broker comparisons in-memory unless a store arm supplies
     # an explicit directory. Older brokers ignore this setting.
     env["GOPLSD_ARTIFACT_STORE"] = "off"
     if offline:
         env.update(GOPROXY="off", GOSUMDB="off", GOVCS="*:off")
     return env
+
+
+def windows_user(env):
+    """Name the user's directories, for which Windows programs do not use HOME."""
+    home = Path(env["HOME"])
+    roaming = home / "roaming"
+    # With this directory, Go starts to count its use and keeps the files open.
+    mode = roaming / "go" / "telemetry" / "mode"
+    mode.parent.mkdir(parents=True, exist_ok=True)
+    mode.write_text("off", encoding="utf-8")
+    return dict(env, USERPROFILE=str(home), LOCALAPPDATA=str(home / "local"), APPDATA=str(roaming))
 
 
 def git(root, *args, env):

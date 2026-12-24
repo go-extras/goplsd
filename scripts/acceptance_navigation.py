@@ -248,6 +248,8 @@ def startup_reason(log, directory):
 def product_session(args, profile, environment, root, trace):
     import scale_request_path
 
+    if os.name == "nt":
+        environment = scale.windows_user(environment)
     # Keep the socket path short even when the fixture and its caches live far
     # below the caller's working directory.
     with tempfile.TemporaryDirectory(prefix="si-product-", dir=None if os.name == "nt" else "/tmp") as temporary:
