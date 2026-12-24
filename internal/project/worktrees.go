@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -115,6 +116,10 @@ func (r *Registry) readWorktrees() (_ map[string]Worktree, err error) {
 	if len(data) > registryLimit || json.Unmarshal(data, &notes) != nil || notes.Version != 1 || notes.Worktrees == nil {
 		return map[string]Worktree{}, nil
 	}
+	// Without its paths, a worktree would look deleted.
+	maps.DeleteFunc(notes.Worktrees, func(_ string, worktree Worktree) bool {
+		return !filepath.IsAbs(worktree.Root) || !filepath.IsAbs(worktree.GitDirectory)
+	})
 	return notes.Worktrees, nil
 }
 
@@ -134,11 +139,18 @@ func (r *Registry) writeWorktrees(notes map[string]Worktree) (err error) {
 		return registryError(contract.CodeBackendFailure, err)
 	}
 	_, err = file.Write(append(data, '\n'))
+	if err == nil {
+		err = file.Sync()
+	}
 	if err = errors.Join(err, file.Close()); err == nil {
 		err = root.Rename(name, worktreeNotes)
 	}
 	if err != nil {
 		return registryError(contract.CodeBackendFailure, errors.Join(err, root.Remove(name)))
+	}
+	// After a crash, a dropped note must not come back.
+	if err := r.sync(root); err != nil {
+		return registryError(contract.CodeBackendFailure, err)
 	}
 	return nil
 }

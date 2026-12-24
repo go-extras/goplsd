@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,9 @@ func TestWorktreeNotes(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(notes, qt.HasLen, 0)
 
-	one, two := Worktree{Root: "/one", GitDirectory: "/repo/.git/worktrees/one"}, Worktree{Root: "/two", GitDirectory: "/repo/.git/worktrees/two"}
+	base := t.TempDir() // Windows needs a drive in an absolute path.
+	one := Worktree{Root: filepath.Join(base, "one"), GitDirectory: filepath.Join(base, "repo", ".git", "worktrees", "one")}
+	two := Worktree{Root: filepath.Join(base, "two"), GitDirectory: filepath.Join(base, "repo", ".git", "worktrees", "two")}
 	roots := []string{t.TempDir(), t.TempDir(), t.TempDir()}
 	first, err := r.AddWorktree(ctx, Config{Root: roots[0]}, one)
 	c.Assert(err, qt.IsNil)
@@ -73,9 +76,21 @@ func TestWorktreeNotes(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(notes, qt.HasLen, 0)
 
+	// A note without its paths never removes a registration.
+	path := filepath.Join(directory, "worktrees.json")
+	kept, err := r.AddWorktree(ctx, Config{Root: t.TempDir()}, one)
+	c.Assert(err, qt.IsNil)
+	for _, incomplete := range []Worktree{{}, {Root: one.Root}, {GitDirectory: one.GitDirectory}, {Root: "one", GitDirectory: one.GitDirectory}} {
+		content, err := json.Marshal(map[string]any{"version": 1, "worktrees": map[string]Worktree{kept.ID: incomplete}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(os.WriteFile(path, content, 0o600), qt.IsNil)
+		_, removed, err := r.RemoveWorktree(ctx, kept.ID, gone(true))
+		c.Assert(err, qt.IsNil)
+		c.Assert(removed, qt.IsFalse)
+	}
+
 	// The registrations do not depend on the notes. A new note drops those
 	// about removed registrations.
-	path := filepath.Join(directory, "worktrees.json")
 	for _, content := range []string{"", "{", `{"version":2,"worktrees":{"p":{}}}`, `{"version":1}`, `{"version":1,"worktrees":{"p-old":{}}}`} {
 		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 		_, err = r.Worktrees(ctx)
