@@ -26,6 +26,7 @@ func TestRemind(t *testing.T) {
 		c.Setenv(name, home)
 	}
 	project := c.TempDir()
+	c.Setenv("CLAUDE_PROJECT_DIR", project)
 	c.Assert(os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/app\n"), 0o600), qt.IsNil)
 	call, err := json.Marshal(map[string]any{
 		"hook_event_name": "PreToolUse", "session_id": "one", "cwd": project, "tool_name": "Bash",
@@ -40,6 +41,11 @@ func TestRemind(t *testing.T) {
 	code, stdout, stderr = remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(stdout+stderr, qt.Equals, "")
+
+	c.Setenv("CLAUDE_PROJECT_DIR", home)
+	code, stdout, _ = remind(c, strings.Replace(string(call), `"one"`, `"two"`, 1))
+	c.Assert(code, qt.Equals, 0)
+	c.Assert(stdout, qt.Contains, `\"symbols\":[\"NewLease\"],\"dir\":`)
 }
 
 // Claude Code blocks the tool call if a hook exits with 2.

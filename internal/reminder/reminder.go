@@ -57,9 +57,18 @@ type output struct {
 	Context string `json:"additionalContext"`
 }
 
+// Session is what Run needs to know besides the call.
+type Session struct {
+	// Project is the directory in which the agent was started, or "". goplsd
+	// answers about this one by default. The shell of the agent can be in
+	// another worktree, which has different code.
+	Project string
+	Marks   string // the directory for the time of the last reminders
+	Now     time.Time
+}
+
 // Run reads one tool call and writes a reminder if goplsd has a call for it.
-// The directory marks keeps the time of the last reminder of each session.
-func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, marks string, now time.Time) error {
+func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) error {
 	data, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
 	if err != nil {
 		return err
@@ -74,18 +83,18 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, marks string, n
 	if c.Event != event {
 		return nil
 	}
-	text := remind(ctx, c)
+	text := remind(ctx, c, s.Project)
 	if text == "" {
 		return nil
 	}
-	due, err := mark(marks, c.Session+"\x00"+c.Agent, now)
+	due, err := mark(s.Marks, c.Session+"\x00"+c.Agent, s.Now)
 	if err != nil || !due {
 		return err
 	}
 	return json.NewEncoder(stdout).Encode(answer{output{Event: event, Context: text}})
 }
 
-func remind(ctx context.Context, c call) string {
+func remind(ctx context.Context, c call, project string) string {
 	var lookups []lookup
 	switch c.Tool {
 	case "Bash":
@@ -94,7 +103,7 @@ func remind(ctx context.Context, c call) string {
 		lookups = grepTool(c)
 	}
 	for _, l := range lookups {
-		if arguments := l.arguments(c.Dir); arguments != "" {
+		if arguments := l.arguments(project); arguments != "" {
 			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
 		}
 	}
@@ -122,7 +131,7 @@ func grepTool(c call) []lookup {
 
 // arguments returns the input of the goplsd call, or "" if the files do not
 // belong to a Go module.
-func (l lookup) arguments(cwd string) string {
+func (l lookup) arguments(project string) string {
 	at := l.dir
 	if l.file != "" {
 		at = filepath.Dir(l.file)
@@ -142,7 +151,7 @@ func (l lookup) arguments(cwd string) string {
 	} else {
 		input.Symbols = l.symbols
 	}
-	if module != moduleOf(cwd) {
+	if l.file == "" && module != moduleOf(project) { // A file already selects its project.
 		input.Dir = module
 	}
 	data, err := json.Marshal(input)

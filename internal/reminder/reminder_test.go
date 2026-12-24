@@ -59,10 +59,14 @@ func project(c *qt.C) string {
 type toolInput map[string]string
 
 func run(c *qt.C, marks, session, cwd, tool string, input toolInput, now time.Time) string {
+	return runFrom(c, cwd, marks, session, cwd, tool, input, now)
+}
+
+func runFrom(c *qt.C, project, marks, session, cwd, tool string, input toolInput, now time.Time) string {
 	data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": tool, "tool_input": input})
 	c.Assert(err, qt.IsNil)
 	var out strings.Builder
-	c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, marks, now), qt.IsNil)
+	c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, reminder.Session{Project: project, Marks: marks, Now: now}), qt.IsNil)
 	if out.Len() == 0 {
 		return ""
 	}
@@ -203,6 +207,32 @@ func TestSearchTool(t *testing.T) {
 	c.Assert(run(c, c.TempDir(), "session", app, "Read", toolInput{"command": "grep -rn 'func NewLease' ."}, time.Now()), qt.Equals, "")
 }
 
+// The shell of an agent is often in a worktree, and goplsd answers about the
+// directory of the session if the call does not name another one.
+func TestDirectoryOfTheSession(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir := project(c)
+	app, other := filepath.Join(dir, "app"), filepath.Join(dir, "other")
+	encoded, err := json.Marshal(app)
+	c.Assert(err, qt.IsNil)
+	hint := func(project, cwd string) string {
+		return runFrom(c, project, c.TempDir(), "session", cwd, "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, time.Now())
+	}
+	const name = `go_symbol_source {"symbols":["NewLease"]`
+	elsewhere := name + `,"dir":` + string(encoded) + `}`
+	c.Assert(hint(app, filepath.Join(app, "lease")), qt.Equals, name+"}")
+	c.Assert(hint(filepath.Join(app, "lease"), app), qt.Equals, name+"}")
+	c.Assert(hint(other, app), qt.Equals, elsewhere)
+	c.Assert(hint(dir, app), qt.Equals, elsewhere) // The module is below.
+	c.Assert(hint("", app), qt.Equals, elsewhere)
+
+	file, err := json.Marshal(filepath.Join(app, "lease", "lease.go"))
+	c.Assert(err, qt.IsNil)
+	lines := toolInput{"command": "sed -n 10,13p lease/lease.go"}
+	c.Assert(runFrom(c, other, c.TempDir(), "session", app, "Bash", lines, time.Now()), qt.Equals, `go_symbol_source {"symbols":["Lease.Release"],"file":`+string(file)+`}`)
+}
+
 func TestPauseBetweenReminders(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -257,7 +287,7 @@ func TestInput(t *testing.T) {
 		{name: "too long", input: strings.Repeat(" ", 1<<20) + call("PreToolUse", "a3")},
 	} {
 		var out strings.Builder
-		err := reminder.Run(c.Context(), strings.NewReader(test.input), &out, marks, time.Now())
+		err := reminder.Run(c.Context(), strings.NewReader(test.input), &out, reminder.Session{Marks: marks, Now: time.Now()})
 		if test.fails != "" {
 			c.Assert(err, qt.ErrorMatches, test.fails, qt.Commentf(test.name))
 		} else {

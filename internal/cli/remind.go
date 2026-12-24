@@ -21,7 +21,9 @@ func runRemind(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	if err != nil {
 		return fail(stderr, err, exitFailure)
 	}
-	if err := reminder.Run(ctx, stdin, stdout, filepath.Join(cache, "goplsd", "reminders"), time.Now()); err != nil {
+	if err := reminder.Run(ctx, stdin, stdout, reminder.Session{
+		Project: os.Getenv("CLAUDE_PROJECT_DIR"), Marks: filepath.Join(cache, "goplsd", "reminders"), Now: time.Now(),
+	}); err != nil {
 		return fail(stderr, err, exitFailure)
 	}
 	return exitOK
