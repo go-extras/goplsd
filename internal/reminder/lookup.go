@@ -18,6 +18,7 @@ const (
 	maxInRange  = 2  // A longer range is a look around, not one for a name.
 	symbolTool  = "go_symbol_source"
 	usesTool    = "go_symbol_references"
+	searchTool  = "go_search"
 	maxFileSize = 4 << 20
 )
 
@@ -213,13 +214,16 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 		return lookup{}, false
 	}
 	var declared, used []string
-	general, functions := false, true
+	general, partial, functions := false, false, true
 	for _, pattern := range s.patterns {
 		for _, part := range s.alternatives(pattern.text) {
 			switch symbol, kind := s.meaning(part); kind {
 			case declaration:
 				declared = append(declared, symbol)
 				functions = functions && strings.Contains(part, "func")
+			case partOfName:
+				declared = append(declared, symbol)
+				partial = true
 			case use:
 				used = append(used, symbol)
 			case anyDeclaration:
@@ -233,7 +237,13 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 		return lookup{}, false // The name can be from another language.
 	}
 	switch {
-	case general:
+	case partial && len(used) != 0:
+		return lookup{}, false // No tool answers both.
+	case partial && file == "" && (general || s.narrow()):
+		return lookup{}, false
+	case partial && file == "":
+		return lookup{tool: searchTool, symbols: limit(declared), dir: target}, true
+	case general || partial:
 		if file == "" || len(used) != 0 {
 			return lookup{}, false
 		}
@@ -244,6 +254,12 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 		return lookup{tool: usesTool, symbols: limit(append(declared, used...)), dir: target}, true
 	}
 	return lookup{}, false
+}
+
+// narrow reports whether the search leaves out some Go files. A search for a
+// part of a name cannot do that.
+func (s search) narrow() bool {
+	return slices.ContainsFunc(s.globs, func(glob string) bool { return glob != "*.go" && glob != "**/*.go" })
 }
 
 func limit(symbols []string) []string {
@@ -296,6 +312,7 @@ const (
 	other meaning = iota
 	declaration
 	anyDeclaration
+	partOfName
 	use
 )
 
@@ -304,6 +321,7 @@ const identifier = `[\pL_][\pL\pN_]*`
 var (
 	anyDeclarationForm = regexp.MustCompile(`^\^\x00?(?:(?:func|type|var|const)(?:\\?\|)?)+\x00?\s*[(\x00]?$`)
 	functionForm       = regexp.MustCompile(`^\^?\s*func\s*(?:\(([^()]*)\)\s*)?(` + identifier + `)\s*(?:[(\[].*)?$`)
+	partOfNameForm     = regexp.MustCompile(`^\^?\s*func\s*(?:\\?\()?(?:\.|\\w)[*+](` + identifier + `)(?:(?:\.|\\w)[*+])?$`)
 	methodForm         = regexp.MustCompile(`^\)\s*(` + identifier + `)\(.*$`)
 	declaredForm       = regexp.MustCompile(`^\^?\s*(?:type|var|const)\s+(` + identifier + `)(?:\s.*)?$`)
 	useForm            = regexp.MustCompile(`^\.?((?:` + identifier + `\.){0,2}` + identifier + `)[({:]?$`)
@@ -312,6 +330,9 @@ var (
 
 // meaning tells which symbol a part of a pattern searches.
 func (s search) meaning(part string) (string, meaning) {
+	if match := partOfNameForm.FindStringSubmatch(part); match != nil && !s.fixed {
+		return match[1], partOfName
+	}
 	text := s.literal(part)
 	if anyDeclarationForm.MatchString(text) {
 		return "", anyDeclaration

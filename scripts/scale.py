@@ -137,7 +137,7 @@ def run(*args, cwd=None, env=None, timeout=120):
 
 
 def environment(workspace, go, offline):
-    env = {key: os.environ[key] for key in ("PATH", "TMPDIR", "SYSTEMROOT") if key in os.environ}
+    env = {key: os.environ[key] for key in ("PATH", "TMPDIR", "SYSTEMROOT", "TEMP", "TMP") if key in os.environ}
     env.update(
         PATH=str(go.parent) + os.pathsep + os.defpath + os.pathsep + env.get("PATH", ""),
         HOME=str(workspace / "home"), XDG_CACHE_HOME=str(workspace / "xdg"),
@@ -151,6 +151,17 @@ def environment(workspace, go, offline):
     if offline:
         env.update(GOPROXY="off", GOSUMDB="off", GOVCS="*:off")
     return env
+
+
+def windows_user(env):
+    """Name the user's directories, for which Windows programs do not use HOME."""
+    home = Path(env["HOME"])
+    roaming = home / "roaming"
+    # With this directory, Go starts to count its use and keeps the files open.
+    mode = roaming / "go" / "telemetry" / "mode"
+    mode.parent.mkdir(parents=True, exist_ok=True)
+    mode.write_text("off", encoding="utf-8")
+    return dict(env, USERPROFILE=str(home), LOCALAPPDATA=str(home / "local"), APPDATA=str(roaming))
 
 
 def git(root, *args, env):
@@ -432,12 +443,16 @@ def trace_records(log, origin):
                "bytes": int(count), "entries": int(entries)}
 
 
+class StartupError(RuntimeError):
+    """A service exited before it accepted connections."""
+
+
 def wait_for_socket(path, proc, timeout):
     deadline = time.monotonic() + timeout
     ready = path.exists if os.name == "nt" else path.is_socket
     while not ready():
         if proc.poll() is not None:
-            raise RuntimeError("daemon exited before binding its socket")
+            raise StartupError("daemon exited before binding its socket")
         if time.monotonic() >= deadline:
             raise TimeoutError("daemon socket deadline")
         time.sleep(.01)

@@ -231,14 +231,34 @@ def engine_lifetime(args, daemon, directory, env, name, *, trace=None):
 
 
 @contextmanager
+def startup_reason(log, directory):
+    """Add the last message of a service that did not start to the error."""
+    try:
+        yield
+    except scale.StartupError as error:
+        log.seek(0)
+        lines = log.read().decode("utf-8", "replace").strip().splitlines()
+        if not lines:
+            raise
+        # The error becomes a part of the published evidence.
+        reason = re.sub(r"(?<![\w>.~-])(?:[A-Za-z]:)?[\\/](?:[^\\/:;,\"'`<>|]+[\\/])+", "<path>/", lines[-1].replace(str(directory), "<directory>"))
+        raise scale.StartupError(f"{error}: {reason[:500]}") from error
+
+
+@contextmanager
 def product_session(args, profile, environment, root, trace):
     import scale_request_path
 
+    if os.name == "nt":
+        environment = scale.windows_user(environment)
     # Keep the socket path short even when the fixture and its caches live far
     # below the caller's working directory.
     with tempfile.TemporaryDirectory(prefix="si-product-", dir=None if os.name == "nt" else "/tmp") as temporary:
-        runtime = Path(temporary).resolve()
-        config = runtime / "project.json"
+        directory = Path(temporary).resolve()
+        # The service creates its own directory. On Windows it refuses one from
+        # tempfile, because other accounts can have access to it.
+        runtime = directory / "run"
+        config = directory / "project.json"
         candidate_profile = {"goos": environment["GOOS"], "goarch": environment["GOARCH"],
                              "cgo": environment["CGO_ENABLED"], "gowork": environment["GOWORK"],
                              "indexTests": profile["indexTests"], "tags": profile["tags"],
@@ -249,6 +269,7 @@ def product_session(args, profile, environment, root, trace):
                             "profiles": {"default": candidate_profile}})
         budget = profile.get("maxInventoryBytes")
         with (tempfile.TemporaryFile() as log,
+              startup_reason(log, directory),
               scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
               trace.own(daemon.pid, "broker"),
               engine_lifetime(args, daemon, runtime, environment, "navigation", trace=trace) as check):

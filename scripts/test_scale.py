@@ -24,6 +24,17 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_windows_user_has_own_directories_and_no_go_telemetry(self):
+        with TemporaryDirectory() as work:
+            home = Path(work) / "home"
+            env = {"HOME": str(home), "GOENV": "off"}
+            for _ in range(2):
+                user = scale.windows_user(env)
+            self.assertEqual({Path(user[key]).parent for key in ("LOCALAPPDATA", "APPDATA")}, {home})
+            self.assertEqual((user["USERPROFILE"], user["GOENV"]), (str(home), "off"))
+            self.assertEqual(Path(user["APPDATA"], "go", "telemetry", "mode").read_text(encoding="utf-8"), "off")
+            self.assertEqual(env, {"HOME": str(home), "GOENV": "off"})
+
     def test_failure_reason_ends_with_the_failed_commands_stderr(self):
         refused = subprocess.CalledProcessError(128, ["git", "checkout"], stderr="fatal: 'soak-a01' is already used\n")
         self.assertEqual(scale.failure_reason(refused),

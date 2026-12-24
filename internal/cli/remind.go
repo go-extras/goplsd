@@ -11,9 +11,19 @@ import (
 	"github.com/go-extras/goplsd/internal/reminder"
 )
 
+const remindHelp = `Usage: goplsd remind
+
+Name the goplsd call for a shell search in Go files. This is a hook of an agent:
+it reads a tool call as JSON from the standard input and adds a text to it. It
+never blocks a call. The plugin for Claude Code and Codex sets it up.
+`
+
 // runRemind is a hook of an agent. It must not exit with exitUsage: Claude
 // Code would block the tool call.
 func runRemind(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		return write(stdout, stderr, remindHelp)
+	}
 	if len(args) != 0 {
 		return fail(stderr, errors.New("remind does not accept arguments; it reads a tool call of an agent from the standard input"), exitFailure)
 	}

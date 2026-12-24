@@ -40,7 +40,8 @@ const (
 	maxInput = 1 << 20
 )
 
-// call is what Claude Code tells a hook about a tool call.
+// call is what Claude Code and Codex tell a hook about a tool call. Codex
+// calls its shell Bash, too, and has the directory of the command in cwd.
 type call struct {
 	Event   string `json:"hook_event_name"`
 	Session string `json:"session_id"`
@@ -181,6 +182,10 @@ func remind(ctx context.Context, c call, started string) string {
 	}
 	for _, l := range lookups {
 		if arguments := l.arguments(started); arguments != "" {
+			if l.tool == searchTool {
+				// The pattern can also match a parameter or a result.
+				return "goplsd finds declarations by a part of their name: " + l.tool + " " + arguments + "."
+			}
 			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
 		}
 	}
@@ -220,12 +225,16 @@ func (l lookup) arguments(started string) string {
 	input := struct {
 		Symbols []string `json:"symbols,omitempty"`
 		Symbol  string   `json:"symbol,omitempty"`
+		Query   string   `json:"query,omitempty"`
 		File    string   `json:"file,omitempty"`
 		Dir     string   `json:"dir,omitempty"`
 	}{File: l.file}
-	if l.tool == usesTool {
+	switch l.tool {
+	case usesTool:
 		input.Symbol = strings.Join(l.symbols, "|")
-	} else {
+	case searchTool:
+		input.Query = strings.Join(l.symbols, "|")
+	default:
 		input.Symbols = l.symbols
 	}
 	if l.file == "" && module != moduleOf(started) { // A file already selects its project.

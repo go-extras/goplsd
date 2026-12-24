@@ -62,7 +62,7 @@ def serve(args, runtime, env, log, *, inventory_bytes=None):
     command = serve_command(args, runtime, inventory_bytes=inventory_bytes)
     if args.mode == "syscalls":
         command = ["strace", "-f", "-ttt", "-qq", "-e", "trace=execve", "-o", runtime / "exec.log", "--", *command]
-    service = subprocess.Popen(command, env=env, cwd=runtime, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    service = subprocess.Popen(command, env=env, cwd=runtime if runtime.exists() else runtime.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=log, start_new_session=True)
     try:
         scale.wait_for_socket(runtime / "broker.sock", service, args.timeout)
