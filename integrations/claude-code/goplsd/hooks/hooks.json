@@ -3,7 +3,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|Grep|mcp__.*__go_(search|package_api|diagnostics|call_hierarchy|symbol_references|symbol_source))$",
+        "matcher": "^(Bash|Grep|mcp__.*__go_(query|search|package_api|diagnostics|call_hierarchy|symbol_references|symbol_source))$",
         "hooks": [
           {
             "type": "command",

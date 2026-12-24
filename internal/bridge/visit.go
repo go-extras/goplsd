@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/sourceview"
 	"github.com/go-extras/goplsd/internal/watch"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
@@ -30,7 +31,7 @@ const (
 
 // dirTools can be called without a file. On a resilient connection they take a
 // dir. The engine does not know it.
-var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source"}
+var dirTools = []string{queryTool, "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source"}
 
 // TakesDir reports whether a tool can be asked about another project by a dir.
 func TakesDir(tool string) bool { return slices.Contains(dirTools, tool) }
@@ -59,6 +60,8 @@ type place struct {
 	FromFile string   `json:"from_file"`
 	Files    []string `json:"files"`
 	Dir      string   `json:"dir"`
+	Symbol   string   `json:"symbol"`
+	Symbols  []string `json:"symbols"`
 }
 
 // places are the absolute paths in the arguments of a call.
@@ -88,6 +91,11 @@ func placesOf(params *mcp.CallToolParamsRaw) (places, *mcp.CallToolParamsRaw, er
 		}
 	}
 	candidates := append(slices.Clone(named.Files), named.File, named.FromFile)
+	for _, symbol := range append(strings.Split(named.Symbol, "|"), named.Symbols...) {
+		if position, ok := sourceview.ParsePosition(symbol); ok {
+			candidates = append(candidates, position.File)
+		}
+	}
 	if slices.Contains(dirTools, params.Name) {
 		var arguments map[string]json.RawMessage
 		if err := json.Unmarshal(params.Arguments, &arguments); err != nil {

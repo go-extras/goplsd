@@ -7,6 +7,7 @@
 package reminder
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +39,8 @@ const (
 	// forget is the age at which the mark of a session is removed.
 	forget   = 24 * time.Hour
 	maxInput = 1 << 20
+	// maxQuestions limits one call that a reminder suggests.
+	maxQuestions = 10
 )
 
 // call is what Claude Code and Codex tell a hook about a tool call. Codex
@@ -60,6 +63,10 @@ type call struct {
 		File     string   `json:"file"`
 		FromFile string   `json:"from_file"`
 		Files    []string `json:"files"`
+		Queries  []struct {
+			File   string `json:"file"`
+			Symbol string `json:"symbol"`
+		} `json:"queries"`
 	} `json:"tool_input"`
 }
 
@@ -130,10 +137,18 @@ func wrongPlace(ctx context.Context, c call, started string) string {
 		return ""
 	}
 	// A relative path is below the project of the session, too.
-	for _, path := range append([]string{c.Input.File, c.Input.FromFile}, c.Input.Files...) {
-		if filepath.IsAbs(path) || strings.HasPrefix(path, "file://") {
-			return ""
+	absolute := func(path string) bool { return filepath.IsAbs(path) || strings.HasPrefix(path, "file://") }
+	if slices.ContainsFunc(append([]string{c.Input.File, c.Input.FromFile}, c.Input.Files...), absolute) {
+		return ""
+	}
+	elsewhere := 0
+	for _, query := range c.Input.Queries {
+		if absolute(query.File) || absolute(query.Symbol) {
+			elsewhere++
 		}
+	}
+	if elsewhere != 0 && elsewhere == len(c.Input.Queries) {
+		return "" // Each query selects its own project.
 	}
 	started, errStarted := project.CanonicalPath(started)
 	shell, errShell := project.CanonicalPath(c.Dir)
@@ -182,10 +197,8 @@ func remind(ctx context.Context, c call, s Session) string {
 	case "Grep":
 		lookups = grepTool(c)
 	}
-	for _, l := range lookups {
-		if arguments := l.arguments(s.Project); arguments != "" {
-			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
-		}
+	if call := query(lookups, s.Project); call != "" {
+		return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
 	}
 	return ""
 }
@@ -209,34 +222,55 @@ func grepTool(c call) []lookup {
 	return nil
 }
 
-// arguments returns the input of the goplsd call, or "" if the files do not
-// belong to a Go module.
-func (l lookup) arguments(started string) string {
-	at := l.dir
-	if l.file != "" {
-		at = filepath.Dir(l.file)
+// question is one part of a call of go_query.
+type question struct {
+	Symbol string   `json:"symbol,omitempty"`
+	File   string   `json:"file,omitempty"`
+	Search string   `json:"search,omitempty"`
+	Show   []string `json:"show,omitempty"`
+}
+
+// query returns the input of the one goplsd call that answers all look-ups, or
+// "" if there is none. A file selects its project itself. All others have to
+// be about the same one.
+func query(lookups []lookup, started string) string {
+	var input struct {
+		Queries []question `json:"queries"`
+		Dir     string     `json:"dir,omitempty"`
 	}
-	module := moduleOf(at)
-	if module == "" {
+	searched := "" // the module of the look-ups without a file
+	for _, l := range lookups {
+		at := l.dir
+		file := cmp.Or(l.file, l.place)
+		if file != "" {
+			at = filepath.Dir(file)
+		}
+		module := moduleOf(at)
+		if module == "" || len(input.Queries) == maxQuestions {
+			continue
+		}
+		if file == "" {
+			if searched != "" && searched != module {
+				continue
+			}
+			searched = module
+		}
+		next := question{File: l.file}
+		switch names := strings.Join(l.symbols, "|"); l.tool {
+		case usesTool:
+			next.Symbol, next.Show = names, []string{"references"}
+		case searchTool:
+			next.Search = names
+		default:
+			next.Symbol = names
+		}
+		input.Queries = append(input.Queries, next)
+	}
+	if len(input.Queries) == 0 {
 		return ""
 	}
-	input := struct {
-		Symbols []string `json:"symbols,omitempty"`
-		Symbol  string   `json:"symbol,omitempty"`
-		Query   string   `json:"query,omitempty"`
-		File    string   `json:"file,omitempty"`
-		Dir     string   `json:"dir,omitempty"`
-	}{File: l.file}
-	switch l.tool {
-	case usesTool:
-		input.Symbol = strings.Join(l.symbols, "|")
-	case searchTool:
-		input.Query = strings.Join(l.symbols, "|")
-	default:
-		input.Symbols = l.symbols
-	}
-	if l.file == "" && module != moduleOf(started) { // A file already selects its project.
-		input.Dir = module
+	if searched != moduleOf(started) {
+		input.Dir = searched
 	}
 	data, err := json.Marshal(input)
 	if err != nil {

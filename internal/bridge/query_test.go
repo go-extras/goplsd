@@ -1,0 +1,304 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/sourceview"
+)
+
+// queryRouter has an answer from the source files for the tools that have one
+// in the service, too. A position is about the function F of its file.
+type queryRouter struct{ *checkoutRouter }
+
+func (queryRouter) SourceTools() []string { return sourceview.Tools() }
+
+func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error) {
+	var named place
+	if err := json.Unmarshal(arguments, &named); err != nil {
+		return SourceAnswer{}, err
+	}
+	answer := SourceAnswer{Text: "Paths are relative to " + selection.Root + "\n\nfiles " + tool + " " + string(arguments) + "\n"}
+	positions := sourceview.Positions(named.Symbols)
+	for _, position := range positions {
+		if strings.HasPrefix(filepath.Base(position.File), "absent") {
+			return SourceAnswer{Text: "`absent.go` does not exist.\n", Failed: true}, nil
+		}
+		answer.Declared = append(answer.Declared, sourceview.Declared{File: position.File, Name: "F"})
+	}
+	if positions == nil && len(named.Symbols) != 0 {
+		answer.CanMiss = "some things"
+	}
+	return answer, nil
+}
+
+func askedFor(texts ...string) string { return strings.Join(texts, "\n") + "\n" }
+
+func TestQueryAnswersSeveralQuestions(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		there := filepath.Join(roots[1], "x.go")
+		quoted, err := json.Marshal(there)
+		c.Assert(err, qt.IsNil)
+		place, err := json.Marshal(there + ":7")
+		c.Assert(err, qt.IsNil)
+		for _, test := range []struct{ name, arguments, want string }{
+			{"names", `{"queries":[{"symbol":"T.M|G"}]}`, askedFor(`# 1. source of T.M|G`, `main {"symbols":["T.M","G"]}`)},
+			{"without a list", `{"symbol":"G"}`, askedFor(`# 1. source of G`, `main {"symbols":["G"]}`)},
+			{"everything about a name", `{"queries":[{"symbol":"G","file":"a.go","show":["callees","callers","references","source"]}]}`, askedFor(
+				`# 1. source of G`, `main {"file":"a.go","symbols":["G"]}`, ``,
+				`# 1. references of G`, `main {"file":"a.go","symbol":"G"}`, ``,
+				`# 1. callers of G`, `main {"direction":"callers","file":"a.go","symbol":"G"}`, ``,
+				`# 1. callees of G`, `main {"direction":"callees","file":"a.go","symbol":"G"}`)},
+			{"position", `{"queries":[{"symbol":"G|a.go:7:3","show":["source","references"]}]}`, askedFor(
+				`Paths are relative to `+roots[0], ``,
+				`# 1. source of G`, `main {"symbols":["G"]}`, ``,
+				`# 1. source of a.go:7:3`, `files go_symbol_source {"symbols":["a.go:7:3"]}`, ``,
+				`# 1. references of G`, `main {"symbol":"G"}`, ``,
+				`# 1. references of a.go:7:3`, `main {"file":"a.go","symbol":"F"}`)},
+			{"several questions", `{"queries":[{"search":"Op|Cl"},{"search":"Op","include_tests":true},{"package":"errors"},{"file":"a.go","show":["diagnostics","outline"]}]}`, askedFor(
+				`Paths are relative to `+roots[0], ``,
+				`# 1. search Op|Cl`, `main {"include_tests":false,"query":"Op|Cl"}`, ``,
+				`# 2. search Op`, `main {"include_tests":true,"query":"Op"}`, ``,
+				`# 3. package errors`, `main {"packagePaths":["errors"]}`, ``,
+				`# 4. diagnostics of a.go`, `main {"files":["a.go"]}`, ``,
+				`# 4. declarations of a.go`, `files go_symbol_source {"file":"a.go"}`)},
+			{"source of a file", `{"queries":[{"file":"a.go","show":["source"]}]}`, askedFor(
+				`Paths are relative to `+roots[0], ``, `# 1. source of a.go`, `files go_symbol_source {"symbols":["a.go:1-999999999"]}`)},
+			{"file in place of a symbol", `{"queries":[{"symbol":"a.go"},{"file":"a.go:3"}]}`, askedFor(
+				`Paths are relative to `+roots[0], ``,
+				`# 1. declarations of a.go`, `files go_symbol_source {"file":"a.go"}`, ``,
+				`# 2. source of a.go:3`, `files go_symbol_source {"symbols":["a.go:3"]}`)},
+			// A path selects its project, and dir is for the others.
+			{"another project", `{"queries":[{"symbol":"G","file":` + string(quoted) + `},{"symbol":"G"},{"symbol":` + string(place) + `,"show":["references"]}]}`, askedFor(
+				`# 1. source of G`, `other {"file":`+string(quoted)+`,"symbols":["G"]}`, ``,
+				`# 2. source of G`, `main {"symbols":["G"]}`, ``,
+				`# 3. references of `+there+`:7`, `other {"file":`+string(quoted)+`,"symbol":"F"}`)},
+			{"dir", `{"queries":[{"symbol":"G"}],"dir":` + strings.TrimSuffix(string(quoted), filepathSuffix(c)) + `"}`, askedFor(`# 1. source of G`, `other {"symbols":["G"]}`)},
+			// A problem of one question is its answer.
+			{"wrong questions", `{"queries":[{"symbol":"absent.go:7|G","show":["references"]},{},{"symbol":"G","search":"G"},{"symbol":"G","show":["outline"]},{"file":"pkg","show":["source","callers"]}]}`, askedFor(
+				`# 1. references of G`, `main {"symbol":"G"}`, ``,
+				`# 1. references of absent.go:7 (failed)`, "`absent.go` does not exist.", ``,
+				`# 2. not answered (failed)`, `This query is not clear. `+queryArguments, ``,
+				`# 3. not answered (failed)`, `This query is not clear. `+queryArguments, ``,
+				`# 4. not answered (failed)`, `For a symbol, show has source, references, callers and callees. For the declarations or the errors of a file, name only the file.`, ``,
+				`# 5. not answered (failed)`, `For a file, show has outline, source and diagnostics. For callers, name a symbol.`, ``,
+				`# 5. not answered (failed)`, `show source needs a Go file or a symbol.`)},
+		} {
+			var arguments map[string]any
+			c.Assert(json.Unmarshal([]byte(test.arguments), &arguments), qt.IsNil, qt.Commentf(test.name))
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Arguments: arguments})
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Content, qt.HasLen, 1)
+			text, ok := result.Content[0].(*mcp.TextContent)
+			c.Assert(ok, qt.IsTrue)
+			c.Check(text.Text, qt.Equals, test.want, qt.Commentf(test.name))
+			c.Check(result.IsError, qt.IsFalse, qt.Commentf(test.name))
+		}
+		closeClient()
+		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// filepathSuffix is the end of a quoted path of x.go.
+func filepathSuffix(c *qt.C) string {
+	data, err := json.Marshal(string(filepath.Separator) + "x.go")
+	c.Assert(err, qt.IsNil)
+	return string(data[1:])
+}
+
+func TestQueryRefusesAnUnclearCall(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	router := queryRouter{newCheckoutRouter("/a")}
+	client, closeClient := partialClient(t, router)
+	defer closeClient()
+	many := make([]map[string]any, maxQueries+1)
+	for i := range many {
+		many[i] = map[string]any{"symbol": "F"}
+	}
+	for want, arguments := range map[string]map[string]any{
+		"goplsd does not understand the arguments":               {"query": "F"},
+		"This query is not clear":                                {},
+		"A call can have up to 20 queries, and this one has 21.": {"queries": many},
+		"This call asks for 42 answers, and the limit is 40":     {"queries": []map[string]any{{"symbol": strings.Repeat("F|", 21), "show": []string{"callers", "callees"}}}},
+		"`absent.go` does not exist":                             {"symbol": "absent.go:3"},
+	} {
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Arguments: arguments})
+		c.Assert(err, qt.IsNil)
+		c.Check(result.IsError, qt.IsTrue)
+		c.Check(fmt.Sprint(result.Content[0].(*mcp.TextContent).Text), qt.Contains, want)
+	}
+}
+
+func TestQueryDuringALoad(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		router.load = func(context.Context, string) error {
+			time.Sleep(12 * time.Second)
+			return nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		start := time.Now()
+		both := map[string]any{"queries": []map[string]any{{"symbol": "F"}, {"symbol": "G"}}}
+		c.Assert(answer(t, client, queryTool, both), qt.Equals, askedFor(
+			`PARTIAL ANSWER in the parts that say so. They come from the source files, without type information. The Go project is still loading (analyzing the project, 5 seconds so far). Repeat the same call later for the complete answer.`,
+			`Paths are relative to `+roots[0], ``,
+			`# 1. source of F`, `PARTIAL ANSWER. It can miss some things.`, `files go_symbol_source {"symbols":["F"]}`, ``,
+			`# 2. source of G`, `PARTIAL ANSWER. It can miss some things.`, `files go_symbol_source {"symbols":["G"]}`))
+		c.Assert(time.Since(start), qt.Equals, partialWait)
+		// The references wait for the load, so the source is complete, too.
+		mixed := map[string]any{"queries": []map[string]any{{"symbol": "F", "show": []string{"source", "references"}}}}
+		c.Assert(answer(t, client, queryTool, mixed), qt.Equals, askedFor(
+			`# 1. source of F`, `main {"symbols":["F"]}`, ``, `# 1. references of F`, `main {"symbol":"F"}`))
+		c.Assert(time.Since(start), qt.Equals, 12*time.Second)
+	})
+}
+
+// The service refuses a call above its limit, and a project can change during
+// one. An agent would only repeat its call.
+func TestQueryRepeatsARefusedPart(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		code     contract.Code
+		refusals int32
+		calls    int32
+		failed   bool
+	}{
+		{"busy", contract.CodeOverloaded, 3, 4, false},
+		{"busy for long", contract.CodeOverloaded, 1000, maxOverloads + 1, true},
+		{"not ready once", contract.CodeNotReady, 1, 2, false},
+		{"not ready", contract.CodeNotReady, 1000, 2, true},
+		{"another failure", contract.CodeInvalidConfiguration, 1, 1, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			_, roots := checkouts(t, "main")
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				router := queryRouter{newCheckoutRouter(roots...)}
+				next := router.onCall
+				var calls atomic.Int32
+				router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+					if calls.Add(1) <= test.refusals {
+						return nil, refusal(test.code)
+					}
+					return next(ctx, b, params)
+				}
+				client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+				defer closeClient()
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Arguments: map[string]any{"symbol": "F"}})
+				c.Assert(err, qt.IsNil)
+				c.Assert(result.IsError, qt.Equals, test.failed)
+				c.Assert(calls.Load(), qt.Equals, test.calls)
+			})
+		})
+	}
+}
+
+// All queries of a client together have a few places in the service.
+func TestQueryLimitsItsParts(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		var running, most atomic.Int32
+		router.onCall = func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			now := running.Add(1)
+			defer running.Add(-1)
+			for before := most.Load(); now > before && !most.CompareAndSwap(before, now); before = most.Load() {
+			}
+			time.Sleep(time.Second)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		answers := make(chan string, 2)
+		for range 2 {
+			go func() {
+				answers <- answer(t, client, queryTool, map[string]any{"symbol": "A|B|C|D|E|F", "show": []string{"callers"}})
+			}()
+		}
+		for range 2 {
+			c.Check(strings.Count(<-answers, "\ndone\n"), qt.Equals, 6)
+		}
+		c.Assert(most.Load(), qt.Equals, int32(parallelParts))
+	})
+}
+
+func TestQueryEndsBeforeTheRequest(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			if params.Name == callsTool {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return next(ctx, b, params)
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		text := answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "F", "show": []string{"callers", "references"}}}})
+		c.Assert(text, qt.Contains, "# 1. references of F\nmain {\"symbol\":\"F\"}\n")
+		c.Assert(text, qt.Contains, "# 1. callers of F (failed)\n")
+	})
+}
+
+func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	long := func(lines int) string { return strings.Repeat("a line with some text in it\n", lines) }
+	parts := []queryPart{
+		{title: "1. short", texts: []string{"Paths are relative to /a\n\nshort"}},
+		{title: "2. long", tool: usesTool, arguments: map[string]any{"symbol": "F"}, texts: []string{"note", "Paths are relative to /a\n" + long(3000)}},
+		{title: "3. code", tool: outlineTool, arguments: map[string]any{"symbols": []string{"F"}}, texts: []string{"note", "Paths are relative to /b\n```go\n" + long(3000) + "```"}},
+	}
+	text := writeParts(parts)
+	c.Assert(len(text) < maxQueryText+2<<10, qt.IsTrue)
+	c.Assert(strings.Count(text, "Paths are relative to /a\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "Paths are relative to /b\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "note\n"), qt.Equals, 1)
+	c.Assert(text, qt.Contains, "# 1. short\nshort\n")
+	c.Assert(text, qt.Matches, "(?s).*it\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_references \\{\"symbol\":\"F\"\\}\n\n# 3.*")
+	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_source \\{\"symbols\":\\[\"F\"\\]\\}\n")
+}
+
+func TestQueryToolIsListedFirst(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	client, closeClient := partialClient(t, &testRouter{})
+	defer closeClient()
+	names := toolNames(t, client)
+	c.Assert(slices.Index(names, queryTool), qt.Equals, 0)
+	listed, err := client.ListTools(t.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	data, err := json.Marshal(listed.Tools[0].InputSchema)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, "(default: /a)")
+}

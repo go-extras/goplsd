@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -14,8 +15,8 @@ import (
 )
 
 const (
-	maxSymbols  = 10 // go_symbol_references takes no more
-	maxInRange  = 2  // A longer range is a look around, not one for a name.
+	maxSymbols  = 10  // go_symbol_references takes no more
+	maxInRange  = 200 // A longer range is a look around in the file.
 	symbolTool  = "go_symbol_source"
 	usesTool    = "go_symbol_references"
 	searchTool  = "go_search"
@@ -27,6 +28,7 @@ type lookup struct {
 	tool    string
 	symbols []string
 	file    string // absolute
+	place   string // the file of a range of lines, which is the only symbol
 	dir     string // the absolute path of a place in which the command searches
 }
 
@@ -391,7 +393,7 @@ func isIdentifier(name string) bool { return token.IsIdentifier(name) }
 
 var rangeForm = regexp.MustCompile(`^(\d+),(\d+)p$`)
 
-// sedLookup names the declarations in a range of lines.
+// sedLookup is about the declarations in a range of lines.
 func sedLookup(ctx context.Context, arguments []word, dir string) (lookup, bool) {
 	if len(arguments) != 3 || arguments[0].text != "-n" || arguments[1].open || arguments[2].open || !strings.HasSuffix(arguments[2].text, ".go") {
 		return lookup{}, false
@@ -406,66 +408,28 @@ func sedLookup(ctx context.Context, arguments []word, dir string) (lookup, bool)
 	if errFirst != nil || errLast != nil {
 		return lookup{}, false
 	}
-	names := declarationsIn(ctx, file, first, last)
-	if first == 1 || len(names) == 0 || len(names) > maxInRange {
+	if first == 1 || last-first >= maxInRange || !declaredIn(ctx, file, first, last) {
 		return lookup{}, false
 	}
-	return lookup{tool: symbolTool, symbols: names, file: file}, true
+	return lookup{tool: symbolTool, symbols: []string{fmt.Sprintf("%s:%d-%d", file, first, last)}, place: file}, true
 }
 
-// declarationsIn returns the names of the functions and types in a range of
-// lines, or nothing if it cannot read the file.
-func declarationsIn(ctx context.Context, file string, first, last int) []string {
+// declaredIn reports whether a range of lines has a part of a declaration
+// other than the imports. It is false if the file cannot be read.
+func declaredIn(ctx context.Context, file string, first, last int) bool {
 	content, err := readSource(ctx, file)
 	if err != nil {
-		return nil
+		return false
 	}
 	set := token.NewFileSet()
 	syntax, err := parser.ParseFile(set, file, content, parser.SkipObjectResolution)
 	if syntax == nil || err != nil && len(syntax.Decls) == 0 {
-		return nil // An agent often reads a file that it is still editing.
+		return false // An agent often reads a file that it is still editing.
 	}
-	var names []string
-	add := func(node ast.Node, name string) {
-		if set.Position(node.Pos()).Line <= last && set.Position(node.End()).Line >= first {
-			names = append(names, name)
+	return slices.ContainsFunc(syntax.Decls, func(decl ast.Decl) bool {
+		if group, ok := decl.(*ast.GenDecl); ok && group.Tok == token.IMPORT {
+			return false
 		}
-	}
-	for _, decl := range syntax.Decls {
-		switch decl := decl.(type) {
-		case *ast.FuncDecl:
-			add(decl, receiver(decl)+decl.Name.Name)
-		case *ast.GenDecl:
-			for _, spec := range decl.Specs {
-				if spec, ok := spec.(*ast.TypeSpec); ok {
-					add(spec, spec.Name.Name)
-				}
-			}
-		}
-	}
-	return names
-}
-
-// receiver returns the type of a method with a point, or "".
-func receiver(decl *ast.FuncDecl) string {
-	if decl.Recv == nil || len(decl.Recv.List) != 1 {
-		return ""
-	}
-	expr := decl.Recv.List[0].Type
-	for {
-		switch e := expr.(type) {
-		case *ast.StarExpr:
-			expr = e.X
-		case *ast.IndexExpr:
-			expr = e.X
-		case *ast.IndexListExpr:
-			expr = e.X
-		case *ast.ParenExpr:
-			expr = e.X
-		case *ast.Ident:
-			return e.Name + "."
-		default:
-			return ""
-		}
-	}
+		return set.Position(decl.Pos()).Line <= last && set.Position(decl.End()).Line >= first
+	})
 }

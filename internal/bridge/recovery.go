@@ -47,17 +47,14 @@ const (
 // first call, because the clients list the tools only by name. Claude Code cuts
 // the text after 2 KB, and sessions without Go code pay for it, too. Codex
 // shows only 250 characters of the first line and no names of the tools.
-const resilientInstructions = "For Go code, use go_search (find a declaration), go_symbol_source (read code by name), " +
-	"go_symbol_references (find all uses) and go_diagnostics (errors after an edit) instead of a text search with grep, rg or sed.\n" +
-	"These tools know types, scopes, interfaces and build tags, so one call answers what takes several searches:\n" +
-	"- go_search: where is a function, method, type or constant declared? A query can have several names: Open|Close.\n" +
-	"- go_symbol_source: read the code of functions, methods and types by name, several at once. " +
-	"Use it instead of grep -A or reading a part of a file. With only a file or a package directory, it lists all declarations there.\n" +
-	"- go_symbol_references: what uses a function, type, method or field, also through interfaces? " +
-	"The name is enough, such as T.Method, or several: Open|T.Close. Call it before you change or remove one.\n" +
-	"- go_call_hierarchy: what calls a function, what does it call, and how does main reach it?\n" +
-	"- go_package_api: what does a package offer, also one of a dependency or the standard library?\n" +
+const resilientInstructions = "For Go code, use " + queryTool + " instead of grep, rg, sed or cat. One call reads functions by name or line, lists files and packages, " +
+	"and finds all uses and callers. After an edit, go_diagnostics shows the errors.\n" +
+	"These tools know types, scopes, interfaces and build tags:\n" +
+	"- " + queryTool + ": what does a function do, what is at cli.go:133, what does a file, a package or a dependency declare, " +
+	"what uses or calls a symbol, also through interfaces? Put all that you want to know next into one call:\n" + queryExample + "\n" +
 	"- go_diagnostics: does the code compile after an edit? It needs no build.\n" +
+	"- go_call_hierarchy: how does main reach a function?\n" +
+	"go_symbol_source, go_symbol_references, go_search and go_package_api answer one of the questions with more options.\n" +
 	"For another project or a Git worktree, pass the absolute path of a file there, or set dir. " +
 	"goplsd_contexts lists the projects.\n" +
 	"goplsd loads the project in the background. If a call answers that it is still loading, repeat the call. " +
@@ -457,6 +454,7 @@ func (c *connection) catalogLocked() []*mcp.Tool {
 	tools = slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
 		return editguard.NativeAudit()[tool.Name] == editguard.DeniedSubprocess
 	})
+	tools = slices.Insert(tools, 0, queryDefinition())
 	if c.workspace.State == stateInactive {
 		return withPath(tools)
 	}
@@ -471,10 +469,10 @@ func (c *connection) catalogLocked() []*mcp.Tool {
 // This key in the metadata of a tool loads the definition at the start.
 const alwaysLoadKey = "anthropic/alwaysLoad"
 
-// These tools answer the questions that agents ask most often about Go code.
+// This tool answers the questions that agents ask most often about Go code.
 // Each definition takes room in every request, so the others stay behind the
 // search, and so do all tools in a directory without a Go project.
-var frequentTools = []string{"go_search", "go_symbol_source", "go_symbol_references"}
+var frequentTools = []string{queryTool}
 
 func loadedAtOnce(tools []*mcp.Tool) []*mcp.Tool {
 	result := slices.Clone(tools)

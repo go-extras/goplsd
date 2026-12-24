@@ -109,48 +109,46 @@ func TestShellCommands(t *testing.T) {
 		return string(data)
 	}
 	const (
-		source  = "go_symbol_source "
-		uses    = "go_symbol_references "
-		find    = "go_search "
-		release = source + `{"symbols":["Lease.Release"]}`
+		ask     = `go_query {"queries":[`
+		release = ask + `{"symbol":"Lease.Release"}]}`
 	)
 	tests := []struct{ name, command, want string }{
 		{"method", `grep -rn "func (l \*Lease) Release" --include='*.go' . -A20`, release},
 		{"method with an extended pattern", `grep -rnE 'func \(l \*?Lease\) Release\(' lease/`, release},
 		{"method with escapes", `rg -n 'func \(l \*Lease\) Release\(' -A 20`, release},
-		{"method of any type", `grep -rn 'func (.*) Release(' .`, source + `{"symbols":["Release"]}`},
+		{"method of any type", `grep -rn 'func (.*) Release(' .`, ask + `{"symbol":"Release"}]}`},
 		{"part of a function name", `rg -n 'func .*Lease|func.*[Pp]ool' lease`, ""},
-		{"parts of function names", `rg -n '^func .*Lease|func \(.*Release|func \(p \*Pool\[T\]\) Take\(' lease`, find + `{"query":"Lease|Release|Pool.Take"}`},
-		{"part of a function name with a basic pattern", `grep -rn 'func .*Lease.*' .`, find + `{"query":"Lease"}`},
-		{"part of a function name in a file", `rg -n 'func .*Lease' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"parts of function names", `rg -n '^func .*Lease|func \(.*Release|func \(p \*Pool\[T\]\) Take\(' lease`, ask + `{"search":"Lease|Release|Pool.Take"}]}`},
+		{"part of a function name with a basic pattern", `grep -rn 'func .*Lease.*' .`, ask + `{"search":"Lease"}]}`},
+		{"part of a function name in a file", `rg -n 'func .*Lease' lease/lease.go`, ask + `{"file":` + quoted("app/lease/lease.go") + `}]}`},
 		{"part of a function name and a use", `rg -n 'func .*Lease|NewLease\(' lease -g '*.go'`, ""},
 		{"a text that looks like a pattern", `grep -rnF 'func .*Lease' .`, ""},
 		{"part of a function name and all types", `rg -n '^type |func .*Lease' lease -g '*.go'`, ""},
-		{"any method with a name", `rg -n 'func .*Release\(' lease`, source + `{"symbols":["Release"]}`},
-		{"end of the receiver", `grep -rn ') Release(' --include=*.go .`, source + `{"symbols":["Release"]}`},
-		{"method of a generic type", `grep -n 'func (p \*Pool\[T\]) Take' lease/lease.go`, source + `{"symbols":["Pool.Take"],"file":` + quoted("app/lease/lease.go") + `}`},
-		{"function in all files", `grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"any method with a name", `rg -n 'func .*Release\(' lease`, ask + `{"symbol":"Release"}]}`},
+		{"end of the receiver", `grep -rn ') Release(' --include=*.go .`, ask + `{"symbol":"Release"}]}`},
+		{"method of a generic type", `grep -n 'func (p \*Pool\[T\]) Take' lease/lease.go`, ask + `{"symbol":"Pool.Take","file":` + quoted("app/lease/lease.go") + `}]}`},
+		{"function in all files", `grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
 		{"function of Go or Swift", `grep -rn "func open" --include=*.swift .`, ""},
-		{"several declarations", `git grep -n 'type Lease struct\|^func NewLease(' -- '*.go'`, source + `{"symbols":["Lease","NewLease"]}`},
+		{"several declarations", `git grep -n 'type Lease struct\|^func NewLease(' -- '*.go'`, ask + `{"symbol":"Lease|NewLease"}]}`},
 		{"type without Go files", `grep -rn 'type Lease' .`, ""},
 		{"type of another language", `rg -t ts '^type Lease\b'`, ""},
 		{"function of another language", `rg -t swift 'func newLease'`, ""},
-		{"without some files", `rg 'func NewLease' -g '!*.md'`, source + `{"symbols":["NewLease"]}`},
-		{"type in Go files", `rg -t go '^type Lease\b'`, source + `{"symbols":["Lease"]}`},
-		{"constant", `grep -rn 'const maxLeases = ' --include='*.go' .`, source + `{"symbols":["maxLeases"]}`},
-		{"declarations of a file", `grep -n '^func ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
-		{"declarations of a file with errors", `grep -n '^func ' lease/lease.go 2>/dev/null`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
-		{"declarations of several kinds", `grep -nE '^(func|type|var) ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
-		{"declarations of several kinds with a basic pattern", `grep -n '^\(func\|type\) ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"without some files", `rg 'func NewLease' -g '!*.md'`, ask + `{"symbol":"NewLease"}]}`},
+		{"type in Go files", `rg -t go '^type Lease\b'`, ask + `{"symbol":"Lease"}]}`},
+		{"constant", `grep -rn 'const maxLeases = ' --include='*.go' .`, ask + `{"symbol":"maxLeases"}]}`},
+		{"declarations of a file", `grep -n '^func ' lease/lease.go`, ask + `{"file":` + quoted("app/lease/lease.go") + `}]}`},
+		{"declarations of a file with errors", `grep -n '^func ' lease/lease.go 2>/dev/null`, ask + `{"file":` + quoted("app/lease/lease.go") + `}]}`},
+		{"declarations of several kinds", `grep -nE '^(func|type|var) ' lease/lease.go`, ask + `{"file":` + quoted("app/lease/lease.go") + `}]}`},
+		{"declarations of several kinds with a basic pattern", `grep -n '^\(func\|type\) ' lease/lease.go`, ask + `{"file":` + quoted("app/lease/lease.go") + `}]}`},
 		{"declarations and a use", `grep -n '^func \|NewLease(' lease/lease.go`, ""},
 		{"declarations of all files", `grep -rn '^func ' --include='*.go' .`, ""},
 		{"one of two names", `grep -rnE 'func (New|Open)Lease' .`, ""},
 		{"prefix of names", `grep -n '^func with[A-Z]*(' lease/lease.go`, ""},
-		{"uses", `grep -rn "NewLease(" --include="*.go" . | grep -v _test`, uses + `{"symbol":"NewLease"}`},
-		{"uses of several names", `grep -rnwE '\bNewLease\b|Lease\.Release\(|NewLease' --include=*.go internal cmd`, uses + `{"symbol":"NewLease|Lease.Release"}`},
-		{"uses and a declaration", `grep -rn 'func NewLease\|newPool(' --include=*.go .`, uses + `{"symbol":"NewLease|newPool"}`},
-		{"several patterns", `grep -rn -e NewLease -e newPool --include=*.go .`, uses + `{"symbol":"NewLease|newPool"}`},
-		{"eleven names", `grep -rnE 'aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen|aEleven' --include=*.go .`, uses + `{"symbol":"aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen"}`},
+		{"uses", `grep -rn "NewLease(" --include="*.go" . | grep -v _test`, ask + `{"symbol":"NewLease","show":["references"]}]}`},
+		{"uses of several names", `grep -rnwE '\bNewLease\b|Lease\.Release\(|NewLease' --include=*.go internal cmd`, ask + `{"symbol":"NewLease|Lease.Release","show":["references"]}]}`},
+		{"uses and a declaration", `grep -rn 'func NewLease\|newPool(' --include=*.go .`, ask + `{"symbol":"NewLease|newPool","show":["references"]}]}`},
+		{"several patterns", `grep -rn -e NewLease -e newPool --include=*.go .`, ask + `{"symbol":"NewLease|newPool","show":["references"]}]}`},
+		{"eleven names", `grep -rnE 'aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen|aEleven' --include=*.go .`, ask + `{"symbol":"aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen","show":["references"]}]}`},
 		{"uses in one file", `grep -n "NewLease(" lease/lease.go`, ""},
 		{"uses in unknown files", `grep -rn "NewLease(" .`, ""},
 		{"text", `grep -rn "lease expired" --include=*.go .`, ""},
@@ -161,67 +159,71 @@ func TestShellCommands(t *testing.T) {
 		{"name and text", `grep -rnE "NewLease|lease expired" --include=*.go .`, ""},
 		{"inverted", `grep -v "NewLease" lease/lease.go`, ""},
 		{"inverted in Go files", `grep -rnv NewLease --include=*.go .`, ""},
-		{"fixed text", `grep -rnF 'func NewLease(' --include=*.go .`, source + `{"symbols":["NewLease"]}`},
+		{"fixed text", `grep -rnF 'func NewLease(' --include=*.go .`, ask + `{"symbol":"NewLease"}]}`},
 		{"fixed text with an operator", `fgrep -rn 'NewLease|newPool' --include=*.go .`, ""},
 		{"other files", `grep -rn "func NewLease" docs/*.md`, ""},
-		{"Go and other files", `grep -rn "func NewLease" README.md lease/lease.go`, source + `{"symbols":["NewLease"]}`},
+		{"Go and other files", `grep -rn "func NewLease" README.md lease/lease.go`, ask + `{"symbol":"NewLease"}]}`},
 		{"filter", `go test ./... 2>&1 | grep "func NewLease"`, ""},
-		{"after a pipe and another command", `ls | wc -l; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
-		{"with a filter", `grep -rn "func NewLease" . 2>/dev/null | head -5`, source + `{"symbols":["NewLease"]}`},
+		{"after a pipe and another command", `ls | wc -l; grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
+		{"with a filter", `grep -rn "func NewLease" . 2>/dev/null | head -5`, ask + `{"symbol":"NewLease"}]}`},
 		{"variable as the pattern", `grep -rn "func $name(" --include=*.go .`, ""},
 		{"variable as the directory", `grep -rn "func NewLease" $dir`, ""},
-		{"in a loop", "for d in a b; do\n  grep -rn 'func NewLease' .\ndone", source + `{"symbols":["NewLease"]}`},
-		{"with an assignment", `LC_ALL=C grep -rn 'func NewLease' .`, source + `{"symbols":["NewLease"]}`},
+		{"in a loop", "for d in a b; do\n  grep -rn 'func NewLease' .\ndone", ask + `{"symbol":"NewLease"}]}`},
+		{"with an assignment", `LC_ALL=C grep -rn 'func NewLease' .`, ask + `{"symbol":"NewLease"}]}`},
 		{"in a comment", "true # first; grep -rn 'func NewLease' .", ""},
-		{"after a comment", "true # first\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"after a comment", "true # first\ngrep -rn 'func NewLease' .", ask + `{"symbol":"NewLease"}]}`},
 		{"in a document", "cat > notes <<'EOF'\ngrep -rn 'func NewLease' .\nEOF", ""},
-		{"after a document", "cat > notes <<EOF\ntext\nEOF\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"after a document", "cat > notes <<EOF\ntext\nEOF\ngrep -rn 'func NewLease' .", ask + `{"symbol":"NewLease"}]}`},
 		{"in a text", `echo "grep -rn 'func NewLease' ."`, ""},
-		{"in another module", `cd ../other && grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"in another module by path", `grep -rn "func NewLease" ` + filepath.ToSlash(filepath.Join(dir, "other")), source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"with git in another module", `git -C ../other grep -n "func NewLease"`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"in another module by a relative path", `grep -rn "func NewLease" ../other`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"in another module by a wildcard", `grep -n "func NewLease" ../other/*.go`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"in two directories of a module", `rg -t go NewLease lease .`, uses + `{"symbol":"NewLease"}`},
+		{"in another module", `cd ../other && grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"in another module by path", `grep -rn "func NewLease" ` + filepath.ToSlash(filepath.Join(dir, "other")), ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"with git in another module", `git -C ../other grep -n "func NewLease"`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"in another module by a relative path", `grep -rn "func NewLease" ../other`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"in another module by a wildcard", `grep -n "func NewLease" ../other/*.go`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"in two directories of a module", `rg -t go NewLease lease .`, ask + `{"symbol":"NewLease","show":["references"]}]}`},
 		{"in two modules", `rg -t go NewLease . ../other`, ""},
 		{"in a module and outside", `rg -t go NewLease . ../scripts`, ""},
 		{"by a relative path in an unknown directory", `cd "$dir" && grep -rn "func NewLease" ../other`, ""},
-		{"after a subshell", `(cd ../other && true); grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
-		{"in a subshell", `(cd ../other; grep -rn "func NewLease" .)`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"after a subshell in a subshell", `(cd ../other; (true); true); grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
-		{"after a background command in a subshell", `cd ../other && (true & grep -rn "func NewLease" .)`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"after a subshell in the background", `cd ../other && (true) & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
-		{"after a background command", `cd ../other && true & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
-		{"after a background command in another directory", `cd ../other; true & grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"after a redirected change of the directory", `cd ../other &>/dev/null; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
-		{"after an end without a start", `true ); cd ../other; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"after a subshell", `(cd ../other && true); grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
+		{"in a subshell", `(cd ../other; grep -rn "func NewLease" .)`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"after a subshell in a subshell", `(cd ../other; (true); true); grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
+		{"after a background command in a subshell", `cd ../other && (true & grep -rn "func NewLease" .)`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"after a subshell in the background", `cd ../other && (true) & grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
+		{"after a background command", `cd ../other && true & grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
+		{"after a background command in another directory", `cd ../other; true & grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"after a redirected change of the directory", `cd ../other &>/dev/null; grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
+		{"after an end without a start", `true ); cd ../other; grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}],"dir":` + quoted("other") + `}`},
 		{"redirected input", `grep -n "func NewLease" < README.md`, ""},
 		{"text as input", `grep -n "func NewLease" <<< "$text"`, ""},
 		{"document as input", "grep -n 'func NewLease' <<EOF\nfunc NewLease\nEOF", ""},
-		{"after redirected input", `wc -l < README.md; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"after redirected input", `wc -l < README.md; grep -rn "func NewLease" .`, ask + `{"symbol":"NewLease"}]}`},
 		{"patterns of a file", `rg -f patterns.txt -t go NewLease`, ""},
 		{"patterns of a file without a space", `grep -rnfpatterns.txt --include=*.go NewLease`, ""},
 		{"patterns of a file with a long option", `rg --file patterns.txt -t go NewLease`, ""},
 		{"patterns of a file with a sign", `rg --file=patterns.txt -t go NewLease`, ""},
 		{"names of files", `rg --files -t go NewLease`, ""},
 		{"after a document with an indented line", "cat > notes <<EOF\n\tEOF\ngrep -rn 'func NewLease' .\nEOF", ""},
-		{"after an indented document", "cat > notes <<-EOF\n\ttext\n\tEOF\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"after an indented document", "cat > notes <<-EOF\n\ttext\n\tEOF\ngrep -rn 'func NewLease' .", ask + `{"symbol":"NewLease"}]}`},
 		{"lines of a file outside a module", `sed -n '3,4p' ../scripts/tool.go`, ""},
 		{"in an unknown directory", `cd "$dir" && grep -rn "func NewLease" .`, ""},
 		{"outside a module", `cd ../scripts && grep -rn "func NewLease" .`, ""},
-		{"lines of a method", `sed -n '10,13p' lease/lease.go`, source + `{"symbols":["Lease.Release"],"file":` + quoted("app/lease/lease.go") + `}`},
-		{"lines of a generic method", `sed -n 17,19p lease/lease.go`, source + `{"symbols":["Pool.Take"],"file":` + quoted("app/lease/lease.go") + `}`},
-		{"lines of many declarations", `sed -n '15,30p' lease/lease.go`, ""},
+		{"lines of a method", `sed -n '10,13p' lease/lease.go`, ask + `{"symbol":` + quoted("app/lease/lease.go:10-13") + `}]}`},
+		{"lines without quotes", `sed -n 17,19p lease/lease.go`, ask + `{"symbol":` + quoted("app/lease/lease.go:17-19") + `}]}`},
+		{"lines of several declarations", `sed -n '15,30p' lease/lease.go`, ask + `{"symbol":` + quoted("app/lease/lease.go:15-30") + `}]}`},
+		{"many lines", `sed -n '5,205p' lease/lease.go`, ""},
 		{"first lines", `sed -n '1,13p' lease/lease.go`, ""},
 		{"lines without a declaration", `sed -n '2,4p' lease/lease.go`, ""},
-		{"lines of a broken file", `sed -n '3,4p' lease/broken.go`, source + `{"symbols":["Half"],"file":` + quoted("app/lease/broken.go") + `}`},
+		{"lines of a broken file", `sed -n '3,4p' lease/broken.go`, ask + `{"symbol":` + quoted("app/lease/broken.go:3-4") + `}]}`},
 		{"lines of a missing file", `sed -n '3,4p' lease/absent.go`, ""},
 		{"edit", `sed -i '' 's/a/b/' lease/lease.go`, ""},
 		{"other command", `go build ./...`, ""},
 		{"nothing", ``, ""},
-		{"open quote", `grep -rn "func NewLease`, source + `{"symbols":["NewLease"]}`},
+		{"open quote", `grep -rn "func NewLease`, ask + `{"symbol":"NewLease"}]}`},
 		{"only a program", `grep`, ""},
-		{"first look-up of a line", `grep -rn "lease expired" .; grep -rn "func NewLease" .; grep -rn "func newPool" .`, source + `{"symbols":["NewLease"]}`},
+		{"all look-ups of a line", `grep -rn "lease expired" .; grep -rn "func NewLease" .; sed -n '10,13p' lease/lease.go; grep -n '^func ' lease/lease.go; rg -t go newPool lease; rg 'func .*Lease'; grep -rn "func NewLease" .`,
+			ask + `{"symbol":"NewLease"},{"symbol":` + quoted("app/lease/lease.go:10-13") + `},{"file":` + quoted("app/lease/lease.go") + `},{"symbol":"newPool","show":["references"]},{"search":"Lease"}]}`},
+		{"look-ups in two modules", `grep -rn "func NewLease" ../other; grep -rn "func newPool" .; grep -n '^func ' lease/lease.go`,
+			ask + `{"symbol":"NewLease"},{"file":` + quoted("app/lease/lease.go") + `}],"dir":` + quoted("other") + `}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -240,8 +242,8 @@ func TestVariables(t *testing.T) {
 	app := filepath.Join(dir, "app")
 	other, err := json.Marshal(filepath.Join(dir, "other"))
 	c.Assert(err, qt.IsNil)
-	const here = `go_symbol_source {"symbols":["NewLease"]}`
-	there := `go_symbol_source {"symbols":["NewLease"],"dir":` + string(other) + `}`
+	const here = `go_query {"queries":[{"symbol":"NewLease"}]}`
+	there := `go_query {"queries":[{"symbol":"NewLease"}],"dir":` + string(other) + `}`
 	const search = `grep -rn "func NewLease" `
 	tests := []struct{ name, command, want string }{
 		{"of the environment", `cd $WORK/other && ` + search + `.`, there},
@@ -293,9 +295,9 @@ func TestSearchTool(t *testing.T) {
 		input toolInput
 		want  string
 	}{
-		{"declaration", toolInput{"pattern": `func \(l \*Lease\) Release`}, `go_symbol_source {"symbols":["Lease.Release"]}`},
-		{"uses", toolInput{"pattern": `NewLease\(`, "glob": "**/*.go"}, `go_symbol_references {"symbol":"NewLease"}`},
-		{"uses by type", toolInput{"pattern": `NewLease`, "type": "go", "path": app}, `go_symbol_references {"symbol":"NewLease"}`},
+		{"declaration", toolInput{"pattern": `func \(l \*Lease\) Release`}, `go_query {"queries":[{"symbol":"Lease.Release"}]}`},
+		{"uses", toolInput{"pattern": `NewLease\(`, "glob": "**/*.go"}, `go_query {"queries":[{"symbol":"NewLease","show":["references"]}]}`},
+		{"uses by type", toolInput{"pattern": `NewLease`, "type": "go", "path": app}, `go_query {"queries":[{"symbol":"NewLease","show":["references"]}]}`},
 		{"other files", toolInput{"pattern": `func NewLease`, "glob": "*.md"}, ""},
 		{"text", toolInput{"pattern": `lease expired`, "type": "go"}, ""},
 	} {
@@ -320,7 +322,7 @@ func TestDirectoryOfTheSession(t *testing.T) {
 	hint := func(project, cwd string) string {
 		return runFrom(c, project, c.TempDir(), "session", cwd, "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, time.Now())
 	}
-	const name = `go_symbol_source {"symbols":["NewLease"]`
+	const name = `go_query {"queries":[{"symbol":"NewLease"}]`
 	elsewhere := name + `,"dir":` + string(encoded) + `}`
 	c.Assert(hint(app, filepath.Join(app, "lease")), qt.Equals, name+"}")
 	c.Assert(hint(filepath.Join(app, "lease"), app), qt.Equals, name+"}")
@@ -328,10 +330,10 @@ func TestDirectoryOfTheSession(t *testing.T) {
 	c.Assert(hint(dir, app), qt.Equals, elsewhere) // The module is below.
 	c.Assert(hint("", app), qt.Equals, elsewhere)
 
-	file, err := json.Marshal(filepath.Join(app, "lease", "lease.go"))
+	file, err := json.Marshal(filepath.Join(app, "lease", "lease.go:10-13"))
 	c.Assert(err, qt.IsNil)
 	lines := toolInput{"command": "sed -n 10,13p lease/lease.go"}
-	c.Assert(runFrom(c, other, c.TempDir(), "session", app, "Bash", lines, time.Now()), qt.Equals, `go_symbol_source {"symbols":["Lease.Release"],"file":`+string(file)+`}`)
+	c.Assert(runFrom(c, other, c.TempDir(), "session", app, "Bash", lines, time.Now()), qt.Equals, `go_query {"queries":[{"symbol":`+string(file)+`}]}`)
 }
 
 func TestCallAboutAnotherWorktree(t *testing.T) {
@@ -377,6 +379,10 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		{"with a file URI", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"file:///somewhere/a.go"}`, ""},
 		{"with a relative file", "app", "app/worktrees/fix", "mcp__goplsd__go_symbol_source", `{"file":"lease/lease.go"}`, "app/worktrees/fix"},
 		{"with relative files", "app", "app/worktrees/fix", "mcp__goplsd__go_diagnostics", `{"files":["lease/lease.go"]}`, "app/worktrees/fix"},
+		{"with a query", "app", "app/worktrees/fix", "mcp__goplsd__go_query", `{"queries":[{"symbol":"Lease"},{"file":"/somewhere/a.go"}]}`, "app/worktrees/fix"},
+		{"with a query and a directory", "app", "app/worktrees/fix", "mcp__goplsd__go_query", `{"queries":[{"symbol":"Lease"}],"dir":"/somewhere"}`, ""},
+		{"with a query of other files", "app", "app/worktrees/fix", "mcp__goplsd__go_query", `{"queries":[{"symbol":"Lease","file":"/somewhere/a.go"},{"file":"/somewhere/a.go"}]}`, ""},
+		{"with a query without a list", "app", "app/worktrees/fix", "mcp__goplsd__go_query", `{"file":"/somewhere/a.go"}`, ""},
 		{"tool without a directory", "app", "app/worktrees/fix", "mcp__goplsd__goplsd_contexts", `{}`, ""},
 		{"tool of Claude Code", "app", "app/worktrees/fix", "go_search", `{}`, ""},
 		{"no tool", "app", "app/worktrees/fix", "", `{}`, ""},

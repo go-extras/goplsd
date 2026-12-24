@@ -318,7 +318,7 @@ func TestResilientLauncherAnswersLater(t *testing.T) {
 		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stagePreparing)
 		c.Assert(router.initializing.Load(), qt.Equals, int32(0))
 		c.Assert(changed, qt.HasLen, 1)
-		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 3)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 1)
 		_, text := callFailure(t, client, "go_native")
 		c.Assert(text, qt.Contains, stagePreparing)
 
@@ -347,7 +347,7 @@ func toolsLoadedAtOnce(t *testing.T, client *mcp.ClientSession) []string {
 // without a Go project, the definitions would only take room.
 func TestFrequentToolsAreLoadedAtOnce(t *testing.T) {
 	t.Parallel()
-	want := []string{"go_search", "go_symbol_references", "go_symbol_source"}
+	want := []string{"go_query"}
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		changed := make(chan struct{}, 1)
@@ -482,11 +482,15 @@ func TestResilientInstructionsNameTheTools(t *testing.T) {
 	}
 	first, _, _ := strings.Cut(resilientInstructions, "\n")
 	c.Assert(len(first) <= 250, qt.IsTrue, qt.Commentf("Codex cuts the first line, it has %d bytes", len(first)))
-	c.Assert(first, qt.Contains, "instead of a text search")
+	c.Assert(first, qt.Contains, "instead of grep")
 	for _, tool := range append([]string{"go_diagnostics"}, frequentTools...) {
 		c.Check(first, qt.Contains, tool)
 	}
-	for _, tool := range []string{"go_search", "go_symbol_source", "go_symbol_references", "go_call_hierarchy", "go_package_api", "go_diagnostics"} {
+	for _, tool := range []string{"go_query", "go_call_hierarchy", "go_diagnostics"} {
 		c.Check(resilientInstructions, qt.Contains, "\n- "+tool+": ")
 	}
+	for _, tool := range []string{"go_search", "go_symbol_source", "go_symbol_references", "go_package_api"} {
+		c.Check(resilientInstructions, qt.Contains, tool)
+	}
+	c.Assert(len(queryDefinition().Description) < 2048, qt.IsTrue)
 }

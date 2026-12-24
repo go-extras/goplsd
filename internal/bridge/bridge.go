@@ -137,6 +137,8 @@ type connection struct {
 	// Report the first temporary lease cleanup timeout on shutdown.
 	releaseErr error // of a lease that ended in the background
 
+	parts chan struct{} // has an entry for each running part of a query
+
 	// The gaps that this client was told about in full, by context.
 	explained map[string]*contract.Incomplete
 
@@ -178,7 +180,7 @@ func RunWithLookup(ctx context.Context, wire *Transport, router Router, selectio
 		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire,
-		initializationTimeout: initializationTimeout, lookup: lookup, located: make(chan struct{})}
+		initializationTimeout: initializationTimeout, lookup: lookup, located: make(chan struct{}), parts: make(chan struct{}, parallelParts)}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},
@@ -498,20 +500,22 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
-		var answer *mcp.CallToolResult
-		serving := c
-		asked := params
-		if c.selection.Resilient && !broker {
-			if serving, params, leave, err = c.projectOf(ctx, asked); err != nil {
+		short := requestMeta(request)[briefKey] != false
+		if c.selection.Resilient && params.Name == queryTool {
+			answer, failure := c.query(ctx, request, params, minimum, short)
+			if err = failure; err != nil {
 				return toolFailure(method, err)
 			}
-			if binding, answer, err = serving.workspaceOrSource(ctx, params, minimum); err != nil {
-				return toolFailure(method, err)
-			}
+			return answer, nil
 		}
 		switch {
-		case answer != nil:
-			result = answer
+		case c.selection.Resilient && !broker:
+			var answer goAnswer
+			if answer, err = c.callGo(ctx, params, minimum, short); err != nil {
+				return toolFailure(method, err)
+			}
+			result, meta, binding = answer.result, answer.meta, answer.binding
+			temporary, leave, forget = answer.temporary, answer.leave, answer.forget
 		case c.selection.Resilient && params.Name == workspaceStatusToolName:
 			result, err = c.workspaceStatus(ctx, params.Arguments)
 		case c.selection.Multi && params.Name == SearchTool:
@@ -523,29 +527,11 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		default:
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
-			if c.selection.Resilient && isStale(err) {
-				if serving, leave, err = c.projectAgain(ctx, asked, serving, leave); err == nil {
-					binding, answer, err = serving.reattach(ctx, binding, params, minimum)
-				}
-				switch {
-				case answer != nil:
-					result, meta = answer, manager.Metadata{}
-				case err == nil:
-					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
-				}
-			}
-			if native, ok := result.(*mcp.CallToolResult); ok && c.selection.Resilient && err == nil && answer == nil {
-				source := binding
-				if temporary != nil {
-					source = temporary
-				}
-				result = addOtherBuilds(ctx, source, meta, params, native)
-			}
 		}
 		if err != nil {
 			return toolFailure(method, err)
 		}
-		if answer, ok := result.(*mcp.CallToolResult); ok {
+		if answer, ok := result.(*mcp.CallToolResult); ok && (broker || !c.selection.Resilient) {
 			from, tool := binding, params.Name
 			if temporary != nil {
 				from = temporary
@@ -553,7 +539,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if tool == "goplsd_dispatch" {
 				tool = dispatchedTool(params)
 			}
-			if c.selection.Resilient && requestMeta(request)[briefKey] != false {
+			if c.selection.Resilient && short {
 				answer = shortDeclarations(tool, answer)
 				result = answer
 			}
