@@ -130,6 +130,24 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n\twatch/watch_linux.go: line 3\n" +
 			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
 	}, {
+		name: "references of several symbols", tool: "go_symbol_references", arguments: map[string]any{"symbol": `watch.darwinSource\|watch.Open|watch.absent`},
+		outcome: sourceview.Outcome{Texts: []string{"watch.darwinSource: no symbol watch.darwinSource in the workspace\nwatch.Open: References: 1 in 1 files\nwatch.absent: no symbol watch.absent in the workspace\n"}},
+		want: "watch.darwinSource: The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `darwinSource`, found by name only. " + paths + "\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n" +
+			"watch.Open: The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
+			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n" + nested + "Not found in their source files either: watch.absent.\n",
+	}, {
+		name: "references of several symbols that the engine knows", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.Open|user"},
+		outcome: sourceview.Outcome{Texts: []string{"watch.Open: The object has 1 references.\nReference 1", "user: The object has 1 references.\nReference 1\n"}},
+		want: "watch.Open: The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
+			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n",
+	}, {
+		name: "references of a known and an unknown symbol", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.open|watch.absent"},
+		outcome: sourceview.Outcome{Texts: []string{"watch.open: References: 1 in 1 files", "watch.absent: no symbol watch.absent in the workspace\n"}},
+		want: "watch.open: The build for linux/amd64 also leaves out these files. They mention `open`, found by name only. " + paths +
+			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n" + nested + "Not found in their source files either: watch.absent.\n",
+	}, {
 		name: "references that failed for another reason", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"context canceled"}},
 	}, {
@@ -214,6 +232,23 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 			"These files mention `open`, found by name only. " + paths + "\twatch/watch.go: line 6\n" +
 			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n\twatch/watch_linux.go: line 3\n" +
 			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "references of left out symbols", tool: "go_symbol_references", outcome: refused,
+		arguments: map[string]any{"file": in("watch/watch_darwin.go"), "symbol": "darwinSource|open"},
+		want: "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"darwinSource: These files mention `darwinSource`, found by name only. " + paths + "\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n" +
+			"open: These files mention `open`, found by name only. " + paths + "\twatch/watch.go: line 6\n" +
+			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n\twatch/watch_linux.go: line 3\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "references of one symbol in the form for several", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.Open| watch.Open|"},
+		outcome: sourceview.Outcome{Texts: []string{"References: 1 in 1 files"}},
+		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
+			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n",
+	}, {
+		name: "references of more symbols than the engine takes", tool: "go_symbol_references", outcome: refused,
+		arguments: map[string]any{"file": in("watch/watch_darwin.go"), "symbol": "^|a1|a2|a3|a4|a5|a6|a7|a8|a9|darwinSource"},
+		want:      "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n",
 	}, {
 		name: "rename", tool: "go_rename_symbol", arguments: map[string]any{"file": in("watch/watch.go"), "symbol": "Source", "new_name": "Origin"},
 		want: "INCOMPLETE: the build for linux/amd64 leaves out these files, so the edits do not cover them. They mention `Source`, found by name only. " + paths +

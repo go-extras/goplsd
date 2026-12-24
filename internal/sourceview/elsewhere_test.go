@@ -59,6 +59,9 @@ func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 			want: zeta + empty + tools + works},
 		{name: "references", tool: "go_symbol_references", arguments: `{"symbol":"(*Checker).Lint"}`, answer: "no symbol Checker.Lint in the workspace or in a package that it imports.",
 			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + empty + tools + works},
+		{name: "references of several symbols", tool: "go_symbol_references", arguments: `{"symbol":"Run|(*Checker).Lint|Nothing"}`,
+			answer: "Run: References: 1 in 1 files\n(*Checker).Lint: no symbol Checker.Lint in the workspace\nNothing: no symbol Nothing in the workspace\n",
+			want:   zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + empty + tools + works + nowhere + "Nothing.\n"},
 		{name: "package name", tool: "go_symbol_source", arguments: `{"symbols":["app.Run","lint.Lint"]}`, answer: "app.go:3\nno symbol lint.Lint in the workspace or in a package that it imports.",
 			want: tools + "\t\thas Lint (function) lint/lint.go:4\n" + zeta + empty + works},
 		{name: "start of a path", tool: "go_call_hierarchy", arguments: `{"from":"Checker.Lint","symbol":"Run"}`, answer: "no function or method Checker.Lint in the workspace.",
@@ -124,6 +127,7 @@ func TestImportsDecideInOtherModules(t *testing.T) {
 		{name: "start of a path", tool: "go_call_hierarchy", arguments: `{"symbol":"Run","from":"other.Lint","from_file":"app.go"}`,
 			answer: "no function or method other.Lint in the workspace.", place: "lint/lint.go:3"},
 		// The file outside the build uses the name and does not declare it.
+		{name: "several references", tool: "go_symbol_references", arguments: `{"symbol":"Run|other.Lint","file":"app.go"}`, answer: refused, place: "lint/lint.go:3"},
 		{name: "mention in another build", tool: "go_symbol_references", arguments: `{"symbol":"other.Lint","file":"app_windows.go"}`, answer: refused, place: "lint/lint.go:3"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

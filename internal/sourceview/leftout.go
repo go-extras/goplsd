@@ -172,6 +172,13 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		return Supplement{}, nil
 	}
 	params.resolve(l.view)
+	if tool == "go_symbol_references" {
+		several := severalSymbols(params.Symbol)
+		if len(several) > 1 {
+			return l.eachSymbol(ctx, read, tool, params, several, outcome)
+		}
+		params.Symbol = several[0]
+	}
 	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
 	if err != nil || supplement.Partial != nil {
 		return supplement, err
@@ -188,6 +195,52 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		supplement.Text += l.view.otherModules(ctx, wanted)
 	}
 	return supplement, err
+}
+
+// eachSymbol is Supplement for a call about symbols such as "Open|Close". The
+// answer of the engine has a part for each of them.
+func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params callArguments, several []string, outcome Outcome) (Supplement, error) {
+	var all Supplement
+	// These are the same for all symbols.
+	aboutFile, leavesOut := l.fileHint(params.File), ""
+	if l.files[params.File].out != nil {
+		leavesOut = l.unknownFile(params.File)
+	}
+	for i, part := range outcome.split(several) {
+		params.Symbol = several[i]
+		supplement, err := l.otherBuilds(ctx, read, tool, nil, params, part)
+		if err != nil {
+			return Supplement{}, err
+		}
+		text, found := strings.CutPrefix(supplement.Text, leavesOut)
+		if found && !strings.HasPrefix(all.Text, leavesOut) {
+			all.Text += leavesOut
+		}
+		if text != "" {
+			// Symbols of different packages can have the same name.
+			all.Text += several[i] + ": " + text
+		}
+		all.found = append(all.found, supplement.found...)
+		if aboutFile != "" {
+			continue
+		}
+		hint, err := l.hint(ctx, read, tool, params, part)
+		if err != nil {
+			return Supplement{}, err
+		}
+		if hint != "" {
+			all.Text += several[i] + ": " + hint
+		}
+	}
+	if outcome.Failed {
+		all.Text += aboutFile
+	}
+	params.Symbols = several
+	wanted := l.view.withImports(ctx, missingIn(tool, params, outcome), params).without(all.found)
+	if len(wanted.all()) != 0 {
+		all.Text += l.view.otherModules(ctx, wanted)
+	}
+	return all, nil
 }
 
 func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, arguments json.RawMessage, params callArguments, outcome Outcome) (Supplement, error) {

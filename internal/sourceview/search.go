@@ -107,6 +107,21 @@ func alternatives(query string) (queries, tooMany []string) {
 	return queries, tooMany
 }
 
+// severalSymbols splits the symbol of a call as the engine does, and returns
+// those that it looks up. It takes any text for a symbol.
+func severalSymbols(symbol string) []string {
+	var symbols []string
+	for part := range strings.SplitSeq(strings.ReplaceAll(symbol, `\|`, "|"), "|") {
+		if part = strings.TrimSpace(part); part != "" && !slices.Contains(symbols, part) {
+			symbols = append(symbols, part)
+		}
+	}
+	if len(symbols) == 0 {
+		return []string{symbol}
+	}
+	return symbols[:min(len(symbols), maxQueries)]
+}
+
 // withoutTestFiles follows the rule of the complete search: an agent rarely
 // looks for a test, and in many projects tests declare most of the names.
 func withoutTestFiles(query string, includeTests bool, matches []match) []match {
