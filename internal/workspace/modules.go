@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,23 +63,25 @@ func ModuleOf(path string) string {
 // Modules returns the directories in a checkout that have a go.mod or a
 // go.work file, the least deep first. It leaves out other checkouts and the
 // directories that the go command ignores. The second result is false if the
-// walk ended early. A directory that contains the home directory is not
-// searched at all.
+// walk ended early or missed a directory. A directory that contains the home
+// directory is not searched at all.
 func Modules(ctx context.Context, root string) ([]string, bool) {
 	if home := homeDirectory(); home != "" && Contains(root, home) {
 		return nil, false
 	}
 	var modules []string
-	read := 0
+	read, complete := 0, true
 	for level := []string{root}; len(level) != 0; {
 		var next []string
 		for _, directory := range level {
 			if read++; read > maxModuleWalk || ctx.Err() != nil {
 				return modules, false
 			}
-			// An unreadable directory can be the data of a database.
 			entries, err := os.ReadDir(directory)
 			if err != nil {
+				// A directory without permission can be the data of a database.
+				// Nothing that this user runs finds a module there.
+				complete = complete && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission))
 				continue
 			}
 			var children []string
@@ -105,5 +109,5 @@ func Modules(ctx context.Context, root string) ([]string, bool) {
 		}
 		level = next
 	}
-	return modules, true
+	return modules, complete
 }

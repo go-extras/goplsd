@@ -50,6 +50,17 @@ func TestModulesOfCheckout(t *testing.T) {
 	modules, complete = workspace.Modules(t.Context(), filepath.Join(root, "absent"))
 	c.Check(modules, qt.HasLen, 0)
 	c.Check(complete, qt.IsTrue)
+	// Nobody can find a module in a directory without permission.
+	c.Assert(os.Chmod(filepath.Join(root, "z"), 0), qt.IsNil)
+	t.Cleanup(func() {
+		// #nosec G302 -- a directory needs the permission to enter it.
+		c.Check(os.Chmod(filepath.Join(root, "z"), 0o700), qt.IsNil)
+	})
+	_, complete = workspace.Modules(t.Context(), root)
+	c.Check(complete, qt.IsTrue)
+	// The reason for this error is neither the absence nor the permissions.
+	_, complete = workspace.Modules(t.Context(), root+"\x00")
+	c.Check(complete, qt.IsFalse)
 }
 
 func TestModuleOfPath(t *testing.T) {

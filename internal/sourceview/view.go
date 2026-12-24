@@ -5,6 +5,7 @@ package sourceview
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,8 @@ type View struct {
 	// Served returns those of the other modules of the checkout that a call can
 	// select with dir. Without it, a call can select all of them.
 	Served func(ctx context.Context, modules []string) []string
+
+	filterRoot string // The directory of Filters, if it is not Root.
 }
 
 // Answer is a partial answer. CanMiss names what the complete answer can
@@ -91,8 +94,17 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 		arguments = json.RawMessage("{}")
 	}
 	answer, err := ask(v, ctx, arguments)
-	if err == nil && (tool == "go_workspace" || (Outcome{Texts: []string{answer.Text}}).unknown()) {
-		answer.Text += v.otherModules(ctx)
+	said := Outcome{Texts: []string{answer.Text}}
+	switch {
+	case err != nil:
+	case tool == "go_workspace":
+		answer.Text += v.otherModules(ctx, missing{})
+	case said.unknown():
+		var params callArguments
+		if json.Unmarshal(arguments, &params) == nil {
+			params.resolve(v.Root)
+			answer.Text += v.otherModules(ctx, v.withImports(ctx, missingIn(tool, params, said), params))
+		}
 	}
 	return answer, err
 }
@@ -115,6 +127,21 @@ func (s *sources) read(ctx context.Context, file watch.GoFile) ([]byte, bool) {
 	return content, err == nil
 }
 
+// imports returns those of a file. No file has none.
+func (s *sources) imports(ctx context.Context, name string) imports {
+	if name == "" {
+		return imports{}
+	}
+	if i := slices.IndexFunc(s.Files, func(file watch.GoFile) bool { return file.Path == name }); i >= 0 {
+		if content, ok := s.read(ctx, s.Files[i]); ok {
+			if file := parse(name, content); file != nil {
+				return importsOf(file)
+			}
+		}
+	}
+	return imports{unknown: true}
+}
+
 // canMiss completes the text for Answer.CanMiss.
 func (s *sources) canMiss(text string) string {
 	if s.unread.Load() {
@@ -127,7 +154,7 @@ func (s *sources) canMiss(text string) string {
 }
 
 func (v *View) files(ctx context.Context) (*sources, error) {
-	options := watch.Options{FilterRoot: v.Root, Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
+	options := watch.Options{FilterRoot: cmp.Or(v.filterRoot, v.Root), Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
 	for _, module := range v.Modules {
 		options.Roots = append(options.Roots, module.Directory)
 	}

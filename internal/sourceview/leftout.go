@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -54,9 +55,9 @@ type Supplement struct {
 	// Partial replaces the answer about a file that the engine does not know.
 	Partial *Answer
 
-	// found reports that the files outside the build have everything that the
-	// engine does not know, so no other module has to be searched.
-	found bool
+	// found has the names of the call that files outside the build declare, so
+	// no other module has to be searched for them.
+	found []string
 }
 
 // Complete reports whether all files are classified. An incomplete result is a
@@ -152,6 +153,18 @@ type callArguments struct {
 	IncludeTests bool     `json:"include_tests"`
 }
 
+// resolve makes the paths absolute. Relative ones belong to the root.
+func (p *callArguments) resolve(root string) {
+	for _, file := range []*string{&p.File, &p.FromFile} {
+		if *file != "" {
+			*file = filepath.Clean(watch.ArgumentPath(root, *file))
+		}
+	}
+	for i, file := range p.Files {
+		p.Files[i] = filepath.Clean(watch.ArgumentPath(root, file))
+	}
+}
+
 // Supplement tells what an answer of the engine leaves out, or what is wrong
 // with a call that has no answer.
 func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, arguments json.RawMessage, outcome Outcome) (Supplement, error) {
@@ -159,22 +172,21 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
-	for _, file := range []*string{&params.File, &params.FromFile} {
-		if *file != "" {
-			*file = filepath.Clean(watch.ArgumentPath(l.view.Root, *file))
-		}
-	}
-	for i, file := range params.Files {
-		params.Files[i] = filepath.Clean(watch.ArgumentPath(l.view.Root, file))
-	}
+	params.resolve(l.view.Root)
 	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
 	if err != nil || supplement.Partial != nil {
 		return supplement, err
 	}
 	hint, err := l.hint(ctx, read, tool, params, outcome)
 	supplement.Text += hint
-	if tool == "go_workspace" || !supplement.found && (outcome.unknown() || (Outcome{Texts: []string{hint}}).unknown()) {
-		supplement.Text += l.view.otherModules(ctx)
+	said := Outcome{Texts: append(slices.Clone(outcome.Texts), hint)}
+	if tool == "go_workspace" {
+		supplement.Text += l.view.otherModules(ctx, missing{})
+		return supplement, err
+	}
+	wanted := l.view.withImports(ctx, missingIn(tool, params, said), params).without(supplement.found)
+	if len(wanted.all()) != 0 || said.unknown() && len(supplement.found) == 0 {
+		supplement.Text += l.view.otherModules(ctx, wanted)
 	}
 	return supplement, err
 }
@@ -276,7 +288,7 @@ func countFiles(count int) string {
 // searchAll searches each name of a query such as "Open|Close".
 func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, params callArguments, outcome Outcome) (Supplement, error) {
 	queries, _ := alternatives(params.Query) // The engine names those that are too many.
-	all := Supplement{found: true}
+	var all Supplement
 	for _, query := range queries {
 		params.Query = query
 		prefix, empty := "", outcome.empty()
@@ -290,7 +302,9 @@ func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, para
 		if text != "" {
 			all.Text += prefix + text
 		}
-		all.found = all.found && (matched || !empty)
+		if matched {
+			all.found = append(all.found, query)
+		}
 	}
 	return all, nil
 }
@@ -414,6 +428,7 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		file = cmp.Or(declared, file)
 	}
+	asked := plainName(name)
 	name = name[strings.LastIndexByte(name, '.')+1:]
 	importPath, ok := l.view.importPath(filepath.Dir(file))
 	if !ok || name == "" || file == "" {
@@ -471,7 +486,35 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		text.WriteString("\n")
 	}
-	return Supplement{Text: text.String(), found: true}, nil
+	result := Supplement{Text: text.String()}
+	if unknown {
+		// The file can also only use a name of another module.
+		declared, err := l.declares(ctx, read, file, asked)
+		if err != nil {
+			return Supplement{}, err
+		}
+		if declared {
+			result.found = []string{asked}
+		}
+	}
+	return result, nil
+}
+
+// declares reports whether the files that the build leaves out have what a name
+// means in one of them.
+func (l *LeftOut) declares(ctx context.Context, read Read, file, name string) (bool, error) {
+	var used imports
+	if err := read(ctx, []string{file}, func(_ string, content []byte) { used = importsOf(parse(file, content)) }); err != nil {
+		return false, err
+	}
+	meanings := used.meanings([]string{name})
+	var declared atomic.Bool
+	err := read(ctx, l.paths(), func(candidate string, content []byte) {
+		if slices.ContainsFunc(l.view.places(candidate, content, meanings)[name], func(p place) bool { return p.fit != fitMember && used.mean(name, file, p) }) {
+			declared.Store(true)
+		}
+	})
+	return declared.Load(), err
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or

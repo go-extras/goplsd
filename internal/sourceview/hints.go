@@ -39,6 +39,18 @@ func (o Outcome) emptyFor(query string) bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains("\n"+text, "\n"+query+": No symbols found") })
 }
 
+// roughFor reports whether a search has only found similar names. An empty
+// query stands for the only one of the call.
+func (o Outcome) roughFor(query string) bool {
+	const none = "No symbol contains the query"
+	return slices.ContainsFunc(o.Texts, func(text string) bool {
+		if query == "" {
+			return strings.HasPrefix(text, none)
+		}
+		return strings.Contains("\n"+text, "\n"+query+": "+none)
+	})
+}
+
 // missing reports whether the engine does not know one of the symbols.
 func (o Outcome) missing(name string) bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains(text, "no symbol "+name+" in the workspace") })
@@ -58,9 +70,10 @@ func (o Outcome) unknown() bool {
 	})
 }
 
-// otherModules lists the modules of the checkout that are not in the view.
-func (v *View) otherModules(ctx context.Context) string {
-	modules, _ := workspace.Modules(ctx, cmp.Or(workspace.CheckoutOf(v.Root), v.Root))
+// otherModules lists the modules of the checkout that are not in the view, and
+// says which of them have what the call did not find.
+func (v *View) otherModules(ctx context.Context, wanted missing) string {
+	modules, listed := workspace.Modules(ctx, cmp.Or(workspace.CheckoutOf(v.Root), v.Root))
 	var others, unused, foreign []string
 	for _, directory := range modules {
 		switch {
@@ -77,9 +90,21 @@ func (v *View) otherModules(ctx context.Context) string {
 		foreign = slices.DeleteFunc(slices.Clone(others), func(directory string) bool { return slices.Contains(served, directory) })
 		others = served
 	}
-	return list("The project does not include these modules of the checkout. Set dir to ask about one of them:", others) +
-		list("The go.work file does not use these modules of the checkout, so no answer covers them:", unused) +
-		list("The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:", foreign)
+	all := slices.Concat(others, unused, foreign)
+	if len(all) == 0 {
+		return ""
+	}
+	found := v.lookElsewhere(ctx, all, wanted)
+	found.complete = found.complete && listed
+	if wanted.similar {
+		without := func(directory string) bool { return len(found.notes[directory]) == 0 }
+		others, unused, foreign = slices.DeleteFunc(others, without), slices.DeleteFunc(unused, without), slices.DeleteFunc(foreign, without)
+		wanted = missing{}
+	}
+	return found.list("The project does not include these modules of the checkout. Set dir to ask about one of them:", others) +
+		found.list("The go.work file does not use these modules of the checkout, so no answer covers them:", unused) +
+		found.list("The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:", foreign) +
+		found.rest(wanted)
 }
 
 // hint tells what is wrong with the arguments of a call that failed or found
