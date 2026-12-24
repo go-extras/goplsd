@@ -138,7 +138,9 @@ type connection struct {
 	// Report the first temporary lease cleanup timeout on shutdown.
 	releaseErr error // of a lease that ended in the background
 
-	parts chan struct{} // has an entry for each running part of a query
+	// These have an entry for each running part of a query. Those that can come
+	// from the source files must not wait behind the others during a load.
+	parts, sourceParts chan struct{}
 
 	// The gaps that this client was told about in full, by context.
 	explained map[string]*contract.Incomplete
@@ -181,7 +183,7 @@ func RunWithLookup(ctx context.Context, wire *Transport, router Router, selectio
 		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire,
-		initializationTimeout: initializationTimeout, lookup: lookup, enrolls: lookup != nil, located: make(chan struct{}), parts: make(chan struct{}, parallelParts)}
+		initializationTimeout: initializationTimeout, lookup: lookup, enrolls: lookup != nil, located: make(chan struct{}), parts: make(chan struct{}, parallelParts), sourceParts: make(chan struct{}, parallelParts)}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},

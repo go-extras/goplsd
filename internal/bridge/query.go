@@ -29,7 +29,7 @@ const (
 
 	maxQueries      = 20
 	maxQueryParts   = 40 // calls of the single tools
-	parallelParts   = 4  // of one client
+	parallelParts   = 4  // of one client, and as many from the source files
 	overloadPause   = 50 * time.Millisecond
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
@@ -69,6 +69,7 @@ type queryPart struct {
 	canMiss   string // of a partial answer
 	reason    string // for a partial answer
 	failed    bool
+	loading   bool // It failed because the project is not loaded yet.
 	forget    func()
 }
 
@@ -124,24 +125,7 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		answering, stop = context.WithDeadline(ctx, end.Add(-min(queryMargin, time.Until(end)/4)))
 		defer stop()
 	}
-	// While a project loads, the tools with a partial answer do not wait for
-	// it. If another part has to wait, the complete answers come at the same
-	// time.
-	for _, waits := range []bool{true, false} {
-		var group sync.WaitGroup
-		for i := range parts {
-			if slices.Contains(c.sourceTools(), parts[i].tool) == waits {
-				continue
-			}
-			group.Go(func() {
-				// The service admits only a few calls of one client at a time.
-				c.parts <- struct{}{}
-				defer func() { <-c.parts }()
-				c.answerPart(answering, &parts[i], params.Meta, minimum, short)
-			})
-		}
-		group.Wait()
-	}
+	c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
 	forget := func(sent bool) {
 		for _, part := range parts {
 			if part.forget != nil && !sent {
@@ -166,6 +150,51 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 	return &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: writeParts(parts)}}}, nil
 }
 
+// answerParts answers all parts. While a project loads, the tools with a
+// partial answer do not wait for it. If another part has to wait, the complete
+// answers usually come at the same time, so these tools wait, too. But they
+// begin early enough for a partial answer.
+func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) {
+	// The service admits only a few calls of one client at a time.
+	within := func(slots chan struct{}, part *queryPart) {
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		answer(part)
+	}
+	var all, waiting sync.WaitGroup
+	loaded := make(chan struct{})
+	for i := range parts {
+		part := &parts[i]
+		switch {
+		case part.failed:
+		case part.needsNoProject():
+			all.Go(func() { within(c.sourceParts, part) })
+		case slices.Contains(c.sourceTools(), part.tool):
+			all.Go(func() {
+				early := time.NewTimer(patience(ctx))
+				defer early.Stop()
+				select {
+				case <-loaded:
+				case <-early.C:
+				}
+				within(c.sourceParts, part)
+			})
+		default:
+			waiting.Go(func() { within(c.parts, part) })
+		}
+	}
+	waiting.Wait()
+	close(loaded)
+	all.Wait()
+}
+
+// needsNoProject reports whether the saved files always have the complete
+// answer.
+func (p *queryPart) needsNoProject() bool {
+	data, err := json.Marshal(p.arguments)
+	return err == nil && asksForOutline(&mcp.CallToolParamsRaw{Name: p.tool, Arguments: data})
+}
+
 // answerPart calls one tool. If the project changes just then, it repeats the
 // call once. If other calls of the client are in the way, it waits for them.
 func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.Meta, minimum uint64, short bool) {
@@ -188,9 +217,12 @@ func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.M
 			case <-ctx.Done():
 				timer.Stop()
 			}
-		case !repeated && (failure.Data().Code == contract.CodeStaleGeneration || failure.Data().Code == contract.CodeNotReady):
+		case !repeated && failure.Data().Code == contract.CodeStaleGeneration:
 			repeated, err = true, nil
 		}
+	}
+	if reason, ok := errors.AsType[*contract.Error](err); ok {
+		part.loading = reason.Data().Code == contract.CodeNotReady
 	}
 	failure, err := toolFailure("tools/call", err)
 	if err != nil {
@@ -439,8 +471,14 @@ func writeParts(parts []queryPart) string {
 	}
 	said := make(map[string]bool)
 	bodies := make([]string, len(parts))
+	loading := false
 	for i, part := range parts {
 		var kept []string
+		if part.loading && loading {
+			bodies[i] = "The project is still loading, as above.\n"
+			continue
+		}
+		loading = loading || part.loading
 		if part.canMiss != "" {
 			kept = append(kept, "PARTIAL ANSWER. It can miss "+part.canMiss+".")
 		}

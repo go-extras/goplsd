@@ -177,6 +177,33 @@ func TestQueryDuringALoad(t *testing.T) {
 	})
 }
 
+// If a load takes longer than a call, the agent still learns what the source
+// files tell, also if other parts take all the slots.
+func TestQueryDuringALongLoad(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		router.load = func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		start := time.Now()
+		text := answer(t, client, queryTool, map[string]any{"queries": []map[string]any{
+			{"symbol": "A|B|C|D|E|F", "show": []string{"callers"}}, {"symbol": "G", "show": []string{"source", "references"}}, {"file": "a.go"},
+		}})
+		c.Assert(time.Since(start) < 30*time.Second, qt.IsTrue)
+		c.Assert(text, qt.Contains, "\n# 2. source of G\nPARTIAL ANSWER. It can miss some things.\nfiles go_symbol_source")
+		c.Assert(text, qt.Contains, "\n# 2. references of G (failed)\n")
+		c.Assert(text, qt.Contains, "\n# 3. declarations of a.go\nfiles go_symbol_source")
+		c.Assert(strings.Count(text, "(failed)"), qt.Equals, 7)
+		c.Assert(strings.Count(text, "Repeat the same call, it waits for the project."), qt.Equals, 1)
+	})
+}
+
 // The service refuses a call above its limit, and a project can change during
 // one. An agent would only repeat its call.
 func TestQueryRepeatsARefusedPart(t *testing.T) {
@@ -190,8 +217,9 @@ func TestQueryRepeatsARefusedPart(t *testing.T) {
 	}{
 		{"busy", contract.CodeOverloaded, 3, 4, false},
 		{"busy for long", contract.CodeOverloaded, 1000, maxOverloads + 1, true},
-		{"not ready once", contract.CodeNotReady, 1, 2, false},
-		{"not ready", contract.CodeNotReady, 1000, 2, true},
+		{"changed once", contract.CodeStaleGeneration, 1, 2, false},
+		{"changed again", contract.CodeStaleGeneration, 1000, 4, true}, // A single tool repeats its call, too.
+		{"not ready", contract.CodeNotReady, 1, 1, true},
 		{"another failure", contract.CodeInvalidConfiguration, 1, 1, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
