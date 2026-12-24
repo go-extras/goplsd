@@ -577,7 +577,8 @@ On a `--resilient` connection the Go tools take an absolute path for that:
 
 A new worktree of a registered project needs no registration, wherever it is.
 If the project was registered automatically, the first call with a path in the
-worktree registers this worktree with the same build profiles. For a project
+worktree registers this worktree with the same build profiles. The registration
+ends with the worktree. For a project
 that goplsd does not know, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of

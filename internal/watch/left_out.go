@@ -115,13 +115,41 @@ func gitMarker(directory *os.Root) (present bool, common string, _ error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, "", err
 		}
-		if target, ok := strings.CutPrefix(string(data), "gitdir:"); ok {
-			if registry := slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target))); slashpath.Base(registry) == "worktrees" {
-				common = slashpath.Dir(registry)
-			}
+		if target := worktreeTarget(data); target != "" {
+			common = slashpath.Dir(slashpath.Dir(target))
 		}
 	}
 	return true, common, nil
+}
+
+// worktreeTarget returns the directory that Git keeps for a linked worktree,
+// from the .git file of the worktree. The result is "" for other checkouts.
+func worktreeTarget(marker []byte) string {
+	target, ok := strings.CutPrefix(string(marker), "gitdir:")
+	target = filepath.ToSlash(strings.TrimSpace(target))
+	if !ok || slashpath.Base(slashpath.Dir(target)) != "worktrees" {
+		return ""
+	}
+	return target
+}
+
+// WorktreeGitDirectory returns the directory that the repository keeps for a
+// linked worktree. Git removes it with the worktree. The result is "" if path
+// is not the root of a linked worktree.
+func WorktreeGitDirectory(path string) (string, error) {
+	linked, err := LinkedWorktree(path)
+	if err != nil || !linked {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(path, ".git")) // #nosec G304 -- LinkedWorktree checked the file.
+	if err != nil {
+		return "", err
+	}
+	target := filepath.FromSlash(worktreeTarget(data))
+	if target != "" && !filepath.IsAbs(target) {
+		target = filepath.Join(path, target)
+	}
+	return target, nil
 }
 
 // LinkedWorktree reports whether path is the root directory of a linked

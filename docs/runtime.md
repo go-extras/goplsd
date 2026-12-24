@@ -87,7 +87,11 @@ one directory without Git discovery. If a tool call names a path in another
 worktree of its repository, goplsd registers that worktree separately, also with
 `none`. Branches with identical module paths stay
 independent. Missing or temporarily unmounted registrations remain in the
-registry. Refreshing discovery never creates, moves, repairs or prunes a worktree.
+registry, with one exception: a worktree that goplsd registered on its own, for
+a session, an editor or a tool call, disappears from the list within a minute
+after the worktree is deleted. It stays if the repository is not available, if
+the worktree has a `git worktree lock`, or if somebody changed its settings.
+Refreshing discovery never creates, moves, repairs or prunes a worktree.
 
 ```sh
 ./bin/goplsd project get --id PROJECT_ID --json

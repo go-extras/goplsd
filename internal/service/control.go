@@ -134,6 +134,9 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
 		}
 		p, err := s.registry.Add(ctx, *request.Config)
+		if err == nil && ownRegistration(*request.Config) {
+			s.noteWorktree(ctx, p)
+		}
 		return p.Redacted(), err
 	case "project.list":
 		projects, err := s.registry.List(ctx)

@@ -263,7 +263,14 @@ func (s *Service) serveConnections(parent context.Context, listener net.Listener
 			<-stopped
 		}
 	}()
-	s.workers.Go(func() { forgetPeriodically(ctx, forgetInterval, s.forgetRemovedRoots) })
+	s.workers.Go(func() {
+		forgetPeriodically(ctx, forgetInterval, func() {
+			s.forgetRemovedRoots()
+			if err := s.forgetWorktrees(ctx); err != nil && ctx.Err() == nil {
+				s.config.Logger.Warn("registrations of deleted worktrees remain", "error", err)
+			}
+		})
+	})
 	if s.embedded {
 		s.workers.Go(func() {
 			reclaimIdleMemory(ctx, func() (idleGeneration, bool) { return s.idleGeneration(time.Now()) }, func() {
