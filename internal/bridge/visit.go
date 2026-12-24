@@ -224,8 +224,8 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 			return visitKey{}, nil
 		}
 		if dir && workspace.ModuleOf(path) == "" {
-			if modules := c.modulesInstead(ctx, own, path, err); len(modules) != 0 {
-				err = contract.NewNoModuleError(modules)
+			if modules, unchecked := c.modulesInstead(ctx, own, path, err); len(modules) != 0 {
+				err = contract.NewNoModuleError(modules, unchecked)
 			}
 		}
 		return visitKey{}, err
@@ -253,16 +253,16 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 
 // modulesInstead returns the modules that a call can select after it named a
 // directory without one. Any other failure needs its own reason.
-func (c *connection) modulesInstead(ctx context.Context, own Selection, path string, err error) []string {
+func (c *connection) modulesInstead(ctx context.Context, own Selection, path string, err error) (modules []string, unchecked int) {
 	failure, ok := errors.AsType[*contract.Error](err)
 	if !ok {
-		return nil
+		return nil, 0
 	}
 	code := failure.Data().Code
 	if code != contract.CodeUnknownContext && code != contract.CodeAmbiguousContext && code != contract.CodeUnavailableRoot {
-		return nil
+		return nil, 0
 	}
-	modules, _ := workspace.Modules(ctx, path)
+	modules, _ = workspace.Modules(ctx, path)
 	if len(modules) == 0 {
 		modules = modulesAround(ctx, path)
 	}
@@ -352,10 +352,12 @@ func modulesAround(ctx context.Context, directory string) []string {
 	return modules
 }
 
-// served returns those of the first modules that a call can select with dir. An
-// agent would only get another error for the rest.
-func (c *connection) served(ctx context.Context, own Selection, modules []string) []string {
-	modules = modules[:min(len(modules), maxListedModules)]
+// served returns those of the first modules that a call can select with dir,
+// and the number of the modules after them. An agent would only get another
+// error for a module that it leaves out.
+func (c *connection) served(ctx context.Context, own Selection, modules []string) (served []string, unchecked int) {
+	unchecked = max(0, len(modules)-maxListedModules)
+	modules = modules[:len(modules)-unchecked]
 	known := make([]bool, len(modules))
 	var checks sync.WaitGroup
 	for i, module := range modules {
@@ -365,13 +367,12 @@ func (c *connection) served(ctx context.Context, own Selection, modules []string
 		})
 	}
 	checks.Wait()
-	var served []string
 	for i, module := range modules {
 		if known[i] {
 			served = append(served, module)
 		}
 	}
-	return served
+	return served, unchecked
 }
 
 // moduleOf returns the innermost directory around a path that begins a module

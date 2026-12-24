@@ -330,6 +330,29 @@ func (r *moduleRouter) Choices(ctx context.Context, path string) ([]Choice, erro
 	return choices, err
 }
 
+func TestLongListOfModulesTellsItsRest(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(base, ".git"), 0o700), qt.IsNil)
+	var modules strings.Builder
+	for i := range 12 {
+		module := filepath.Join(base, fmt.Sprintf("m%02d", i))
+		c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(module, "go.mod"), nil, 0o600), qt.IsNil)
+		if i < 10 {
+			modules.WriteString("\n\t" + module)
+		}
+	}
+	modules.WriteString("\n\t... and 2 more, not checked")
+	client, closeClient := resilientClientOf(t, &moduleRouter{newCheckoutRouter(base)}, Selection{CWD: base})
+	defer closeClient()
+	for _, arguments := range []map[string]any{{"query": "x"}, {"query": "x", "dir": base}} {
+		_, list, _ := strings.Cut(answer(t, client, "go_search", arguments), ":")
+		c.Check(list, qt.Equals, modules.String())
+	}
+}
+
 func TestContextsNameModulesBelowARoot(t *testing.T) {
 	c := qt.New(t)
 	base, err := project.CanonicalPath(t.TempDir())

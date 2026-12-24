@@ -127,7 +127,12 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 		single, _ := testService(t)
 		added := single.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: filepath.Join(repository, "a"), Discovery: "git"}})
 		c.Assert(added.Error, qt.IsNil)
-		c.Check(single.served(ctx, []string{in("b"), in("c")}), qt.DeepEquals, []string{in("b"), in("c")})
+		// A go.work file alone does not make a directory of its own.
+		c.Assert(os.MkdirAll(in("work"), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(in("work"), "go.work"), []byte("go 1.26.11\n\nuse ../c\n"), 0o600), qt.IsNil)
+		c.Check(single.served(ctx, []string{in("b"), in("c"), in("work")}), qt.DeepEquals, []string{in("b"), in("c")})
+		_, err := single.Choices(ctx, in("work"))
+		c.Assert(failureData(err).Code, qt.Equals, contract.CodeUnknownContext)
 		choices, err := single.Choices(ctx, in("c"))
 		c.Assert(err, qt.IsNil)
 		c.Check(choices[0].Root, qt.Equals, in("c"))

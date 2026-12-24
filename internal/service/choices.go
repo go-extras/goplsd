@@ -176,10 +176,6 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	for !isDirectory(directory) && directory != filepath.Dir(directory) {
 		directory = filepath.Dir(directory)
 	}
-	module := directory
-	for !isFile(filepath.Join(module, "go.mod")) && module != filepath.Dir(module) {
-		module = filepath.Dir(module)
-	}
 	owner, checkout, root, err := owner(ctx, projects, directory, s.resolver.DiscoverContaining)
 	if err != nil {
 		return nil, err
@@ -187,8 +183,8 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	if owner == nil {
 		return nil, contract.NewContextPathError(true)
 	}
-	inModule := workspace.Contains(checkout.Root, module)
-	if !workspace.Contains(root, directory) && !inModule {
+	module := moduleAround(checkout, directory)
+	if module == "" && !workspace.Contains(root, directory) {
 		return nil, contract.NewContextPathError(true)
 	}
 	var targets []choiceTarget
@@ -196,7 +192,7 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 		target := choiceTarget{*owner, root, profile}
 		// The project directory serves its own module and those of its go.work.
 		// Another module of the repository needs a context of its own.
-		if module != root && inModule {
+		if module != root && module != "" {
 			resolved, err := s.resolver.Resolve(ctx, *owner, root, profile, s.identity())
 			if err != nil || !slices.ContainsFunc(resolved.Modules, func(used workspace.Module) bool { return used.Directory == module }) {
 				target.root = module
@@ -205,6 +201,22 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 		targets = append(targets, target)
 	}
 	return targets, nil
+}
+
+// moduleAround returns the innermost directory of a checkout around another one
+// that has a go.mod file, or "" if there is none.
+func moduleAround(checkout *workspace.Checkout, directory string) string {
+	for workspace.Contains(checkout.Root, directory) {
+		if isFile(filepath.Join(directory, "go.mod")) {
+			return directory
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			break
+		}
+		directory = parent
+	}
+	return ""
 }
 
 // containing finds the checkouts of a project around a directory.

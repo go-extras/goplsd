@@ -402,7 +402,7 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	case stateDegraded:
 		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
 	default:
-		return nil, contract.NewWorkspaceInactive(nil)
+		return nil, contract.NewWorkspaceInactive(nil, 0)
 	}
 }
 

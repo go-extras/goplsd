@@ -190,28 +190,28 @@ func (f Failure) blockedDirectory() (string, accessText, bool) {
 }
 
 // NewWorkspaceInactive answers a Go tool call of a connection without a
-// default project. modules are the Go modules of the checkout around it.
-func NewWorkspaceInactive(modules []string) *Error {
+// default project. modules are the Go modules of the checkout around it, and
+// unchecked counts those that the caller did not look at.
+func NewWorkspaceInactive(modules []string, unchecked int) *Error {
 	err := NewError(CodeUnavailableRoot, Identity{}, nil)
 	err.failure.Message = "This session did not start in a Go project. Give the absolute path of a file, or set dir to a directory of a registered project. goplsd_contexts lists the projects."
 	if len(modules) != 0 {
-		err.failure.Message = "This session did not start in a Go module, but its checkout has some. Set dir to one of them, or give the absolute path of a file:" + moduleList(modules)
+		err.failure.Message = "This session did not start in a Go module, but its checkout has some. Set dir to one of them, or give the absolute path of a file:" + moduleList(modules, unchecked)
 	}
 	return err
 }
 
 // NewNoModuleError refuses a directory outside the Go modules of its checkout.
-func NewNoModuleError(modules []string) *Error {
+func NewNoModuleError(modules []string, unchecked int) *Error {
 	err := NewError(CodeUnavailableRoot, Identity{}, nil)
-	err.failure.Message = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:" + moduleList(modules)
+	err.failure.Message = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:" + moduleList(modules, unchecked)
 	return err
 }
 
-func moduleList(modules []string) string {
-	const limit = 10
-	text := "\n\t" + strings.Join(modules[:min(len(modules), limit)], "\n\t")
-	if len(modules) > limit {
-		text += fmt.Sprintf("\n\t... and %d more", len(modules)-limit)
+func moduleList(modules []string, unchecked int) string {
+	text := "\n\t" + strings.Join(modules, "\n\t")
+	if unchecked > 0 {
+		text += fmt.Sprintf("\n\t... and %d more, not checked", unchecked)
 	}
 	return text
 }
