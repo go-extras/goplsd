@@ -210,6 +210,26 @@ func TestFileChoosesTheModule(t *testing.T) {
 			c.Check(text, qt.Equals, test.want)
 		})
 	}
+
+	// The code of another build does not hide the module that the file means.
+	for _, test := range []struct{ name, file, symbols, want string }{
+		{name: "another import", file: "app.go", symbols: `"store.New"`, want: b + inB},
+		{name: "another import and an absent name", file: "app.go", symbols: `"store.New","Absent"`, want: b + inB + a + "Not found in their source files either: Absent.\n"},
+		{name: "its import", file: "own.go", symbols: `"store.New"`},
+		{name: "no module has it", file: "app.go", symbols: `"store.DB"`},
+		{name: "a name that the engine knows", file: "own.go", symbols: `"store.New","Known"`},
+	} {
+		t.Run("only another build: "+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := files.Supplement(t.Context(), tree.read, "go_symbol_source", json.RawMessage(`{"symbols":[`+test.symbols+`],"file":"`+test.file+`"}`),
+				sourceview.Outcome{Failed: true, Texts: []string{"no symbol store.New in the workspace\nno symbol store.DB in the workspace\nno symbol Absent in the workspace"}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Partial, qt.IsNotNil)
+			c.Check(got.Partial.Text, qt.Contains, "store/store_windows.go:")
+			_, text, _ := strings.Cut(got.Partial.Text, "Set dir to ask about one of them:\n")
+			c.Check(text, qt.Equals, test.want)
+		})
+	}
 }
 
 func TestSearchInOtherModulesKeepsItsLimits(t *testing.T) {

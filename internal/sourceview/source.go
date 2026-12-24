@@ -496,15 +496,18 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}
 	out := newSourceText(l.view)
 	var variants strings.Builder
-	var absent, answered []string
+	var absent, unrelated, answered []string
 	for _, name := range names {
-		if slices.ContainsFunc(found[name], func(p place) bool { return used.mean(name, params.File, p) }) {
+		switch {
+		case slices.ContainsFunc(found[name], func(p place) bool { return used.mean(name, params.File, p) }):
 			answered = append(answered, name)
+		case !outcome.missing(name):
+		case len(found[name]) == 0:
+			absent = append(absent, name)
+		default:
+			unrelated = append(unrelated, name)
 		}
 		if len(found[name]) == 0 {
-			if outcome.missing(name) {
-				absent = append(absent, name)
-			}
 			continue
 		}
 		meant, _ := best(found[name], params.File, used.paths)
@@ -525,7 +528,10 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}
 	if outcome.Failed && out.text.Len() != 0 {
 		if len(absent) != 0 {
-			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(absent, ", ")) + l.view.otherModules(ctx, l.view.withImports(ctx, missing{names: absent}, params))
+			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(absent, ", "))
+		}
+		if wanted := (missing{names: slices.Concat(absent, unrelated), similar: len(absent) == 0}); len(wanted.names) != 0 {
+			text += l.view.otherModules(ctx, l.view.withImports(ctx, wanted, params))
 		}
 		return Supplement{Partial: &Answer{Text: text, CanMiss: "the other symbols of the call"}}, nil
 	}
