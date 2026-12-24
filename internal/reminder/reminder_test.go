@@ -1,0 +1,268 @@
+package reminder_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/reminder"
+)
+
+const leaseFile = `package lease
+
+import "sync"
+
+type Lease struct {
+	mu sync.Mutex
+}
+
+// Release ends the lease.
+func (l *Lease) Release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+}
+
+type Pool[T any] struct{ items []T }
+
+func (p *Pool[T]) Take() (item T) {
+	return item
+}
+
+func one() {}
+func two() {}
+func three() {}
+`
+
+// project has two modules and a directory without one.
+func project(c *qt.C) string {
+	dir := c.TempDir()
+	for name, content := range map[string]string{
+		"app/go.mod":           "module example.com/app\n",
+		"app/lease/lease.go":   leaseFile,
+		"app/lease/broken.go":  "package lease\n\nfunc Half() {\n",
+		"other/go.mod":         "module example.com/other\n",
+		"other/other.go":       "package other\n",
+		"scripts/generated.go": "package scripts\n",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(file), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(file, []byte(content), 0o600), qt.IsNil)
+	}
+	return dir
+}
+
+type toolInput map[string]string
+
+func run(c *qt.C, marks, session, cwd, tool string, input toolInput, now time.Time) string {
+	data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": tool, "tool_input": input})
+	c.Assert(err, qt.IsNil)
+	var out strings.Builder
+	c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, marks, now), qt.IsNil)
+	if out.Len() == 0 {
+		return ""
+	}
+	var answer struct {
+		Output map[string]string `json:"hookSpecificOutput"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(out.String()))
+	decoder.DisallowUnknownFields()
+	c.Assert(decoder.Decode(&answer), qt.IsNil)
+	c.Assert(answer.Output, qt.HasLen, 2) // in particular no permissionDecision
+	c.Assert(answer.Output["hookEventName"], qt.Equals, "PreToolUse")
+	text, found := strings.CutPrefix(answer.Output["additionalContext"], "goplsd can answer this without a text search: ")
+	c.Assert(found, qt.IsTrue)
+	text, found = strings.CutSuffix(text, ". It knows types, scopes and build tags.")
+	c.Assert(found, qt.IsTrue)
+	return text
+}
+
+func TestShellCommands(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir := project(c)
+	app := filepath.Join(dir, "app")
+	quoted := func(name string) string {
+		data, err := json.Marshal(filepath.Join(dir, filepath.FromSlash(name)))
+		c.Assert(err, qt.IsNil)
+		return string(data)
+	}
+	const (
+		source  = "go_symbol_source "
+		uses    = "go_symbol_references "
+		release = source + `{"symbols":["Lease.Release"]}`
+	)
+	tests := []struct{ name, command, want string }{
+		{"method", `grep -rn "func (l \*Lease) Release" --include='*.go' . -A20`, release},
+		{"method with an extended pattern", `grep -rnE 'func \(l \*?Lease\) Release\(' lease/`, release},
+		{"method with escapes", `rg -n 'func \(l \*Lease\) Release\(' -A 20`, release},
+		{"method of any type", `grep -rn 'func (.*) Release(' .`, source + `{"symbols":["Release"]}`},
+		{"end of the receiver", `grep -rn ') Release(' --include=*.go .`, source + `{"symbols":["Release"]}`},
+		{"method of a generic type", `grep -n 'func (p \*Pool\[T\]) Take' lease/lease.go`, source + `{"symbols":["Pool.Take"],"file":` + quoted("app/lease/lease.go") + `}`},
+		{"function in all files", `grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"function of Go or Swift", `grep -rn "func open" --include=*.swift .`, ""},
+		{"several declarations", `git grep -n 'type Lease struct\|^func NewLease(' -- '*.go'`, source + `{"symbols":["Lease","NewLease"]}`},
+		{"type without Go files", `grep -rn 'type Lease' .`, ""},
+		{"type of another language", `rg -t ts '^type Lease\b'`, ""},
+		{"function of another language", `rg -t swift 'func newLease'`, ""},
+		{"without some files", `rg 'func NewLease' -g '!*.md'`, source + `{"symbols":["NewLease"]}`},
+		{"type in Go files", `rg -t go '^type Lease\b'`, source + `{"symbols":["Lease"]}`},
+		{"constant", `grep -rn 'const maxLeases = ' --include='*.go' .`, source + `{"symbols":["maxLeases"]}`},
+		{"declarations of a file", `grep -n '^func ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"declarations of a file with errors", `grep -n '^func ' lease/lease.go 2>/dev/null`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"declarations of several kinds", `grep -nE '^(func|type|var) ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"declarations of several kinds with a basic pattern", `grep -n '^\(func\|type\) ' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
+		{"declarations and a use", `grep -n '^func \|NewLease(' lease/lease.go`, ""},
+		{"declarations of all files", `grep -rn '^func ' --include='*.go' .`, ""},
+		{"one of two names", `grep -rnE 'func (New|Open)Lease' .`, ""},
+		{"prefix of names", `grep -n '^func with[A-Z]*(' lease/lease.go`, ""},
+		{"uses", `grep -rn "NewLease(" --include="*.go" . | grep -v _test`, uses + `{"symbol":"NewLease"}`},
+		{"uses of several names", `grep -rnwE '\bNewLease\b|Lease\.Release\(|NewLease' --include=*.go internal cmd`, uses + `{"symbol":"NewLease|Lease.Release"}`},
+		{"uses and a declaration", `grep -rn 'func NewLease\|newPool(' --include=*.go .`, uses + `{"symbol":"NewLease|newPool"}`},
+		{"several patterns", `grep -rn -e NewLease -e newPool --include=*.go .`, uses + `{"symbol":"NewLease|newPool"}`},
+		{"eleven names", `grep -rnE 'aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen|aEleven' --include=*.go .`, uses + `{"symbol":"aOne|aTwo|aThree|aFour|aFive|aSix|aSeven|aEight|aNine|aTen"}`},
+		{"uses in one file", `grep -n "NewLease(" lease/lease.go`, ""},
+		{"uses in unknown files", `grep -rn "NewLease(" .`, ""},
+		{"text", `grep -rn "lease expired" --include=*.go .`, ""},
+		{"short name", `grep -rn "New(" --include=*.go .`, ""},
+		{"name of another style", `grep -rn "Max_leases" --include=*.go .`, ""},
+		{"word", `grep -rn "lease" --include=*.go .`, ""},
+		{"constant of another language", `grep -rn "MAX_LEASES" --include=*.go .`, ""},
+		{"name and text", `grep -rnE "NewLease|lease expired" --include=*.go .`, ""},
+		{"inverted", `grep -v "NewLease" lease/lease.go`, ""},
+		{"inverted in Go files", `grep -rnv NewLease --include=*.go .`, ""},
+		{"fixed text", `grep -rnF 'func NewLease(' --include=*.go .`, source + `{"symbols":["NewLease"]}`},
+		{"fixed text with an operator", `fgrep -rn 'NewLease|newPool' --include=*.go .`, ""},
+		{"other files", `grep -rn "func NewLease" docs/*.md`, ""},
+		{"Go and other files", `grep -rn "func NewLease" README.md lease/lease.go`, source + `{"symbols":["NewLease"]}`},
+		{"filter", `go test ./... 2>&1 | grep "func NewLease"`, ""},
+		{"after a pipe and another command", `ls | wc -l; grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"]}`},
+		{"with a filter", `grep -rn "func NewLease" . 2>/dev/null | head -5`, source + `{"symbols":["NewLease"]}`},
+		{"variable as the pattern", `grep -rn "func $name(" --include=*.go .`, ""},
+		{"variable as the directory", `grep -rn "func NewLease" $dir`, ""},
+		{"in a loop", "for d in a b; do\n  grep -rn 'func NewLease' .\ndone", source + `{"symbols":["NewLease"]}`},
+		{"with an assignment", `LC_ALL=C grep -rn 'func NewLease' .`, source + `{"symbols":["NewLease"]}`},
+		{"in a comment", "true # first; grep -rn 'func NewLease' .", ""},
+		{"after a comment", "true # first\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"in a document", "cat > notes <<'EOF'\ngrep -rn 'func NewLease' .\nEOF", ""},
+		{"after a document", "cat > notes <<EOF\ntext\nEOF\ngrep -rn 'func NewLease' .", source + `{"symbols":["NewLease"]}`},
+		{"in a text", `echo "grep -rn 'func NewLease' ."`, ""},
+		{"in another module", `cd ../other && grep -rn "func NewLease" .`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"in another module by path", `grep -rn "func NewLease" ` + filepath.ToSlash(filepath.Join(dir, "other")), source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"with git in another module", `git -C ../other grep -n "func NewLease"`, source + `{"symbols":["NewLease"],"dir":` + quoted("other") + `}`},
+		{"in an unknown directory", `cd "$dir" && grep -rn "func NewLease" .`, ""},
+		{"outside a module", `cd ../scripts && grep -rn "func NewLease" .`, ""},
+		{"lines of a method", `sed -n '10,13p' lease/lease.go`, source + `{"symbols":["Lease.Release"],"file":` + quoted("app/lease/lease.go") + `}`},
+		{"lines of a generic method", `sed -n 17,19p lease/lease.go`, source + `{"symbols":["Pool.Take"],"file":` + quoted("app/lease/lease.go") + `}`},
+		{"lines of many declarations", `sed -n '15,30p' lease/lease.go`, ""},
+		{"first lines", `sed -n '1,13p' lease/lease.go`, ""},
+		{"lines without a declaration", `sed -n '2,4p' lease/lease.go`, ""},
+		{"lines of a broken file", `sed -n '3,4p' lease/broken.go`, source + `{"symbols":["Half"],"file":` + quoted("app/lease/broken.go") + `}`},
+		{"lines of a missing file", `sed -n '3,4p' lease/absent.go`, ""},
+		{"edit", `sed -i '' 's/a/b/' lease/lease.go`, ""},
+		{"other command", `go build ./...`, ""},
+		{"nothing", ``, ""},
+		{"open quote", `grep -rn "func NewLease`, source + `{"symbols":["NewLease"]}`},
+		{"only a program", `grep`, ""},
+		{"first look-up of a line", `grep -rn "lease expired" .; grep -rn "func NewLease" .; grep -rn "func newPool" .`, source + `{"symbols":["NewLease"]}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			c.Assert(run(c, c.TempDir(), "session", app, "Bash", toolInput{"command": test.command}, time.Now()), qt.Equals, test.want)
+		})
+	}
+}
+
+func TestSearchTool(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app := filepath.Join(project(c), "app")
+	for _, test := range []struct {
+		name  string
+		input toolInput
+		want  string
+	}{
+		{"declaration", toolInput{"pattern": `func \(l \*Lease\) Release`}, `go_symbol_source {"symbols":["Lease.Release"]}`},
+		{"uses", toolInput{"pattern": `NewLease\(`, "glob": "**/*.go"}, `go_symbol_references {"symbol":"NewLease"}`},
+		{"uses by type", toolInput{"pattern": `NewLease`, "type": "go", "path": app}, `go_symbol_references {"symbol":"NewLease"}`},
+		{"other files", toolInput{"pattern": `func NewLease`, "glob": "*.md"}, ""},
+		{"text", toolInput{"pattern": `lease expired`, "type": "go"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			c.Assert(run(c, c.TempDir(), "session", app, "Grep", test.input, time.Now()), qt.Equals, test.want)
+		})
+	}
+	c.Assert(run(c, c.TempDir(), "session", app, "Read", toolInput{"command": "grep -rn 'func NewLease' ."}, time.Now()), qt.Equals, "")
+}
+
+func TestPauseBetweenReminders(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app := filepath.Join(project(c), "app")
+	marks := filepath.Join(c.TempDir(), "cache", "reminders")
+	now := time.Now()
+	search := func(session, command string, after time.Duration) bool {
+		return run(c, marks, session, app, "Bash", toolInput{"command": command}, now.Add(after)) != ""
+	}
+	const lookup = "grep -rn 'func NewLease' ."
+	c.Assert(search("one", "go build ./...", 0), qt.IsFalse)
+	c.Assert(search("one", lookup, 0), qt.IsTrue) // The command before does not count.
+	c.Assert(search("one", lookup, 9*time.Minute), qt.IsFalse)
+	c.Assert(search("two", lookup, 9*time.Minute), qt.IsTrue)
+	c.Assert(search("one", lookup, 11*time.Minute), qt.IsTrue)
+	c.Assert(search("one", lookup, 20*time.Minute), qt.IsFalse)
+
+	entries, err := os.ReadDir(marks)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 2)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		c.Assert(err, qt.IsNil)
+		c.Assert(info.Size(), qt.Equals, int64(0))
+	}
+	// Other sessions of the last day stay.
+	c.Assert(search("three", lookup, 24*time.Hour+10*time.Minute), qt.IsTrue)
+	entries, err = os.ReadDir(marks)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 2)
+}
+
+func TestInput(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app, err := json.Marshal(filepath.Join(project(c), "app"))
+	c.Assert(err, qt.IsNil)
+	call := func(event, agent string) string {
+		return `{"hook_event_name":"` + event + `","agent_id":"` + agent + `","cwd":` + string(app) + `,"tool_name":"Bash","tool_input":{"command":"grep -rn 'func NewLease' ."}}`
+	}
+	marks := c.TempDir()
+	for _, test := range []struct {
+		name, input, fails string
+		answers            bool
+	}{
+		{name: "call", input: call("PreToolUse", ""), answers: true},
+		{name: "same agent", input: call("PreToolUse", "")},
+		{name: "subagent", input: call("PreToolUse", "a1"), answers: true},
+		{name: "other event", input: call("PostToolUse", "a2")},
+		{name: "no directory", input: `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"grep -rn 'func NewLease' ."}}`},
+		{name: "empty", input: "", fails: "the input is not a tool call: .*"},
+		{name: "too long", input: strings.Repeat(" ", 1<<20) + call("PreToolUse", "a3")},
+	} {
+		var out strings.Builder
+		err := reminder.Run(c.Context(), strings.NewReader(test.input), &out, marks, time.Now())
+		if test.fails != "" {
+			c.Assert(err, qt.ErrorMatches, test.fails, qt.Commentf(test.name))
+		} else {
+			c.Assert(err, qt.IsNil, qt.Commentf(test.name))
+		}
+		c.Assert(out.Len() != 0, qt.Equals, test.answers, qt.Commentf(test.name))
+	}
+}

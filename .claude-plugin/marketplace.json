@@ -12,6 +12,11 @@
       "name": "goplsd-lsp",
       "source": "./integrations/claude-code/goplsd-lsp",
       "description": "Go errors after each edit, in every worktree of the repository"
+    },
+    {
+      "name": "goplsd-reminder",
+      "source": "./integrations/claude-code/goplsd-reminder",
+      "description": "Reminds the agent of the goplsd call when it searches Go code with grep or sed"
     }
   ]
 }

@@ -154,6 +154,26 @@ If a project cannot be checked, the edited file shows one warning with the
 reason. A missing warning means that the project is checked. The plugin works
 next to the MCP server and does not replace it.
 
+#### A reminder during long sessions
+
+An agent reads the instructions of the MCP server at the start. After some
+hours of work it often searches Go code with `grep` and `sed` again. The plugin
+`goplsd-reminder` looks at each shell command before it runs. If the command
+searches a Go declaration or the uses of a name, the agent also gets one line
+with the goplsd call for it, such as
+`go_symbol_source {"symbols":["Lease.Release"]}`.
+
+```sh
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd-reminder@goplsd
+```
+
+The plugin runs `goplsd remind` from `PATH`. It does not change, block or
+approve a command, and the command runs also if the reminder fails. A session
+gets at most one reminder in 10 minutes. The commands are not stored and not
+sent anywhere. The cache directory of goplsd only has an empty file for each
+session, named by a hash, and removes it after a day.
+
 ### Clients with mcpServers
 
 Merge the `gopls` entry into the existing `mcpServers` object. Choose the

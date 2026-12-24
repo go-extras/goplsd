@@ -1,0 +1,17 @@
+{
+  "description": "Adds the goplsd call for a search in Go files. It never blocks a command.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "goplsd remind 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
