@@ -425,9 +425,10 @@ gets shorter answers than other connections:
   each. If there are more than 100, some files have only line numbers.
 - `go_file_context` names what the file uses from the standard library, without
   the declarations.
-- `go_package_api` shows only what other packages can use. It leaves out imports
-  that the declarations do not need, unexported fields of structs, and files
-  that export nothing and have no package comment.
+- `go_package_api` shows what other packages can use. It leaves out imports that
+  the declarations do not need, unexported fields of structs, and files that
+  export nothing and have no package comment. A field that shares a line with
+  other code stays.
 - `go_package_api` and `go_file_context` shorten declarations if they exceed
   16 KB together. They then have only the first sentence of each comment. If more
   than 48 KB remain, they have one line for each declaration, up to 64 KB.

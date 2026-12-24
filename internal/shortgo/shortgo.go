@@ -36,12 +36,9 @@ const (
 // parse stay as they are, unless the answer exceeds its limit.
 func Texts(parts []string) (short []string, note string) {
 	size := total(parts)
-	complete := parts
-	parts = each(parts, api)
+	parts = slices.Clone(parts)
 	for i, part := range parts {
-		if strings.Contains(complete[i], fenceStart) && !strings.Contains(part, fenceStart) {
-			parts[i] += "It exports no names.\n"
-		}
+		parts[i] = exported(part)
 	}
 	if total(parts) <= small {
 		return parts, ""
@@ -70,31 +67,47 @@ func total(parts []string) (size int) {
 	return size
 }
 
-// each applies a function to every code block. If nothing remains of the block,
-// the line that introduces it disappears, too.
+// each applies a function to every code block.
 func each(parts []string, shorten func(code) string) []string {
 	result := make([]string, len(parts))
 	for i, part := range parts {
 		var text strings.Builder
-		for {
-			before, rest, ok := strings.Cut(part, fenceStart)
-			if !ok {
-				text.WriteString(before)
-				break
-			}
-			block, after := cutBlock(rest)
-			short := parsed(block, shorten)
-			if short == "" && block != "" {
-				text.WriteString(before[:strings.LastIndexByte(strings.TrimSuffix(before, "\n"), '\n')+1])
-				part = strings.TrimPrefix(after, "\n")
-				continue
-			}
-			text.WriteString(before + fenceStart + short + fenceEnd)
-			part = after
+		for _, p := range pieces(part) {
+			short, _ := parsed(p.block, shorten)
+			text.WriteString(p.before + p.with(short))
 		}
 		result[i] = text.String()
 	}
 	return result
+}
+
+// A piece is a code block with the text before it. The last one of a text has
+// no block.
+type piece struct {
+	before string
+	block  string // the code
+	raw    string // the code with its fences, as it was
+}
+
+// with returns the piece without the text before it, but with other code.
+func (p piece) with(block string) string {
+	if block == p.block {
+		return p.raw
+	}
+	return fenceStart + block + fenceEnd
+}
+
+func pieces(part string) []piece {
+	var result []piece
+	for {
+		before, rest, ok := strings.Cut(part, fenceStart)
+		if !ok {
+			return append(result, piece{before: before})
+		}
+		block, after := cutBlock(rest)
+		result = append(result, piece{before, block, fenceStart + rest[:len(rest)-len(after)]})
+		part = after
+	}
 }
 
 // cutBlock finds the end of a code block. A fence in a comment does not stand
@@ -116,7 +129,8 @@ type code struct {
 	list   bool // The declarations have no package clause of their own.
 }
 
-func parsed(block string, shorten func(code) string) string {
+// parsed shortens a block. A block that is not Go stays, and ok is false.
+func parsed(block string, shorten func(code) string) (short string, ok bool) {
 	set := token.NewFileSet()
 	// A list of declarations has no package clause.
 	source, added := block, false
@@ -124,14 +138,14 @@ func parsed(block string, shorten func(code) string) string {
 	if err != nil {
 		source, added = clause+block, true
 		if file, err = parser.ParseFile(set, "", source, parser.ParseComments|parser.SkipObjectResolution); err != nil {
-			return block
+			return block, false
 		}
 	}
-	short := shorten(code{set, file, source, added})
+	short = shorten(code{set, file, source, added})
 	if added {
 		short = strings.TrimPrefix(short, clause)
 	}
-	return strings.TrimLeft(short, "\n")
+	return strings.TrimLeft(short, "\n"), true
 }
 
 // shorterComments keeps the first sentence of the comments that document
@@ -288,14 +302,12 @@ func cut(parts []string) (short, left []string) {
 	room := maximum
 	for _, part := range parts {
 		var text strings.Builder
-		for {
-			before, rest, ok := strings.Cut(part, fenceStart)
-			if !ok {
+		for _, p := range pieces(part) {
+			before, block := p.before, p.block
+			if p.raw == "" {
 				text.WriteString(before)
 				break
 			}
-			block, after := cutBlock(rest)
-			part = after
 			lines := strings.Split(strings.TrimRight(before, "\n"), "\n")
 			name := strings.TrimSuffix(lines[len(lines)-1], ":")
 			if len(block) > room {
@@ -308,7 +320,7 @@ func cut(parts []string) (short, left []string) {
 				left = append(left, "the rest of "+name)
 				block = block[:kept]
 			}
-			text.WriteString(before + fenceStart + block + fenceEnd)
+			text.WriteString(before + p.with(block))
 			room = max(0, room-len(before)-len(block))
 		}
 		short = append(short, text.String())
