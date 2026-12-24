@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/manager"
@@ -82,11 +81,15 @@ func flagHelp(operation string, flags *flag.FlagSet) string {
 		value := f.DefValue
 		if operation == "serve" {
 			// parse raises these limits after it has read the flags.
+			raised := 0
 			switch name {
 			case "max-contexts":
-				value = strconv.Itoa(manager.SharedOptions().MaxContexts)
+				raised = manager.SharedOptions().MaxContexts
 			case "max-initializing":
-				value = strconv.Itoa(manager.SharedOptions().MaxInitializations)
+				raised = manager.SharedOptions().MaxInitializations
+			}
+			if raised != 0 {
+				value = fmt.Sprintf("%d, or %s without shared packages", raised, value)
 			}
 		}
 		if value != "" && value != "false" && value != "0" {

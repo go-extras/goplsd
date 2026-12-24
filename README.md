@@ -53,17 +53,19 @@ You need Go and Git. For Windows, see the [installation guide](docs/install.md).
 v=v0.2.0 t=darwin_arm64
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.zip"
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
-shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
+shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -qo "goplsd_${v}_$t.zip" -d "goplsd_${v}_$t" &&
+  mkdir -p ~/.local/bin && cp "goplsd_${v}_$t/bin/goplsd" ~/.local/bin/
 
-# 2. Put goplsd in a directory of your PATH
-mkdir -p ~/.local/bin && cp ~/goplsd/bin/goplsd ~/.local/bin/ && command -v goplsd
+# 2. Agents start goplsd by its name. Add this line to the profile of your shell, too
+export PATH="$HOME/.local/bin:$PATH"
 
 # 3. Install the service for your user and start it, now and at each login
-goplsd daemon install --go "$(go env GOROOT)/bin/go" --login
-goplsd daemon start
+~/.local/bin/goplsd daemon install --go "$(go env GOROOT)/bin/go" --login &&
+  ~/.local/bin/goplsd daemon start
 ```
 
-Then give it to your agent. The plugin has the Go tools, the compiler errors
+In a new terminal, `command -v goplsd` has to name the file in `~/.local/bin`.
+Then give goplsd to your agent. The plugin has the Go tools, the compiler errors
 after each edit, and a reminder when the agent searches Go code with `grep`:
 
 ```sh

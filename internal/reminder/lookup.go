@@ -241,7 +241,9 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 	switch {
 	case partial && len(used) != 0:
 		return lookup{}, false // No tool answers both.
-	case partial && !general && file == "":
+	case partial && file == "" && (general || s.narrow()):
+		return lookup{}, false
+	case partial && file == "":
 		return lookup{tool: searchTool, symbols: limit(declared), dir: target}, true
 	case general || partial:
 		if file == "" || len(used) != 0 {
@@ -254,6 +256,12 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 		return lookup{tool: usesTool, symbols: limit(append(declared, used...)), dir: target}, true
 	}
 	return lookup{}, false
+}
+
+// narrow reports whether the search leaves out some Go files. A search for a
+// part of a name cannot do that.
+func (s search) narrow() bool {
+	return slices.ContainsFunc(s.globs, func(glob string) bool { return glob != "*.go" && glob != "**/*.go" })
 }
 
 func limit(symbols []string) []string {

@@ -397,20 +397,27 @@ be published under another name.
    The same explicit path supports a release candidate or
    prerelease version intended for publication.
 3. If the README names this version, dispatch `Quick start` with the run ID of
-   that qualification. It follows the README on clean Linux and macOS machines
-   with the qualified archives.
+   that qualification, and wait until it succeeds. It runs the installation
+   commands of the README on clean Linux and macOS machines with the qualified
+   archives, and asks the service a question over MCP. It does not install the
+   plugins for Claude Code and Codex.
 4. Dispatch `Publish qualified release` on the default branch with the same
-   version and the run ID of that qualification.
+   version and the run ID of that qualification. Wait until the release is
+   published.
 5. Dispatch `Quick start` once more without a run ID. It uses the published
    files.
 
 ```sh
 gh workflow run release-qualification.yml --ref master -f version=v0.1.0 -F macos-signing=true
 gh run list --workflow release-qualification.yml --event workflow_dispatch --limit 1
+gh run watch RUN_ID --exit-status
 gh workflow run quickstart.yml --ref master -f qualification-run=RUN_ID
 gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=RUN_ID
 gh workflow run quickstart.yml --ref master
 ```
+
+`gh workflow run` does not wait. Find each run with `gh run list` and wait for its
+success with `gh run watch RUN_ID --exit-status` before the next command.
 
 For a release with standalone archives, set `standalone-macos-signing` to
 `true` in step 2 along with `macos-signing`. Set `include-standalone` to

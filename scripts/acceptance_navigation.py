@@ -240,7 +240,8 @@ def startup_reason(log, directory):
         lines = log.read().decode("utf-8", "replace").strip().splitlines()
         if not lines:
             raise
-        reason = lines[-1].replace(str(directory), "<directory>").replace(str(Path.home()), "~")
+        # The error becomes a part of the published evidence.
+        reason = re.sub(r"(?<![\w>.~-])(?:[A-Za-z]:)?[\\/](?:[^\\/:;,\"'`<>|]+[\\/])+", "<path>/", lines[-1].replace(str(directory), "<directory>"))
         raise scale.StartupError(f"{error}: {reason[:500]}") from error
 
 

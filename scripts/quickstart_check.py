@@ -75,11 +75,12 @@ def main():
     args = parser.parse_args()
     target = f"{platform.system().lower()}_{MACHINES[platform.machine().lower()]}"
     script, client = quick_start((ROOT / "README.md").read_text(encoding="utf-8"))
-    binaries = Path.home() / ".local" / "bin"
-    env = dict(os.environ, PATH=f"{binaries}{os.pathsep}{os.environ['PATH']}")
+    broker = Path.home() / ".local" / "bin" / "goplsd"
+    if broker.exists():
+        raise ValueError("this check needs a machine without goplsd, so that a failed step cannot use an old file")
     with tempfile.TemporaryDirectory() as work:
         work = Path(work).resolve()
-        subprocess.run(["bash", "-euxo", "pipefail", "-c", for_host(script, target, args.archives)], cwd=work, env=env, check=True)
+        subprocess.run(["bash", "-euxo", "pipefail", "-c", for_host(script, target, args.archives)], cwd=work, check=True)
         root = work / "example"
         root.mkdir()
         (root / "go.mod").write_text("module example.com/quickstart\n\ngo 1.27\n", encoding="utf-8")
@@ -87,11 +88,11 @@ def main():
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         if client["command"] != "/Users/you/.local/bin/goplsd":
             raise ValueError("the README names another path for MCP clients")
-        answer = ask([binaries / "goplsd", *client["args"]], root, "go_symbol_references", {"symbol": "greet"}, args.timeout)
+        answer = ask([broker, *client["args"]], root, "go_symbol_references", {"symbol": "greet"}, args.timeout)
         print(answer)
-        if "main.go" not in answer or "PARTIAL" in answer:
+        if "func main() { greet() }" not in answer or "PARTIAL" in answer:
             raise ValueError("the service did not find the call")
-        subprocess.run(["goplsd", "daemon", "doctor", "--json"], env=env, check=True)
+        subprocess.run([broker, "daemon", "doctor", "--json"], check=True)
 
 
 if __name__ == "__main__":

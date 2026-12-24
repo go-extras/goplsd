@@ -197,10 +197,15 @@ func remind(ctx context.Context, c call, s Session) string {
 	case "Grep":
 		lookups = grepTool(c)
 	}
-	if call := query(lookups, s.Project); call != "" {
-		return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
+	call := query(lookups, s.Project)
+	if call == "" {
+		return ""
 	}
-	return ""
+	if !slices.ContainsFunc(lookups, func(l lookup) bool { return l.tool != searchTool }) {
+		// The pattern can also match a parameter or a result.
+		return "goplsd finds declarations by a part of their name: go_query " + call + "."
+	}
+	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
 }
 
 // grepTool handles the search tool of Claude Code. It uses ripgrep.

@@ -32,7 +32,7 @@ func TestRun(t *testing.T) {
 		{name: "version flag", args: []string{"--version"}, out: "goplsd v0.1.0 (revision abc123"},
 		{name: "unknown command", args: []string{"missing"}, code: 2, err: `unknown command "missing"`},
 		{name: "help of a command", args: []string{"mcp", "--auto-project", "--help"}, out: "Usage: goplsd mcp [flags]"},
-		{name: "short help of a command", args: []string{"serve", "-h"}, out: "--max-contexts INT\n        maximum warm keepers (default 24)"},
+		{name: "short help of a command", args: []string{"serve", "-h"}, out: "--max-contexts INT\n        maximum warm keepers (default 24, or 8 without shared packages)"},
 		{name: "help of a subcommand", args: []string{"project", "add", "--help"}, out: "Usage: goplsd project add [flags]"},
 		{name: "help of a group", args: []string{"project", "--help"}, out: "  refresh   Look for"},
 		{name: "extra version argument", args: []string{"version", "ignored"}, code: 2, err: "does not accept arguments"},

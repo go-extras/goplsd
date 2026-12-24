@@ -476,7 +476,9 @@ class EngineSuiteTests(unittest.TestCase):
         from contextlib import nullcontext
 
         root = Path("/fixture")
-        env = {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": "-mod=readonly"}
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": "-mod=readonly", "HOME": home.name}
         candidate = SimpleNamespace(broker=root / "broker", frontend="indexed", engine=True, timeout=1,
                                     candidate_sha256="c" * 64, engine_checks=[])
         daemon = SimpleNamespace(args=[candidate.broker, "serve", "--engine", "--share-packages"], pid=123)
@@ -661,6 +663,9 @@ class ServiceStartTests(unittest.TestCase):
             with self.assertRaisesRegex(scale.StartupError, "before binding its socket: goplsd: refused <directory>/run, absent$"):
                 self.start(Path(work).resolve(), 'test -e "$3" && state=present || state=absent\n'
                            'echo first >&2; echo "goplsd: refused $3, $state" >&2; exit 1\n')
+            for path in ("/opt/some sdk/bin/go", "C:\\Program Files\\Go\\go"):
+                with self.assertRaisesRegex(scale.StartupError, "goplsd: <path>/go: not found, see a/b/c$"):
+                    self.start(Path(work).resolve(), f"echo 'goplsd: {path}: not found, see a/b/c' >&2; exit 1\n")
             with self.assertRaisesRegex(scale.StartupError, "before binding its socket$"):
                 self.start(Path(work).resolve(), "exit 1\n")
 
