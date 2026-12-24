@@ -376,20 +376,25 @@ func (f *sourceFile) around(at token.Pos) (from, to token.Pos) {
 			if at < spec.Pos() || spec.End() < at {
 				continue
 			}
-			var doc *ast.CommentGroup
-			switch spec := spec.(type) {
-			case *ast.TypeSpec:
-				doc = spec.Doc
-			case *ast.ValueSpec:
-				doc = spec.Doc
-			}
-			if doc != nil {
-				return doc.Pos(), spec.End()
-			}
-			return spec.Pos(), spec.End()
+			return specStart(spec), spec.End()
 		}
 	}
 	return at, at
+}
+
+// specStart returns the start of a member of a group, with its comment.
+func specStart(spec ast.Spec) token.Pos {
+	var doc *ast.CommentGroup
+	switch spec := spec.(type) {
+	case *ast.TypeSpec:
+		doc = spec.Doc
+	case *ast.ValueSpec:
+		doc = spec.Doc
+	}
+	if doc != nil {
+		return doc.Pos()
+	}
+	return spec.Pos()
 }
 
 // methods lists the methods of a type with their lines, by file.

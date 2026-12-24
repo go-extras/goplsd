@@ -678,7 +678,8 @@ with `minSequence` always waits for the loaded project.
 A call of `go_symbol_source` [without
 `symbols`](ai-clients.md#list-what-a-file-or-a-package-declares) is different.
 It always comes from the saved files, before and after the load. It is not
-partial, does not wait, and has no context metadata.
+partial and has no context metadata. It waits for the loaded project only with
+`minSequence`, because only the project can check that number.
 
 A partial answer covers the main modules of the workspace with the target and
 the build tags of the profile. It does not cover dependencies or the standard

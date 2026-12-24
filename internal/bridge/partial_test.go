@@ -359,6 +359,39 @@ func TestCallWithAMinimumSequenceWaits(t *testing.T) {
 	})
 }
 
+// Only the loaded project can tell whether it has seen that many changes.
+func TestOutlineChecksAMinimumSequence(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := outlineRouter{&sourceRouter{testRouter: &testRouter{
+			onInitialize: func(context.Context) error {
+				time.Sleep(15 * time.Second)
+				return nil
+			},
+			onList: func(minimum uint64) error {
+				if minimum > 4 {
+					return refusal(contract.CodeTimeout)
+				}
+				return nil
+			},
+		}}}
+		client, closeClient := partialClient(t, router)
+		start := time.Now()
+		for _, test := range []struct {
+			minimum int
+			asked   int32
+		}{{4, 1}, {5, 1}, {0, 2}} {
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_symbol_source", Arguments: map[string]any{"file": "a.go"}, Meta: mcp.Meta{MinimumSequenceKey: test.minimum}})
+			c.Assert(err, qt.IsNil)
+			c.Check(result.IsError, qt.Equals, test.minimum == 5)
+			c.Check(router.asked.Load(), qt.Equals, test.asked)
+			c.Check(time.Since(start), qt.Equals, 15*time.Second)
+		}
+		closeClient()
+	})
+}
+
 // A project that cannot be loaded can still be read. The answer gives the
 // reason, so that the agent can repair it.
 func TestPartialAnswerOfABrokenProject(t *testing.T) {

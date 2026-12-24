@@ -143,21 +143,31 @@ func (c *connection) load(done chan struct{}) {
 		if catalog != nil {
 			c.native = catalog
 		}
-		changed = c.listed != nil && !reflect.DeepEqual(c.listed, c.catalogLocked())
+		changed = c.catalogChangedLocked()
 	}
 	c.loading = nil
 	c.mu.Unlock()
 	if !keep && binding != nil {
 		c.releaseTemporary(binding)
 	}
-	// Waiting calls continue now. The notification uses the serialized writer
-	// with its five-second frame deadline.
+	// Waiting calls continue now.
 	if changed {
-		if err := c.wire.Write(c.lifetime, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil && c.lifetime.Err() == nil {
-			c.setFailure(err)
-		}
+		c.announceCatalog()
 	}
 	close(done)
+}
+
+// catalogChangedLocked reports whether the client has read another catalog.
+func (c *connection) catalogChangedLocked() bool {
+	return c.listed != nil && !reflect.DeepEqual(c.listed, c.catalogLocked())
+}
+
+// announceCatalog asks the client to read the tools again. It uses the
+// serialized writer with its five-second frame deadline.
+func (c *connection) announceCatalog() {
+	if err := c.wire.Write(c.lifetime, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil && c.lifetime.Err() == nil {
+		c.setFailure(err)
+	}
 }
 
 func (c *connection) locateAndAttach() (workspaceAttachment, Binding, []*mcp.Tool) {
@@ -219,7 +229,11 @@ func (c *connection) locate() (bool, error) {
 				close(c.located)
 			}
 		}
+		changed := answer.Preparing && c.catalogChangedLocked() // The end of the load covers the other case.
 		c.mu.Unlock()
+		if changed {
+			c.announceCatalog()
+		}
 		if answer.Preparing {
 			continue
 		}

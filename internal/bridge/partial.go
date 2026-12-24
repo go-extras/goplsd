@@ -114,6 +114,11 @@ func (c *connection) sourceTools() []string {
 // a minimum sequence: only a loaded project counts the changes that it has seen.
 func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
 	if asksForOutline(params) {
+		if minimum != 0 {
+			if err := c.awaitSequence(ctx, params.Name, minimum); err != nil {
+				return nil, nil, err
+			}
+		}
 		if result, err := c.outline(ctx, params); result != nil || err != nil {
 			return nil, result, err
 		}
@@ -139,6 +144,17 @@ func asksForOutline(params *mcp.CallToolParamsRaw) bool {
 		File    string   `json:"file"`
 	}
 	return params.Name == outlineTool && json.Unmarshal(params.Arguments, &arguments) == nil && len(arguments.Symbols) == 0 && arguments.File != ""
+}
+
+// awaitSequence waits for the loaded project, which checks the sequence. It
+// fails if the project has not seen that many changes.
+func (c *connection) awaitSequence(ctx context.Context, tool string, minimum uint64) error {
+	binding, err := c.workspaceBinding(ctx, tool, false)
+	if err != nil {
+		return err
+	}
+	_, _, err = binding.ListTools(ctx, &mcp.ListToolsParams{}, minimum)
+	return err
 }
 
 // outline answers such a call. The saved files have the complete answer, so it

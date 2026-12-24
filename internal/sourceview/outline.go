@@ -162,7 +162,10 @@ func (f *sourceFile) groupOutline(decl *ast.GenDecl, add func(from, to token.Pos
 	for _, spec := range decl.Specs {
 		switch spec := spec.(type) {
 		case *ast.TypeSpec:
-			from, to := f.around(spec.Name.Pos())
+			from, to := declarationStart(decl), decl.End()
+			if decl.Lparen.IsValid() {
+				from, to = specStart(spec), spec.End()
+			}
 			add(from, to, "type "+f.oneLine(spec.Pos(), typeHead(spec)))
 		case *ast.ValueSpec:
 			for _, name := range spec.Names {
@@ -220,7 +223,7 @@ func writeOutlines(outlines []fileOutline) string {
 	var counted []string
 	left, size := maxOutline, maxOutlineBytes
 	for i, outline := range outlines {
-		length := 0
+		length := len(outline.title)
 		for _, line := range outline.lines {
 			length += len(line)
 		}
@@ -233,6 +236,7 @@ func writeOutlines(outlines []fileOutline) string {
 			text.WriteString("\n")
 		}
 		text.WriteString(outline.title + "\n")
+		size -= len(outline.title)
 		for n, line := range outline.lines {
 			if left == 0 || len(line) > size {
 				fmt.Fprintf(&text, "\t... and %s from line %d on\n", declarationCount(len(outline.lines)-n, "more "), outline.starts[n])

@@ -316,6 +316,8 @@ func TestResilientLauncherAnswersLater(t *testing.T) {
 		synctest.Wait()
 		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stagePreparing)
 		c.Assert(router.initializing.Load(), qt.Equals, int32(0))
+		c.Assert(changed, qt.HasLen, 1)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 3)
 		_, text := callFailure(t, client, "go_native")
 		c.Assert(text, qt.Contains, stagePreparing)
 
