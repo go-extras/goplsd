@@ -196,11 +196,17 @@ func testOrder(file string) int {
 // source shows the code of declarations. It needs no types for that.
 func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, error) {
 	var params callArguments
-	if err := json.Unmarshal(arguments, &params); err != nil || len(params.Symbols) == 0 || len(params.Symbols) > maxSourceSymbols {
+	if err := json.Unmarshal(arguments, &params); err != nil || len(params.Symbols) > maxSourceSymbols {
 		return Answer{}, ErrNoAnswer
 	}
+	if len(params.Symbols) == 0 {
+		if params.File == "" {
+			return Answer{}, ErrNoAnswer
+		}
+		return v.outline(ctx, v.path(params.File))
+	}
 	if params.File != "" {
-		params.File = filepath.Clean(watch.ArgumentPath(v.Root, params.File))
+		params.File = v.path(params.File)
 	}
 	names := plainNames(params.Symbols)
 	tree, err := v.files(ctx)
@@ -370,20 +376,25 @@ func (f *sourceFile) around(at token.Pos) (from, to token.Pos) {
 			if at < spec.Pos() || spec.End() < at {
 				continue
 			}
-			var doc *ast.CommentGroup
-			switch spec := spec.(type) {
-			case *ast.TypeSpec:
-				doc = spec.Doc
-			case *ast.ValueSpec:
-				doc = spec.Doc
-			}
-			if doc != nil {
-				return doc.Pos(), spec.End()
-			}
-			return spec.Pos(), spec.End()
+			return specStart(spec), spec.End()
 		}
 	}
 	return at, at
+}
+
+// specStart returns the start of a member of a group, with its comment.
+func specStart(spec ast.Spec) token.Pos {
+	var doc *ast.CommentGroup
+	switch spec := spec.(type) {
+	case *ast.TypeSpec:
+		doc = spec.Doc
+	case *ast.ValueSpec:
+		doc = spec.Doc
+	}
+	if doc != nil {
+		return doc.Pos()
+	}
+	return spec.Pos()
 }
 
 // methods lists the methods of a type with their lines, by file.

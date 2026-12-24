@@ -35,7 +35,17 @@ type GoFile struct {
 // ListGoFiles lists the files that "./..." selects by name in every module.
 // Each root of options is the directory of one module. Filters and excluded
 // roots apply as in a Scan. Symbolic links are not followed.
-func ListGoFiles(ctx context.Context, options Options) (_ *GoTree, resultErr error) {
+func ListGoFiles(ctx context.Context, options Options) (*GoTree, error) {
+	return listGoFiles(ctx, options, "")
+}
+
+// ListPackageFiles lists those of the files from ListGoFiles that are in one
+// directory. It reads no other directories except the parents of this one.
+func ListPackageFiles(ctx context.Context, options Options, directory string) (*GoTree, error) {
+	return listGoFiles(ctx, options, filepath.Clean(directory))
+}
+
+func listGoFiles(ctx context.Context, options Options, only string) (_ *GoTree, resultErr error) {
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return nil, err
@@ -47,12 +57,15 @@ func ListGoFiles(ctx context.Context, options Options) (_ *GoTree, resultErr err
 		}
 	}()
 	for _, root := range options.Roots {
+		if only != "" && !Within(root, only) {
+			continue
+		}
 		opened, err := safefs.OpenRoot(root)
 		if err != nil {
 			return nil, failure(contract.CodeUnavailableRoot, err)
 		}
 		tree.roots = append(tree.roots, opened)
-		if err := tree.list(ctx, options, filters, opened, filepath.Clean(root), "."); err != nil {
+		if err := tree.list(ctx, options, filters, opened, filepath.Clean(root), ".", only); err != nil {
 			return nil, err
 		}
 	}
@@ -60,7 +73,7 @@ func ListGoFiles(ctx context.Context, options Options) (_ *GoTree, resultErr err
 	return tree, nil
 }
 
-func (t *GoTree) list(ctx context.Context, options Options, filters directoryFilters, root *os.Root, base, directory string) error {
+func (t *GoTree) list(ctx context.Context, options Options, filters directoryFilters, root *os.Root, base, directory, only string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -85,13 +98,13 @@ func (t *GoTree) list(ctx context.Context, options Options, filters directoryFil
 		include, descend := filters.selects(options, logical)
 		switch {
 		case entry.IsDir():
-			if !descend || name == "testdata" || name == "vendor" || slices.Contains(options.ExcludedRoots, logical) {
+			if !descend || name == "testdata" || name == "vendor" || slices.Contains(options.ExcludedRoots, logical) || only != "" && !Within(logical, only) {
 				continue
 			}
-			if err := t.list(ctx, options, filters, root, base, relative); err != nil {
+			if err := t.list(ctx, options, filters, root, base, relative, only); err != nil {
 				return err
 			}
-		case include && entry.Type().IsRegular() && strings.HasSuffix(name, ".go"):
+		case include && entry.Type().IsRegular() && strings.HasSuffix(name, ".go") && (only == "" || filepath.Dir(logical) == only):
 			if len(t.Files) >= options.MaxFiles {
 				return failure(contract.CodeResourceExhausted, nil)
 			}

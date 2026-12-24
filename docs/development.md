@@ -41,7 +41,10 @@ that file with the pinned engine and rewrites it with
 [partial answer](runtime.md#keep-the-connection-open-during-a-load-failure)
 from `internal/sourceview`. It lists the Go files with `watch.ListGoFiles` and
 parses them without types. The service resolves the build configuration first,
-but it starts no engine and creates no context.
+but it starts no engine and creates no context. The same package lists the
+declarations of a file or a package for `go_symbol_source` without `symbols`.
+The engine does not know this form of the call: `internal/bridge` answers it, and
+adds it to the description and the schema of the tool.
 The same package looks at the files that the build of a loaded context
 [leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
 classifies the Go files of the checked inventory and finds a setting that

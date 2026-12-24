@@ -304,16 +304,20 @@ func TestResilientLauncherAnswersLater(t *testing.T) {
 		c := qt.New(t)
 		router := &testRouter{}
 		lookup := make(chan Lookup, 2)
-		client, closeClient := resilientClient(t, router, lookup, Selection{CWD: "/a"}, nil)
+		changed := make(chan struct{}, 2)
+		client, closeClient := resilientClient(t, router, lookup, Selection{CWD: "/a"}, changed)
 		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stageLocating)
 		start := time.Now()
 		c.Assert(toolNames(t, client), qt.Contains, "go_search")
 		c.Assert(time.Since(start), qt.Equals, locateWait)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 0)
 
 		lookup <- Lookup{Root: "/a", Preparing: true}
 		synctest.Wait()
 		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stagePreparing)
 		c.Assert(router.initializing.Load(), qt.Equals, int32(0))
+		c.Assert(changed, qt.HasLen, 1)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 3)
 		_, text := callFailure(t, client, "go_native")
 		c.Assert(text, qt.Contains, stagePreparing)
 
@@ -322,6 +326,63 @@ func TestResilientLauncherAnswersLater(t *testing.T) {
 		c.Assert(attachmentStatus(t, client, false).State, qt.Equals, stateAttached)
 		closeClient()
 	})
+}
+
+func toolsLoadedAtOnce(t *testing.T, client *mcp.ClientSession) []string {
+	t.Helper()
+	listed, err := client.ListTools(t.Context(), nil)
+	qt.New(t).Assert(err, qt.IsNil)
+	var names []string
+	for _, tool := range listed.Tools {
+		if tool.Meta["anthropic/alwaysLoad"] == true {
+			names = append(names, tool.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// An agent does not search for a definition while it has grep. In a directory
+// without a Go project, the definitions would only take room.
+func TestFrequentToolsAreLoadedAtOnce(t *testing.T) {
+	t.Parallel()
+	want := []string{"go_search", "go_symbol_references", "go_symbol_source"}
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		changed := make(chan struct{}, 1)
+		client, closeClient := resilientClient(t, &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(time.Minute)
+			return refusal(contract.CodeInvalidConfiguration)
+		}}, nil, Selection{Root: "/a"}, changed)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.DeepEquals, want)
+		time.Sleep(2 * time.Minute)
+		c.Assert(attachmentStatus(t, client, false).State, qt.Equals, stateDegraded)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.DeepEquals, want)
+		c.Assert(changed, qt.HasLen, 0)
+		closeClient()
+
+		client, closeClient = resilientClient(t, &testRouter{}, nil, Selection{}, nil)
+		c.Assert(toolNames(t, client), qt.Contains, "go_search")
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 0)
+		closeClient()
+	})
+
+	// The launcher finds the project after the client has read the list.
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		lookup, changed := make(chan Lookup, 1), make(chan struct{}, 1)
+		client, closeClient := resilientClient(t, &testRouter{onInitialize: func(context.Context) error {
+			return refusal(contract.CodeInvalidConfiguration)
+		}}, lookup, Selection{CWD: "/a"}, changed)
+		c.Assert(toolsLoadedAtOnce(t, client), qt.HasLen, 0)
+		lookup <- Lookup{Root: "/a"}
+		<-changed
+		c.Assert(toolsLoadedAtOnce(t, client), qt.DeepEquals, want)
+		closeClient()
+	})
+	for _, tool := range nativeTools() {
+		qt.New(t).Check(tool.Meta["anthropic/alwaysLoad"], qt.IsNil) // The catalog is shared.
+	}
 }
 
 func TestResilientLauncherFindsNoProject(t *testing.T) {

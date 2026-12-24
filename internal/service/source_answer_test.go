@@ -39,6 +39,16 @@ func TestSourceAnswerLoadsNothing(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(answer.Text, qt.Equals, "No symbols found.\n")
 
+	outline := json.RawMessage(`{"file":"tagged.go"}`)
+	answer, err = s.SourceAnswer(t.Context(), bridge.Selection{Root: root, Profile: "plain"}, "go_symbol_source", outline)
+	c.Assert(err, qt.IsNil)
+	c.Assert(answer.Text, qt.Contains, "selected with -tags=special\n\t5 func fromTags()\n")
+	c.Assert(answer.CanMiss, qt.Equals, "")
+	c.Assert(answer.Failed, qt.IsFalse)
+	answer, err = s.SourceAnswer(t.Context(), bridge.Selection{Root: root}, "go_symbol_source", json.RawMessage(`{"file":"absent.go"}`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(answer.Failed, qt.IsTrue)
+
 	_, err = s.SourceAnswer(t.Context(), bridge.Selection{Root: root}, "go_symbol_references", arguments)
 	c.Assert(codeIs(err, contract.CodeNotReady), qt.IsTrue)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))

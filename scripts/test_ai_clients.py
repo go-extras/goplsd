@@ -37,7 +37,10 @@ class AIClientGuideTests(unittest.TestCase):
                 config = json.loads(block)
                 if "arguments" in config:
                     schema = self.engine_tools[config["name"]]["inputSchema"]
-                    self.assertLessEqual(set(schema.get("required", ())), set(config["arguments"]))
+                    required = set(schema.get("required", ()))
+                    if config["name"] == "go_symbol_source" and "file" in config["arguments"]:
+                        required.discard("symbols")  # internal/bridge answers this call.
+                    self.assertLessEqual(required, set(config["arguments"]))
                     self.assertLessEqual(set(config["arguments"]), set(schema["properties"]))
                     forms.add("tool")
                     continue

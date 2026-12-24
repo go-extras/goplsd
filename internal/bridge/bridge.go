@@ -132,7 +132,7 @@ type connection struct {
 	loadStarted time.Time
 	loadEnded   time.Time
 	native      []*mcp.Tool // tools of the attached project
-	listed      bool        // the client has a catalog
+	listed      []*mcp.Tool // the catalog that the client has
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	releaseErr error // of a lease that ended in the background

@@ -37,6 +37,7 @@ type testRouter struct {
 	onInitialize func(context.Context) error
 	onAttach     func(context.Context, Selection) error
 	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	onList       func(minimum uint64) error
 	bindingCheck func(context.Context) error
 	pinError     error
 	inactive     bool
@@ -110,7 +111,12 @@ func (b *testBinding) InitializeResult(context.Context) (*mcp.InitializeResult, 
 func (b *testBinding) metadata() manager.Metadata {
 	return manager.Metadata{Identity: contract.Identity{ContextID: b.contextID, Generation: 3, BackendEpoch: 7}, Sequence: 4, Revision: "disk", Fresh: true, OriginClient: b.id}
 }
-func (b *testBinding) ListTools(context.Context, *mcp.ListToolsParams, uint64) (*mcp.ListToolsResult, manager.Metadata, error) {
+func (b *testBinding) ListTools(_ context.Context, _ *mcp.ListToolsParams, minimum uint64) (*mcp.ListToolsResult, manager.Metadata, error) {
+	if b.router.onList != nil {
+		if err := b.router.onList(minimum); err != nil {
+			return nil, b.metadata(), err
+		}
+	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "go_native", Description: "native description", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}}}, Meta: mcp.Meta{"native": "retained"}}, b.metadata(), nil
 }
 func (b *testBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, _ uint64) (*mcp.CallToolResult, manager.Metadata, error) {
