@@ -114,8 +114,21 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "references of a symbol that only another build has", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.darwinSource in the workspace"}},
-		want: "The build for linux/amd64 also leaves out these files. They mention `darwinSource`, found by name only. " + paths +
-			"\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n",
+		want: "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `darwinSource`, found by name only. " + paths + "\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n",
+	}, {
+		name: "callers of a symbol that only other builds have", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "limit"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol limit in the workspace"}},
+		want: "The build for linux/amd64 leaves out `" + in("watch/limit.go") + "`. It is selected with GOOS=windows -tags=.\n" +
+			"These files mention `limit`, found by name only. " + paths + "\twatch/limit.go: line 5 (selected with GOOS=windows -tags=)\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "references that failed for another reason", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"context canceled"}},
+	}, {
+		name: "references of a symbol in no build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.absent"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.absent in the workspace"}},
+		want:    nested,
 	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
 		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,

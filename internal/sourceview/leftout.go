@@ -186,6 +186,16 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 	}
 	failed := outcome.Failed
 	switch tool {
+	case "go_symbol_references", "go_rename_symbol", "go_call_hierarchy":
+		// The engine does not know a symbol that only these files declare.
+		if outcome.unknown() && params.File == "" && params.FromFile == "" && params.Symbol != "" {
+			var err error
+			if params.File, err = l.declaration(ctx, read, params.Symbol, true); err != nil {
+				return Supplement{}, err
+			}
+		}
+	}
+	switch tool {
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
 	case "go_search":
@@ -398,7 +408,7 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		if len(candidates) == 0 {
 			return Supplement{}, nil
 		}
-		declared, err := l.declaration(ctx, read, name)
+		declared, err := l.declaration(ctx, read, name, false)
 		if err != nil {
 			return Supplement{}, err
 		}
@@ -465,13 +475,14 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or
-// "lib.Function". It returns nothing if several packages have one.
-func (l *LeftOut) declaration(ctx context.Context, read Read, name string) (string, error) {
+// "lib.Function", either in the build or in the files that it leaves out. It
+// returns nothing if several packages have one.
+func (l *LeftOut) declaration(ctx context.Context, read Read, name string, leftOut bool) (string, error) {
 	member := []byte(name[strings.LastIndexByte(name, '.')+1:])
 	var mu sync.Mutex
 	found := make(map[string]string)
 	err := read(ctx, slices.Sorted(maps.Keys(l.files)), func(file string, content []byte) {
-		if l.files[file].out != nil || !bytes.Contains(content, member) {
+		if (l.files[file].out != nil) != leftOut || !bytes.Contains(content, member) {
 			return
 		}
 		dir := filepath.Dir(file)
@@ -486,7 +497,9 @@ func (l *LeftOut) declaration(ctx context.Context, read Read, name string) (stri
 		for _, declared := range symbols(syntax) {
 			if name == declared.name || name == syntax.Name.Name+"."+declared.name || name == importPath+"."+declared.name {
 				mu.Lock()
-				found[dir] = file
+				if found[dir] == "" || file < found[dir] {
+					found[dir] = file
+				}
 				mu.Unlock()
 				return
 			}
