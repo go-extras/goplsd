@@ -495,7 +495,7 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}
 	if outcome.Failed && out.text.Len() != 0 {
 		if len(absent) != 0 {
-			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(absent, ", ")) + l.view.otherModules(ctx, missing{names: absent})
+			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(absent, ", ")) + l.view.otherModules(ctx, l.view.withImports(ctx, missing{names: absent}, params))
 		}
 		return Supplement{Partial: &Answer{Text: text, CanMiss: "the other symbols of the call"}}, nil
 	}

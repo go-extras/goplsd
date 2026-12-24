@@ -152,6 +152,18 @@ type callArguments struct {
 	IncludeTests bool     `json:"include_tests"`
 }
 
+// resolve makes the paths absolute. Relative ones belong to the root.
+func (p *callArguments) resolve(root string) {
+	for _, file := range []*string{&p.File, &p.FromFile} {
+		if *file != "" {
+			*file = filepath.Clean(watch.ArgumentPath(root, *file))
+		}
+	}
+	for i, file := range p.Files {
+		p.Files[i] = filepath.Clean(watch.ArgumentPath(root, file))
+	}
+}
+
 // Supplement tells what an answer of the engine leaves out, or what is wrong
 // with a call that has no answer.
 func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, arguments json.RawMessage, outcome Outcome) (Supplement, error) {
@@ -159,14 +171,7 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
-	for _, file := range []*string{&params.File, &params.FromFile} {
-		if *file != "" {
-			*file = filepath.Clean(watch.ArgumentPath(l.view.Root, *file))
-		}
-	}
-	for i, file := range params.Files {
-		params.Files[i] = filepath.Clean(watch.ArgumentPath(l.view.Root, file))
-	}
+	params.resolve(l.view.Root)
 	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
 	if err != nil || supplement.Partial != nil {
 		return supplement, err
@@ -178,7 +183,7 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		supplement.Text += l.view.otherModules(ctx, missing{})
 		return supplement, err
 	}
-	wanted := missingIn(tool, params, said).without(supplement.found)
+	wanted := l.view.withImports(ctx, missingIn(tool, params, said), params).without(supplement.found)
 	if len(wanted.all()) != 0 || said.unknown() && len(supplement.found) == 0 {
 		supplement.Text += l.view.otherModules(ctx, wanted)
 	}
@@ -480,7 +485,18 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		text.WriteString("\n")
 	}
-	return Supplement{Text: text.String(), found: []string{asked}}, nil
+	result := Supplement{Text: text.String()}
+	if unknown {
+		// The file can also only use a name of another module.
+		declared, err := l.declaration(ctx, read, asked, true)
+		if err != nil {
+			return Supplement{}, err
+		}
+		if declared != "" {
+			result.found = []string{asked}
+		}
+	}
+	return result, nil
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or

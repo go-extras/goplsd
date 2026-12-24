@@ -5,6 +5,7 @@ package sourceview
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,8 @@ type View struct {
 	// Served returns those of the other modules of the checkout that a call can
 	// select with dir. Without it, a call can select all of them.
 	Served func(ctx context.Context, modules []string) []string
+
+	filterRoot string // The directory of Filters, if it is not Root.
 }
 
 // Answer is a partial answer. CanMiss names what the complete answer can
@@ -99,7 +102,8 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 	case said.unknown():
 		var params callArguments
 		if json.Unmarshal(arguments, &params) == nil {
-			answer.Text += v.otherModules(ctx, missingIn(tool, params, said))
+			params.resolve(v.Root)
+			answer.Text += v.otherModules(ctx, v.withImports(ctx, missingIn(tool, params, said), params))
 		}
 	}
 	return answer, err
@@ -135,7 +139,7 @@ func (s *sources) canMiss(text string) string {
 }
 
 func (v *View) files(ctx context.Context) (*sources, error) {
-	options := watch.Options{FilterRoot: v.Root, Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
+	options := watch.Options{FilterRoot: cmp.Or(v.filterRoot, v.Root), Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
 	for _, module := range v.Modules {
 		options.Roots = append(options.Roots, module.Directory)
 	}

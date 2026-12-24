@@ -95,7 +95,95 @@ func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 	c.Check(text, qt.Equals, zeta+empty+works+
 		"The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:\n"+
 		tools+"\t\thas Lint (function) lint/lint.go:4\n"+
-		"goplsd could not search all files of these modules for Nothing.\n")
+		"goplsd could not search the whole checkout for Nothing.\n")
+}
+
+// The file of a call gives a name its meaning in other modules, too.
+func TestImportsDecideInOtherModules(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		".git/HEAD":           "",
+		"app/go.mod":          "module example.com/app\n",
+		"app/app.go":          "package app\n\nimport other \"example.com/tools/lint\"\n\nfunc Run() { other.Lint() }\n",
+		"app/app_windows.go":  "package app\n\nimport other \"example.com/tools/lint\"\n\nfunc run() { other.Lint() }\n",
+		"tools/go.mod":        "module example.com/tools\n",
+		"tools/lint/lint.go":  "package lint\n\nfunc Lint() {}\n",
+		"tools/other/lint.go": "package other\n\nfunc Lint() {}\n",
+	})
+	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	view.Root, view.Modules[0].Directory, view.Modules[0].GoMod = in("app"), in("app"), in("app/go.mod")
+	tree := &savedTree{t: t}
+	tree.scan(in("app"))
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	const refused = "no symbol other.Lint in the workspace or in a package that it imports."
+	for _, test := range []struct{ name, tool, arguments, answer, place string }{
+		{name: "source", tool: "go_symbol_source", arguments: `{"symbols":["Run","other.Lint"],"file":"app.go"}`, answer: refused, place: "lint/lint.go:3"},
+		{name: "source without a file", tool: "go_symbol_source", arguments: `{"symbols":["Run","other.Lint"]}`, answer: refused, place: "other/lint.go:3"},
+		{name: "references", tool: "go_symbol_references", arguments: `{"symbol":"other.Lint","file":"app.go"}`, answer: refused, place: "lint/lint.go:3"},
+		{name: "start of a path", tool: "go_call_hierarchy", arguments: `{"symbol":"Run","from":"other.Lint","from_file":"app.go"}`,
+			answer: "no function or method other.Lint in the workspace.", place: "lint/lint.go:3"},
+		// The file outside the build uses the name and does not declare it.
+		{name: "mention in another build", tool: "go_symbol_references", arguments: `{"symbol":"other.Lint","file":"app_windows.go"}`, answer: refused, place: "lint/lint.go:3"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := files.Supplement(t.Context(), tree.read, test.tool, json.RawMessage(test.arguments), sourceview.Outcome{Failed: test.tool != "go_symbol_source", Texts: []string{test.answer}})
+			c.Assert(err, qt.IsNil)
+			c.Check(got.Text, qt.Contains, "\t"+in("tools")+"\n\t\thas Lint (function) "+test.place+"\n")
+			c.Check(got.Text, qt.Not(qt.Contains), "Not found in their")
+		})
+	}
+	// Another build declares the first name.
+	got, err := files.Supplement(t.Context(), tree.read, "go_symbol_source", json.RawMessage(`{"symbols":["run","other.Lint"],"file":"app.go"}`),
+		sourceview.Outcome{Failed: true, Texts: []string{"no symbol run in the workspace\n" + refused}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Partial, qt.IsNotNil)
+	c.Check(got.Partial.Text, qt.Contains, "\t\thas Lint (function) lint/lint.go:3\n")
+
+	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"Run", "other.Lint"}, "file": "app.go"})
+	c.Assert(err, qt.IsNil)
+	c.Check(text, qt.Contains, "\t\thas Lint (function) lint/lint.go:3\n")
+}
+
+func TestSearchInOtherModulesKeepsItsLimits(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		".git/HEAD":                   "",
+		"app/go.mod":                  "module example.com/app\n",
+		"app/app.go":                  "package app\n",
+		"app/examples/go.mod":         "module example.com/app/examples\n",
+		"app/examples/private/a.go":   "package private\n\nfunc Secret() {}\n",
+		"app/examples/shown/a.go":     "package shown\n\nfunc Shown() {}\n",
+		"tools/go.mod":                "module example.com/tools\n",
+		"tools/node_modules/pkg/a.go": "package pkg\n\nfunc Installed() {}\n",
+		"tools/examples/private/a.go": "package private\n\nfunc Elsewhere() {}\n",
+	})
+	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	view.Root, view.Modules[0].Directory, view.Modules[0].GoMod = in("app"), in("app"), in("app/go.mod")
+	// The filters are relative to the project of the session, and in a module
+	// outside of it to that module, as in a session there.
+	view.Filters = []string{"-examples/private", "-**/node_modules"}
+	text, err := ask(t, view, "go_search", map[string]any{"query": "Secret|Shown|Installed|Elsewhere"})
+	c.Assert(err, qt.IsNil)
+	c.Check(text, qt.Contains, "\t"+in("app/examples")+"\n\t\thas Shown (function) shown/a.go:3\n\t"+in("tools")+"\nNot found in their source files either: Secret, Installed, Elsewhere.\n")
+
+	// The time ends during the search.
+	ctx, cancel := context.WithCancel(t.Context())
+	view.Served = func(_ context.Context, modules []string) []string {
+		cancel()
+		return modules
+	}
+	answer, err := view.Call(ctx, "go_search", json.RawMessage(`{"query":"Shown"}`))
+	c.Assert(err, qt.IsNil)
+	c.Check(answer.Text, qt.Contains, "\t"+in("app/examples")+"\n\t"+in("tools")+"\ngoplsd could not search the whole checkout for Shown.\n")
+	view.Served = nil
+
+	// One module has the name, and another cannot be searched.
+	c.Assert(os.WriteFile(in("tools/go.mod"), []byte("go 1.26\n"), 0o600), qt.IsNil)
+	text, err = ask(t, view, "go_search", map[string]any{"query": "Shown"})
+	c.Assert(err, qt.IsNil)
+	c.Check(text, qt.Contains, "\t"+in("tools")+"\ngoplsd could not search the whole checkout.\n")
 }
 
 // A module with many of the names does not fill the answer.
@@ -118,5 +206,5 @@ func TestModuleWithManyNamesIsShort(t *testing.T) {
 	view.MaxFiles = 1
 	text, err = ask(t, view, "go_search", map[string]any{"query": "Name0"})
 	c.Assert(err, qt.IsNil)
-	c.Check(text, qt.Contains, "\t"+filepath.Join(root, "b")+"\ngoplsd could not search all files of these modules for Name0.\n")
+	c.Check(text, qt.Contains, "\t"+filepath.Join(root, "b")+"\ngoplsd could not search the whole checkout for Name0.\n")
 }

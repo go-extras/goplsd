@@ -73,7 +73,7 @@ func (o Outcome) unknown() bool {
 // otherModules lists the modules of the checkout that are not in the view, and
 // says which of them have what the call did not find.
 func (v *View) otherModules(ctx context.Context, wanted missing) string {
-	modules, _ := workspace.Modules(ctx, cmp.Or(workspace.CheckoutOf(v.Root), v.Root))
+	modules, listed := workspace.Modules(ctx, cmp.Or(workspace.CheckoutOf(v.Root), v.Root))
 	var others, unused, foreign []string
 	for _, directory := range modules {
 		switch {
@@ -95,6 +95,7 @@ func (v *View) otherModules(ctx context.Context, wanted missing) string {
 		return ""
 	}
 	found := v.lookElsewhere(ctx, all, wanted)
+	found.complete = found.complete && listed
 	if wanted.similar {
 		without := func(directory string) bool { return len(found.notes[directory]) == 0 }
 		others, unused, foreign = slices.DeleteFunc(others, without), slices.DeleteFunc(unused, without), slices.DeleteFunc(foreign, without)

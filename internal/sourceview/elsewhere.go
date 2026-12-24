@@ -22,6 +22,7 @@ const (
 	maxElsewhereTime  = 2 * time.Second // for all modules together
 	maxElsewhereNames = 5               // of one module
 	maxGoModBytes     = 1 << 20
+	maxImportsBytes   = 16 << 20 // the file that a call names
 )
 
 // missing is what a call asked for and the project does not have.
@@ -29,6 +30,9 @@ type missing struct {
 	queries  []string // of go_search
 	names    []string // of symbols
 	packages []string // import paths
+
+	// used has the imports of the file that gives a name its meaning.
+	used map[string]imports
 
 	// similar reports that the answer has other names in place of these. Only a
 	// module with the name is worth a remark then.
@@ -41,7 +45,39 @@ func (m missing) without(found []string) missing {
 	rest := func(arguments []string) []string {
 		return slices.DeleteFunc(slices.Clone(arguments), func(argument string) bool { return slices.Contains(found, argument) })
 	}
-	return missing{queries: rest(m.queries), names: rest(m.names), packages: rest(m.packages), similar: m.similar}
+	return missing{queries: rest(m.queries), names: rest(m.names), packages: rest(m.packages), used: m.used, similar: m.similar}
+}
+
+// withImports adds the imports of the files in params. Their paths are absolute.
+func (v *View) withImports(ctx context.Context, wanted missing, params callArguments) missing {
+	if len(wanted.names) != 0 {
+		used, from := v.importsIn(ctx, params.File), v.importsIn(ctx, params.FromFile)
+		wanted.used = make(map[string]imports)
+		for _, name := range wanted.names {
+			wanted.used[name] = used
+			if name == plainName(params.From) {
+				wanted.used[name] = from
+			}
+		}
+	}
+	return wanted
+}
+
+// importsIn returns the imports of a file in the workspace.
+func (v *View) importsIn(ctx context.Context, file string) imports {
+	module, ok := v.module(filepath.Dir(file))
+	if !ok || file == "" {
+		return imports{}
+	}
+	name, err := filepath.Rel(module.Directory, file)
+	if err != nil {
+		return imports{}
+	}
+	content, err := readIn(ctx, module.Directory, name, maxImportsBytes)
+	if err != nil {
+		return imports{}
+	}
+	return importsOf(parse(file, content))
 }
 
 // missingIn finds the arguments that an answer does not know.
@@ -96,16 +132,20 @@ func (v *View) lookElsewhere(ctx context.Context, directories []string, wanted m
 	ctx, cancel := context.WithTimeout(ctx, maxElsewhereTime)
 	defer cancel()
 	for _, directory := range directories {
-		path, err := modulePath(ctx, directory)
+		content, err := readIn(ctx, directory, "go.mod", maxGoModBytes)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // It has only a go.work file. Its modules have entries of their own.
 		}
+		path := modfile.ModulePath(content)
 		if err != nil || path == "" {
 			result.complete = false
 			continue
 		}
 		module := Module{Path: path, Directory: directory, GoMod: filepath.Join(directory, "go.mod")}
 		other := &View{Root: directory, Modules: []Module{module}, Build: v.Build, Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
+		if watch.Within(v.Root, directory) {
+			other.filterRoot = v.Root
+		}
 		if err := other.lookUp(ctx, wanted, &result); err != nil {
 			result.complete = false
 		}
@@ -113,13 +153,13 @@ func (v *View) lookElsewhere(ctx context.Context, directories []string, wanted m
 	return result
 }
 
-func modulePath(ctx context.Context, directory string) (string, error) {
+func readIn(ctx context.Context, directory, name string, limit int64) ([]byte, error) {
 	root, err := safefs.OpenRoot(directory)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	content, _, err := safefs.ReadFile(ctx, root, "go.mod", maxGoModBytes)
-	return modfile.ModulePath(content), errors.Join(err, root.Close())
+	content, _, err := safefs.ReadFile(ctx, root, name, limit)
+	return content, errors.Join(err, root.Close())
 }
 
 func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) error {
@@ -146,11 +186,11 @@ func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) er
 				matches[i] = append(matches[i], found...)
 				mu.Unlock()
 			}
-			found := v.places(file.Path, content, wanted.names, imports{})
-			mu.Lock()
-			defer mu.Unlock()
-			for name, list := range found {
-				places[name] = append(places[name], list...)
+			for _, name := range wanted.names {
+				found := v.places(file.Path, content, []string{name}, wanted.used[name])
+				mu.Lock()
+				places[name] = append(places[name], found[name]...)
+				mu.Unlock()
 			}
 		})
 	}
@@ -172,7 +212,7 @@ func (v *View) lookUp(ctx context.Context, wanted missing, result *elsewhere) er
 	}
 	for _, name := range wanted.names {
 		if found := places[name]; len(found) != 0 {
-			meant, _ := best(found, "", imports{})
+			meant, _ := best(found, "", wanted.used[name])
 			note(name, fmt.Sprintf("%s (%s) %s", meant[0].name, meant[0].kind, v.position(meant[0].path, meant[0].line(meant[0].at))), len(meant)-1)
 		}
 	}
@@ -223,10 +263,12 @@ func (e elsewhere) list(title string, directories []string) string {
 func (e elsewhere) rest(wanted missing) string {
 	absent := slices.DeleteFunc(wanted.all(), func(argument string) bool { return e.found[argument] })
 	switch {
+	case !e.complete && len(absent) != 0:
+		return "goplsd could not search the whole checkout for " + strings.Join(absent, ", ") + ".\n"
+	case !e.complete && len(e.notes) != 0:
+		return "goplsd could not search the whole checkout.\n"
 	case len(absent) == 0:
 		return ""
-	case !e.complete:
-		return "goplsd could not search all files of these modules for " + strings.Join(absent, ", ") + ".\n"
 	}
 	return "Not found in their source files either: " + strings.Join(absent, ", ") + ".\n"
 }
