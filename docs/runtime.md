@@ -831,7 +831,9 @@ All of this is found by name, without type information. A mention can be
 another symbol with the same name, and a call through an interface can be
 missing. For complete answers, add a profile with the other `goos` or build
 tags to the project. If the files cannot be read within five seconds, the
-answer comes without the addition. Connections without `--resilient` and
+answer comes without the addition. If `go_symbol_references` asks about several
+symbols, it keeps what it has by then and names the symbols that are missing.
+Connections without `--resilient` and
 `goplsd_dispatch` return the native answers unchanged.
 
 ## Profiles and dependency scope
