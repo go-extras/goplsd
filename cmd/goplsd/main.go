@@ -22,7 +22,9 @@ func disableBrokerHeapProfile(goos string, args []string, godebug string) bool {
 	if goos != "linux" && goos != "darwin" {
 		return false
 	}
-	return len(args) > 0 && args[0] == "serve" && !strings.Contains(godebug, "memprofilerate=")
+	server := len(args) > 0 && args[0] == "serve" ||
+		len(args) > 1 && args[0] == "daemon" && (args[1] == "run" || args[1] == "launch")
+	return server && !strings.Contains(godebug, "memprofilerate=")
 }
 
 func main() {

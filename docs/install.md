@@ -262,8 +262,13 @@ Install with the intended Go SDK and run
 
 The login service can have different file access from your terminal. For
 example, a Go cache on a removable volume can trigger a separate macOS
-access prompt for `goplsd`. macOS decides for each program, and an updated
-binary is a new program, so the prompt can come back after every update.
+access prompt for `goplsd`. macOS decides for each program that launchd
+starts, and an updated binary would be a new program. Therefore launchd starts
+the same installed version after each update, and this launcher runs the active
+version as its child. It is the first installed version that can do this, and it
+uses about 17 MB. One answer is enough until you uninstall the service. The
+prompt comes back once after an update from a version without a launcher, and
+after a rollback to one.
 
 `daemon install`, `start`, `update`, `status` and `doctor` ask the running
 service whether it can read its Go caches. If it cannot, they print the

@@ -23,6 +23,7 @@ type fixtureManager struct {
 	registered  bool
 	failVersion string
 	starts      int
+	job         string // the arguments of the job that launchd has loaded
 }
 
 func newFixtureManager(t *testing.T) *fixtureManager {
@@ -99,12 +100,17 @@ func (f *fixtureManager) run(_ context.Context, name string, args ...string) ([]
 				if !f.registered {
 					return nil, errors.New("no job")
 				}
-				return []byte(f.manager.binary(state.Active, "goplsd")), nil
+				return []byte(f.job), nil
 			}
 			return []byte("gui domain"), nil
 		}
 		if args[0] == "bootstrap" || args[0] == "kickstart" {
 			f.registered = true
+			if args[0] == "bootstrap" {
+				if err := f.bootstrap(args[2]); err != nil {
+					return nil, err
+				}
+			}
 			return f.start(state)
 		}
 		if args[0] == "bootout" {
@@ -130,6 +136,22 @@ func (f *fixtureManager) run(_ context.Context, name string, args ...string) ([]
 		return nil, errors.New("unexpected service manager")
 	}
 	return nil, nil
+}
+
+// bootstrap reads the arguments as launchctl print shows them, one in a line.
+func (f *fixtureManager) bootstrap(definition string) error {
+	data, err := os.ReadFile(definition) // #nosec G304 G703 -- The fixture's own file.
+	if err != nil {
+		return err
+	}
+	var plist struct {
+		Arguments []string `xml:"dict>array>string"`
+	}
+	if err := xml.Unmarshal(data, &plist); err != nil {
+		return err
+	}
+	f.job = "arguments = {\n\t\t" + strings.Join(plist.Arguments, "\n\t\t") + "\n\t}\n"
+	return nil
 }
 
 func (f *fixtureManager) start(state installation) ([]byte, error) {

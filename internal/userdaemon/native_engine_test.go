@@ -106,13 +106,18 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 	started := daemon("start")
 	invoke("project", "add", "--root", root, "--discovery", "none", "--runtime-dir", runtimeDir)
 	checkEngine(started, true)
+	launcher, _ := nativeJob(t, ctx, installDir)
 
 	updated := daemon("update", "--share-packages=false", "--executable", binary, "--go", goPath)
 	c.Assert(updated.Executable, qt.Not(qt.Equals), first.Executable)
 	checkEngine(updated, false)
+	program, _ := nativeJob(t, ctx, installDir)
+	c.Assert(program, qt.Equals, launcher)
 	rolledBack := daemon("rollback")
 	c.Assert(rolledBack.Executable, qt.Equals, first.Executable)
 	checkEngine(rolledBack, true)
+	program, _ = nativeJob(t, ctx, installDir)
+	c.Assert(program, qt.Equals, launcher)
 }
 
 // TestNativePreviousReleaseEngineUpgrade exercises the installed service

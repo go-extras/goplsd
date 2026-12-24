@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -68,6 +69,81 @@ func TestDefinitionFollowsTheInstalledVersion(t *testing.T) {
 	if normalPriority != "" {
 		c.Assert(definitionText(c, m, state), qt.Contains, normalPriority)
 	}
+}
+
+// macOS remembers its answer about file access for the program that launchd
+// starts. Only the first version that can be the launcher changes it.
+func TestUpdatesKeepTheLauncher(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("only launchd starts a launcher")
+	}
+	c := qt.New(t)
+	f := newFixtureManager(t)
+	m := f.manager
+	_, err := m.Install(t.Context()) // by a version without a launcher
+	c.Assert(err, qt.IsNil)
+	_, err = m.Start(t.Context())
+	c.Assert(err, qt.IsNil)
+	m.ownDigest = func(ctx context.Context) (string, error) { return digestFile(ctx, m.options.Executable) }
+	started := func() (launcher, active string) {
+		state, err := m.load()
+		c.Assert(err, qt.IsNil)
+		c.Assert(m.checkDefinition(state), qt.IsNil)
+		loaded, err := m.loaded(t.Context(), state)
+		c.Assert(err, qt.IsNil)
+		c.Assert(loaded, qt.IsTrue)
+		arguments := strings.Split(strings.TrimSuffix(strings.TrimPrefix(f.job, "arguments = {\n\t\t"), "\n\t}\n"), "\n\t\t")
+		active = m.binary(state.Active, "goplsd")
+		run := []string{active, "daemon", "run", "--install-dir", m.options.InstallDir}
+		if arguments[0] == active && arguments[2] == "run" {
+			c.Assert(arguments, qt.DeepEquals, run)
+			return "", active
+		}
+		c.Assert(arguments, qt.DeepEquals, append([]string{arguments[0], "daemon", "launch"}, run...))
+		return arguments[0], active
+	}
+	launcher, first := started()
+	c.Assert(launcher, qt.Equals, "")
+	update := func(content string) (launcher, active string) {
+		c.Assert(os.WriteFile(m.options.Executable, []byte(content), 0o600), qt.IsNil)
+		_, err := m.Update(t.Context())
+		c.Assert(err, qt.IsNil)
+		return started()
+	}
+	launcher, second := update("daemon-two")
+	c.Assert(launcher, qt.Equals, second)
+	launcher, third := update("daemon-three")
+	c.Assert(launcher, qt.Equals, second)
+	c.Assert(third, qt.Not(qt.Equals), second)
+
+	// The job of the third version does not pass for one of the second.
+	state, err := m.load()
+	c.Assert(err, qt.IsNil)
+	other := state
+	other.Active = *state.Previous
+	_, err = m.loaded(t.Context(), other)
+	c.Assert(err, qt.ErrorMatches, "launchd label belongs to another executable")
+
+	_, err = m.Rollback(t.Context())
+	c.Assert(err, qt.IsNil)
+	launcher, active := started()
+	c.Assert([]string{launcher, active}, qt.DeepEquals, []string{second, second})
+	_, err = m.Rollback(t.Context())
+	c.Assert(err, qt.IsNil)
+
+	// A changed launcher fails before the running service stops.
+	c.Assert(os.WriteFile(second, []byte("changed"), 0o600), qt.IsNil)
+	starts := f.starts
+	status, err := m.Status(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(status.Recovery, qt.Contains, "digest mismatch")
+	c.Assert(os.WriteFile(m.options.Executable, []byte("daemon-four"), 0o600), qt.IsNil)
+	_, err = m.Update(t.Context())
+	c.Assert(err, qt.ErrorMatches, ".*digest mismatch.*")
+	c.Assert(f.running, qt.IsTrue)
+	c.Assert(f.starts, qt.Equals, starts)
+	c.Assert(first, qt.Not(qt.Equals), second)
 }
 
 // A changed or damaged record must not make a foreign definition look owned.
