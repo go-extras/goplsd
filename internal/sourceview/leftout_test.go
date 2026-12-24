@@ -105,7 +105,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: No symbols found.\n"}},
 		want: "darwinSource: Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
 			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n" +
-			"absent: The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
+			"absent: The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested + "Not found in their source files either: absent.\n",
 	}, {
 		name: "match for the only missing name", tool: "go_search", arguments: map[string]any{"query": "darwinSource|absent"},
 		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: Symbols that contain the query\n"}},
@@ -135,10 +135,10 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "references of a symbol in no build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.absent"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.absent in the workspace"}},
-		want:    nested,
+		want:    nested + "Not found in their source files either: watch.absent.\n",
 	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
-		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
+		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested + "Not found in their source files either: absent.\n",
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
 	}, {

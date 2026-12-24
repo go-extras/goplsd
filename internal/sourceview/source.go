@@ -199,10 +199,10 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 	}
 	out := newSourceText(v)
 	out.text.WriteString(v.relativePaths() + "\n\n")
-	var missing []string
+	var absent []string
 	for _, name := range names {
 		if len(found[name]) == 0 {
-			missing = append(missing, name)
+			absent = append(absent, name)
 			continue
 		}
 		meant, others := best(found[name], params.File, used)
@@ -217,8 +217,8 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if len(found) == 0 {
 		return Answer{}, ErrNoAnswer
 	}
-	if len(missing) != 0 {
-		fmt.Fprintf(&out.text, notInSources+"%s.\n", strings.Join(missing, ", "))
+	if len(absent) != 0 {
+		fmt.Fprintf(&out.text, notInSources+"%s.\n", strings.Join(absent, ", "))
 	}
 	return Answer{Text: out.text.String(), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and methods of embedded types")}, nil
 }
@@ -469,11 +469,11 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 	}
 	out := newSourceText(l.view)
 	var variants strings.Builder
-	var missing []string
+	var absent []string
 	for _, name := range names {
 		if len(found[name]) == 0 {
 			if outcome.missing(name) {
-				missing = append(missing, name)
+				absent = append(absent, name)
 			}
 			continue
 		}
@@ -494,10 +494,10 @@ func (l *LeftOut) source(ctx context.Context, read Read, paths []string, params 
 		text += fmt.Sprintf("Files that the build for %s leaves out also declare these names. %s\n", l.platform(), l.view.relativePaths()) + variants.String()
 	}
 	if outcome.Failed && out.text.Len() != 0 {
-		if len(missing) != 0 {
-			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(missing, ", ")) + l.view.otherModules(ctx)
+		if len(absent) != 0 {
+			text += fmt.Sprintf("Not found in this module: %s.\n", strings.Join(absent, ", ")) + l.view.otherModules(ctx, missing{names: absent})
 		}
 		return Supplement{Partial: &Answer{Text: text, CanMiss: "the other symbols of the call"}}, nil
 	}
-	return Supplement{Text: text, found: len(missing) == 0}, nil
+	return Supplement{Text: text, found: slices.Collect(maps.Keys(found))}, nil
 }

@@ -91,8 +91,16 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 		arguments = json.RawMessage("{}")
 	}
 	answer, err := ask(v, ctx, arguments)
-	if err == nil && (tool == "go_workspace" || (Outcome{Texts: []string{answer.Text}}).unknown()) {
-		answer.Text += v.otherModules(ctx)
+	said := Outcome{Texts: []string{answer.Text}}
+	switch {
+	case err != nil:
+	case tool == "go_workspace":
+		answer.Text += v.otherModules(ctx, missing{})
+	case said.unknown():
+		var params callArguments
+		if json.Unmarshal(arguments, &params) == nil {
+			answer.Text += v.otherModules(ctx, missingIn(tool, params, said))
+		}
 	}
 	return answer, err
 }

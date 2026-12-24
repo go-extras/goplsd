@@ -54,9 +54,9 @@ type Supplement struct {
 	// Partial replaces the answer about a file that the engine does not know.
 	Partial *Answer
 
-	// found reports that the files outside the build have everything that the
-	// engine does not know, so no other module has to be searched.
-	found bool
+	// found has the names of the call that files outside the build declare, so
+	// no other module has to be searched for them.
+	found []string
 }
 
 // Complete reports whether all files are classified. An incomplete result is a
@@ -173,8 +173,14 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	}
 	hint, err := l.hint(ctx, read, tool, params, outcome)
 	supplement.Text += hint
-	if tool == "go_workspace" || !supplement.found && (outcome.unknown() || (Outcome{Texts: []string{hint}}).unknown()) {
-		supplement.Text += l.view.otherModules(ctx)
+	said := Outcome{Texts: append(slices.Clone(outcome.Texts), hint)}
+	if tool == "go_workspace" {
+		supplement.Text += l.view.otherModules(ctx, missing{})
+		return supplement, err
+	}
+	wanted := missingIn(tool, params, said).without(supplement.found)
+	if len(wanted.all()) != 0 || said.unknown() && len(supplement.found) == 0 {
+		supplement.Text += l.view.otherModules(ctx, wanted)
 	}
 	return supplement, err
 }
@@ -276,7 +282,7 @@ func countFiles(count int) string {
 // searchAll searches each name of a query such as "Open|Close".
 func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, params callArguments, outcome Outcome) (Supplement, error) {
 	queries, _ := alternatives(params.Query) // The engine names those that are too many.
-	all := Supplement{found: true}
+	var all Supplement
 	for _, query := range queries {
 		params.Query = query
 		prefix, empty := "", outcome.empty()
@@ -290,7 +296,9 @@ func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, para
 		if text != "" {
 			all.Text += prefix + text
 		}
-		all.found = all.found && (matched || !empty)
+		if matched {
+			all.found = append(all.found, query)
+		}
 	}
 	return all, nil
 }
@@ -414,6 +422,7 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		file = cmp.Or(declared, file)
 	}
+	asked := plainName(name)
 	name = name[strings.LastIndexByte(name, '.')+1:]
 	importPath, ok := l.view.importPath(filepath.Dir(file))
 	if !ok || name == "" || file == "" {
@@ -471,7 +480,7 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 		}
 		text.WriteString("\n")
 	}
-	return Supplement{Text: text.String(), found: true}, nil
+	return Supplement{Text: text.String(), found: []string{asked}}, nil
 }
 
 // declaration returns the file that declares a symbol such as "Type.Method" or

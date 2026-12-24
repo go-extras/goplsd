@@ -526,6 +526,19 @@ selects one of them. `go_workspace` lists them, too. Automatic mode registers
 the checkout if the session's module does not contain them all. Without a
 registration the answer lists them separately and says how to add one.
 
+The answer also says which of these modules has the name or package, with its
+position, or that none of them has it. For that, goplsd reads their source files
+for at most 2 seconds. It does not load the modules:
+
+```text
+> go_search {"query": "Second"}
+No symbols found.
+The project does not include these modules of the checkout. Set dir to ask about one of them:
+	/home/me/project/two
+		has Second (function) second.go:3
+	/home/me/project/one
+```
+
 If `go.work` exists but does not use a module, the `go` command refuses to work
 there, and so the tools cannot answer for it. The answer names these modules
 separately. Add them to `go.work`, or use a profile with `gowork` set to `off`.

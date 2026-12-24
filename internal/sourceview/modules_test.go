@@ -58,6 +58,12 @@ func TestAnswersNameOtherModules(t *testing.T) {
 			want := ""
 			if test.named {
 				want = others
+				switch test.tool {
+				case "go_symbol_references", "go_symbol_source", "go_call_hierarchy":
+					want += "Not found in their source files either: tools.Lint.\n"
+				case "go_search":
+					want += "Not found in their source files either: Lint.\n"
+				}
 			}
 			c.Check(got.Text, qt.Equals, want)
 		})
@@ -65,19 +71,20 @@ func TestAnswersNameOtherModules(t *testing.T) {
 
 	got, err := files.Supplement(t.Context(), tree.read, "go_package_api", json.RawMessage(`{"packagePaths":["example.com/tools"]}`), sourceview.Outcome{})
 	c.Assert(err, qt.IsNil)
-	c.Check(got.Text, qt.Equals, "Neither the project nor its dependencies have a package \"example.com/tools\".\n"+others)
+	c.Check(got.Text, qt.Equals, "Neither the project nor its dependencies have a package \"example.com/tools\".\n"+others+"Not found in their source files either: example.com/tools.\n")
 
 	// An answer from the source files names them, too.
 	text, err := ask(t, view, "go_search", map[string]any{"query": "Lint"})
 	c.Assert(err, qt.IsNil)
-	c.Check(text, qt.Equals, "No symbols found.\n"+others)
+	const nowhere = "Not found in their source files either: Lint.\n"
+	c.Check(text, qt.Equals, "No symbols found.\n"+others+nowhere)
 	text, err = ask(t, view, "go_search", map[string]any{"query": "Run"})
 	c.Assert(err, qt.IsNil)
 	c.Check(text, qt.Not(qt.Contains), title)
 
 	text, err = ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"Run", "Lint"}})
 	c.Assert(err, qt.IsNil)
-	c.Check(text, qt.Contains, "Not found in the source files of the workspace: Lint.\n"+others)
+	c.Check(text, qt.Contains, "Not found in the source files of the workspace: Lint.\n"+others+nowhere)
 
 	// A call cannot select a module without a registration.
 	view.Served = func(_ context.Context, modules []string) []string {
@@ -86,7 +93,7 @@ func TestAnswersNameOtherModules(t *testing.T) {
 	text, err = ask(t, view, "go_search", map[string]any{"query": "Lint"})
 	c.Assert(err, qt.IsNil)
 	c.Check(text, qt.Equals, "No symbols found.\n"+title+"\t"+in("app/examples")+"\n"+
-		"The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:\n\t"+in("tools")+"\n")
+		"The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:\n\t"+in("tools")+"\n"+nowhere)
 	view.Served = nil
 
 	// go.work decides which modules below it exist for the go command.
