@@ -9,7 +9,7 @@ gopls.
 
 Install the `goplsd` executable and start its service, as the
 [installation guide](https://github.com/go-extras/goplsd/blob/master/docs/install.md)
-describes. The plugin does not download or install anything. It runs the
+describes. You need v0.2.0 or newer. The plugin does not download or install anything. It runs the
 `goplsd` that it finds in `PATH`.
 
 ## What the plugin runs

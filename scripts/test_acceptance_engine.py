@@ -4,6 +4,7 @@ from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 import errno
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import acceptance_cell
 import acceptance_control
@@ -637,6 +638,31 @@ class EngineSuiteTests(unittest.TestCase):
                             entry(base + required + extra)
                         self.assertEqual(stopped.exception.code, 2)
                         self.assertFalse((root / "out").exists())
+
+
+class ServiceStartTests(unittest.TestCase):
+    PROFILE = {"indexTests": False, "tags": []}
+
+    def start(self, directory, body):
+        broker = directory / "goplsd"
+        broker.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        broker.chmod(0o700)
+        args = SimpleNamespace(broker=broker, go="/go", backend="/gopls", manifest="/m", timeout=30, mode="wall",
+                                  frontend="indexed", engine=False)
+        env = {"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": "-mod=readonly",
+               "PATH": os.environ["PATH"]}
+        with acceptance_navigation.product_session(args, self.PROFILE, env, directory, MagicMock()):
+            self.fail("the service did not start")
+
+    @unittest.skipIf(os.name == "nt", "the stand-in service is a shell script")
+    def test_reports_why_the_service_did_not_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            # $3 is the runtime directory. The service has to create it itself.
+            with self.assertRaisesRegex(scale.StartupError, "before binding its socket: goplsd: refused <directory>/run, absent$"):
+                self.start(Path(work).resolve(), 'test -e "$3" && state=present || state=absent\n'
+                           'echo first >&2; echo "goplsd: refused $3, $state" >&2; exit 1\n')
+            with self.assertRaisesRegex(scale.StartupError, "before binding its socket$"):
+                self.start(Path(work).resolve(), "exit 1\n")
 
 
 if __name__ == "__main__":

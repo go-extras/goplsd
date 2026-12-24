@@ -9,7 +9,8 @@ The [architecture](architecture.md) describes the intended service; the
 The foreground service implements `serve`, project registration/discovery,
 context inspection and retirement, qualified backend restart/upgrade, an MCP
 stdio bridge, status, read-only doctor and redacted support export. `help`, `-h`,
-`--help`, `version` and `--version` remain available. Invalid invocation returns
+`--help`, `version` and `--version` remain available, and `--help` after a
+command lists its flags. Invalid invocation returns
 exit 2; operational failure returns 1. MCP stdout contains protocol data only.
 `lsp` forwards independent editor sessions; `editor list` exposes expiring
 attachment handles and `mcp --editor-session` explicitly selects their unsaved

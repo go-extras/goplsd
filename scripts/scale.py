@@ -137,7 +137,7 @@ def run(*args, cwd=None, env=None, timeout=120):
 
 
 def environment(workspace, go, offline):
-    env = {key: os.environ[key] for key in ("PATH", "TMPDIR", "SYSTEMROOT") if key in os.environ}
+    env = {key: os.environ[key] for key in ("PATH", "TMPDIR", "SYSTEMROOT", "TEMP", "TMP") if key in os.environ}
     env.update(
         PATH=str(go.parent) + os.pathsep + os.defpath + os.pathsep + env.get("PATH", ""),
         HOME=str(workspace / "home"), XDG_CACHE_HOME=str(workspace / "xdg"),
@@ -145,6 +145,10 @@ def environment(workspace, go, offline):
         GOMODCACHE=str(workspace / "modcache"), GOCACHE=str(workspace / "gocache"),
         GOPACKAGESDRIVER="off", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
     )
+    if os.name == "nt":
+        # goplsd and Go look for the user's directories here and not in HOME.
+        env.update(USERPROFILE=env["HOME"], LOCALAPPDATA=str(workspace / "home" / "local"),
+                   APPDATA=str(workspace / "home" / "roaming"))
     # Keep archived broker comparisons in-memory unless a store arm supplies
     # an explicit directory. Older brokers ignore this setting.
     env["GOPLSD_ARTIFACT_STORE"] = "off"
