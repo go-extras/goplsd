@@ -72,6 +72,8 @@ type Request struct {
 	Lookup    string `json:"lookup,omitempty"`
 	Preparing bool   `json:"preparing,omitempty"`
 	Failed    bool   `json:"failed,omitempty"`
+	// Automatic marks a project.add that no user asked for.
+	Automatic bool `json:"automatic,omitempty"`
 }
 
 type Response struct {

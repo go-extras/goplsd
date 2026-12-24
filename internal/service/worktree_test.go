@@ -32,16 +32,17 @@ func TestRegistrationsOfDeletedWorktrees(t *testing.T) {
 	gitRun(t, ctx, in("app"), "init", "-q")
 	gitRun(t, ctx, in("app"), "add", ".")
 	gitRun(t, ctx, in("app"), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
-	names := []string{"named", "removed", "deleted", "locked", "changed", "chosen", "module", "kept"}
+	names := []string{"named", "removed", "deleted", "locked", "changed", "manual", "both", "module", "kept"}
 	for _, name := range names {
 		gitRun(t, ctx, in("app"), "worktree", "add", "-q", "--detach", in(name))
 	}
 	gitRun(t, ctx, in("app"), "worktree", "lock", in("locked"))
 
 	s, _ := testService(t)
-	add := func(config project.Config) {
+	add := func(name string, automatic bool) {
 		t.Helper()
-		c.Assert(s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+		config := project.Config{Root: in(name), Discovery: "none"}
+		c.Assert(s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &config, Automatic: automatic}).Error, qt.IsNil)
 	}
 	registered := func() map[string]project.Project {
 		t.Helper()
@@ -56,9 +57,12 @@ func TestRegistrationsOfDeletedWorktrees(t *testing.T) {
 		return found
 	}
 	for _, name := range []string{"app", "plain", "removed", "deleted", "locked", "changed", "module/sub", "kept"} {
-		add(project.Config{Root: in(name), Discovery: "none"})
+		add(name, true)
 	}
-	add(project.Config{Root: in("chosen"), Discovery: "none", Name: "mine"})
+	add("manual", false)
+	add("manual", true) // A later session does not make it automatic.
+	add("both", true)
+	add("both", false)
 	_, err = s.Choices(ctx, in("named")) // as a tool call with dir does
 	c.Assert(err, qt.IsNil)
 	changed := registered()["changed"]
@@ -69,18 +73,18 @@ func TestRegistrationsOfDeletedWorktrees(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(s.forgetWorktrees(ctx), qt.IsNil)
-	c.Assert(registered(), qt.HasLen, 10)
+	c.Assert(registered(), qt.HasLen, 11)
 
 	gitRun(t, ctx, in("app"), "worktree", "remove", in("named"))
 	gitRun(t, ctx, in("app"), "worktree", "remove", in("removed"))
 	c.Assert(os.RemoveAll(in("module/sub")), qt.IsNil) // The worktree is still there.
-	for _, name := range []string{"plain", "deleted", "locked", "changed", "chosen"} {
+	for _, name := range []string{"plain", "deleted", "locked", "changed", "manual", "both"} {
 		c.Assert(os.RemoveAll(in(name)), qt.IsNil)
 	}
 	// The repository can be on a volume that is not mounted.
 	c.Assert(os.Rename(in("app"), in("elsewhere")), qt.IsNil)
 	c.Assert(s.forgetWorktrees(ctx), qt.IsNil)
-	c.Assert(registered(), qt.HasLen, 10)
+	c.Assert(registered(), qt.HasLen, 11)
 	c.Assert(os.Rename(in("elsewhere"), in("app")), qt.IsNil)
 
 	c.Assert(s.forgetWorktrees(ctx), qt.IsNil)
@@ -89,7 +93,7 @@ func TestRegistrationsOfDeletedWorktrees(t *testing.T) {
 		_, found := left[name]
 		c.Check(found, qt.IsFalse, qt.Commentf(name))
 	}
-	for _, name := range []string{"app", "plain", "locked", "changed", "chosen", "module/sub", "kept"} {
+	for _, name := range []string{"app", "plain", "locked", "changed", "manual", "both", "module/sub", "kept"} {
 		_, found := left[name]
 		c.Check(found, qt.IsTrue, qt.Commentf(name))
 	}

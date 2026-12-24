@@ -159,10 +159,12 @@ next to the MCP server and does not replace it.
 
 An agent reads the instructions of the MCP server at the start. After some
 hours of work it often searches Go code with `grep` and `sed` again. The plugin
-`goplsd-reminder` looks at each shell command before it runs. If the command
-searches a Go declaration or the uses of a name, the agent also gets one line
-with the goplsd call for it, such as
-`go_symbol_source {"symbols":["Lease.Release"]}`.
+`goplsd-reminder` looks at each shell command before it runs. If it recognizes
+the search for a Go declaration or for the uses of a name, the agent also gets
+one line with the goplsd call for it, such as
+`go_symbol_source {"symbols":["Lease.Release"]}`. It knows the usual forms of
+`grep`, `rg`, `git grep` and `sed -n`. Other searches, such as one for a text or
+for all functions of a directory, get no reminder.
 
 ```sh
 claude plugin marketplace add go-extras/goplsd
@@ -176,8 +178,9 @@ agent is in another worktree, the agent gets a line with the `dir` to add.
 The plugin runs `goplsd remind` from `PATH`. It does not change, block or
 approve a command, and the command runs also if the reminder fails. A session
 gets at most one reminder about a search in 10 minutes. The commands are not stored and not
-sent anywhere. The cache directory of goplsd only has an empty file for each
-session, named by a hash, and removes it after a day.
+sent anywhere. The cache directory of goplsd only gets an empty file for each
+reminder, named by a hash of the session. The next reminder of any session
+removes the files that are older than a day.
 
 ### Clients with mcpServers
 
@@ -578,7 +581,7 @@ On a `--resilient` connection the Go tools take an absolute path for that:
 A new worktree of a registered project needs no registration, wherever it is.
 If the project was registered automatically, the first call with a path in the
 worktree registers this worktree with the same build profiles. The registration
-ends with the worktree. For a project
+usually [ends with the worktree](runtime.md#build-and-run). For a project
 that goplsd does not know, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of

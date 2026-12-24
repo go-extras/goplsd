@@ -39,24 +39,56 @@ func (r *Registry) Worktrees(ctx context.Context) (found map[string]Worktree, er
 	return found, err
 }
 
-// NoteWorktree remembers the worktree of a registration, and drops the notes
-// about registrations that do not exist anymore.
-func (r *Registry) NoteWorktree(ctx context.Context, id string, worktree Worktree) error {
-	return r.locked(ctx, false, func(state *diskState) (bool, error) {
+// AddWorktree is Add for a registration that goplsd makes on its own in a Git
+// worktree. RemoveWorktree can remove it. If the registration exists already,
+// it stays as it is.
+func (r *Registry) AddWorktree(ctx context.Context, config Config, worktree Worktree) (Project, error) {
+	return r.add(ctx, config, &worktree)
+}
+
+// RemoveWorktree removes a registration of AddWorktree if its worktree is gone.
+// It keeps one that somebody changed or added again with Add.
+func (r *Registry) RemoveWorktree(ctx context.Context, id string, gone func(Worktree) bool) (result Project, removed bool, err error) {
+	err = r.transaction(ctx, func(state *diskState) (bool, error) {
 		notes, err := r.readWorktrees()
 		if err != nil {
 			return false, err
 		}
-		known := func(id string) bool {
-			return slices.ContainsFunc(state.Projects, func(entry diskProject) bool { return entry.ID == id })
+		i := slices.IndexFunc(state.Projects, func(entry diskProject) bool { return entry.ID == id })
+		worktree, noted := notes[id]
+		if i < 0 || state.Projects[i].Revision != 1 {
+			return false, r.dropNote(id)
 		}
-		if !known(id) {
-			return false, registryError(contract.CodeUnknownContext, nil)
+		if !noted || !gone(worktree) {
+			return false, nil
 		}
-		notes[id] = worktree
-		maps.DeleteFunc(notes, func(id string, _ Worktree) bool { return !known(id) })
-		return false, r.writeWorktrees(notes)
+		result, removed = snapshot(state.Projects[i]), true
+		state.Projects = slices.Delete(state.Projects, i, i+1)
+		return true, nil
 	})
+	return result, removed, err
+}
+
+// note also drops the notes about registrations that do not exist anymore.
+func (r *Registry) note(state *diskState, id string, worktree Worktree) error {
+	notes, err := r.readWorktrees()
+	if err != nil {
+		return err
+	}
+	notes[id] = worktree
+	maps.DeleteFunc(notes, func(id string, _ Worktree) bool {
+		return !slices.ContainsFunc(state.Projects, func(entry diskProject) bool { return entry.ID == id })
+	})
+	return r.writeWorktrees(notes)
+}
+
+func (r *Registry) dropNote(id string) error {
+	notes, err := r.readWorktrees()
+	if _, noted := notes[id]; err != nil || !noted {
+		return err
+	}
+	delete(notes, id)
+	return r.writeWorktrees(notes)
 }
 
 // readWorktrees returns no notes if goplsd cannot use the file. They only

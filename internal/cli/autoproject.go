@@ -305,7 +305,7 @@ func (projects launchRegistry) registerRoot(ctx context.Context, runtimeDir, roo
 	// An automatic registration covers just this physical tree. It grants no
 	// extra edit roots or discovery of other checkouts of the repository.
 	cfg := project.Config{Root: root, Discovery: "none"}
-	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.add", Config: &cfg})
+	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.add", Config: &cfg, Automatic: true})
 	if err != nil {
 		return launchTarget{}, err
 	}
@@ -366,7 +366,7 @@ func (projects launchRegistry) addCheckout(ctx context.Context, runtimeDir, cwd,
 		return projects, err
 	}
 	cfg := project.Config{Root: checkout, Discovery: "none"}
-	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.add", Config: &cfg})
+	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.add", Config: &cfg, Automatic: true})
 	if err != nil {
 		return nil, err
 	}

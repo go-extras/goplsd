@@ -90,7 +90,9 @@ independent. Missing or temporarily unmounted registrations remain in the
 registry, with one exception: a worktree that goplsd registered on its own, for
 a session, an editor or a tool call, disappears from the list within a minute
 after the worktree is deleted. It stays if the repository is not available, if
-the worktree has a `git worktree lock`, or if somebody changed its settings.
+the worktree has a `git worktree lock`, if somebody changed its settings, or if
+somebody also added it with `goplsd project add`. Registrations that an older
+goplsd or launcher made stay, too. Remove them with `goplsd project remove`.
 Refreshing discovery never creates, moves, repairs or prunes a worktree.
 
 ```sh
@@ -835,9 +837,9 @@ another symbol with the same name, and a call through an interface can be
 missing. For complete answers, add a profile with the other `goos` or build
 tags to the project. If the files cannot be read within five seconds, the
 answer comes without the addition. If `go_symbol_references` asks about several
-symbols, it keeps what it has by then and names the symbols that are missing.
-Connections without `--resilient` and
-`goplsd_dispatch` return the native answers unchanged.
+symbols and at least one of them is complete by then, the answer keeps its
+notes and names the symbols that are missing. Connections without `--resilient`
+and `goplsd_dispatch` return the native answers unchanged.
 
 ## Profiles and dependency scope
 

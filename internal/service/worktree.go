@@ -50,15 +50,11 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 			return false, nil
 		}
 	}
-	p, err := s.registry.Add(ctx, config)
+	_, err = s.register(ctx, config)
 	if codeOf(err) == contract.CodeConflict {
 		return true, nil // Another client was faster.
 	}
-	if err != nil {
-		return false, err
-	}
-	s.noteWorktree(ctx, p)
-	return true, nil
+	return err == nil, err
 }
 
 // relative is a project in another checkout of the same repository.
@@ -139,51 +135,42 @@ func closestRelative(relatives []relative, directory string) (*relative, error) 
 	return &closest[0], nil
 }
 
-// noteWorktree remembers a registration that goplsd made on its own for a
-// linked worktree, so it can be removed together with the worktree.
-func (s *Service) noteWorktree(ctx context.Context, p project.Project) {
-	checkout := workspace.CheckoutOf(p.ResolvedRoot)
-	if checkout == "" {
-		return
+// register adds a registration that no user asked for. In a linked worktree it
+// goes with the worktree. Nothing is lost then: the next session there makes a
+// new one.
+func (s *Service) register(ctx context.Context, config project.Config) (project.Project, error) {
+	root, err := project.CanonicalPath(config.Root)
+	if err != nil {
+		return s.registry.Add(ctx, config) // It has the right error for this.
 	}
-	directory, err := watch.WorktreeGitDirectory(checkout)
-	if err == nil && directory != "" {
-		err = s.registry.NoteWorktree(ctx, p.ID, project.Worktree{Root: checkout, GitDirectory: directory})
+	if checkout := workspace.CheckoutOf(root); checkout != "" {
+		directory, err := watch.WorktreeGitDirectory(checkout)
+		if err == nil && directory != "" {
+			return s.registry.AddWorktree(ctx, config, project.Worktree{Root: checkout, GitDirectory: directory})
+		}
+		if err != nil {
+			s.config.Logger.Warn("the registration stays after its worktree", "error", err)
+		}
 	}
-	if err != nil { // The registration works without the note.
-		s.config.Logger.Warn("worktree not noted", "projectId", p.ID, "error", err)
-	}
+	return s.registry.Add(ctx, config)
 }
 
-// ownRegistration reports whether a client registered a directory without any
-// choice of its user, as the launcher does. Nothing is lost if goplsd removes
-// such a registration: the next session makes it again.
-func ownRegistration(config project.Config) bool {
-	return reflect.DeepEqual(config, project.Config{Root: config.Root, Discovery: "none"})
-}
-
-// forgetWorktrees removes the noted registrations whose worktree is gone. The
-// user can have changed the settings of a registration, and then it stays.
+// forgetWorktrees removes the registrations of register whose worktree is gone.
 func (s *Service) forgetWorktrees(ctx context.Context) error {
 	notes, err := s.registry.Worktrees(ctx)
-	if err != nil || len(notes) == 0 {
-		return err
-	}
-	projects, err := s.registry.Registrations(ctx)
 	if err != nil {
 		return err
 	}
-	for _, p := range projects {
-		note, ok := notes[p.ID]
-		if !ok || p.Revision != 1 || !worktreeGone(note) {
+	for id, worktree := range notes {
+		if !worktreeGone(worktree) {
 			continue
 		}
-		p, removeErr := s.registry.Remove(ctx, p.ID, p.Revision)
-		if _, committed := errors.AsType[*project.CommittedError](removeErr); removeErr != nil && !committed {
-			err = errors.Join(err, removeErr)
-			continue
+		// The registry asks again under its lock, because a client can create the
+		// worktree anew at any time.
+		p, removed, removeErr := s.registry.RemoveWorktree(ctx, id, worktreeGone)
+		if _, committed := errors.AsType[*project.CommittedError](removeErr); removed && (removeErr == nil || committed) {
+			_, removeErr = s.finishMutation(ctx, p, removeErr, "worktree_removed")
 		}
-		_, removeErr = s.finishMutation(ctx, p, removeErr, "worktree_removed")
 		err = errors.Join(err, removeErr)
 	}
 	return err
