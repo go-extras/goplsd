@@ -60,6 +60,17 @@ func project(c *qt.C) string {
 
 type toolInput map[string]string
 
+// environment has the variables that a test uses. The other ones are unknown.
+func environment(project string) func(string) (string, bool) {
+	variables := map[string]string{
+		"WORK": filepath.Dir(project), "HOME": filepath.Dir(project), "SLASH": filepath.Dir(project) + "/", "NAME": "NewLease", "TWO": "lease other",
+	}
+	return func(name string) (string, bool) {
+		value, ok := variables[name]
+		return value, ok
+	}
+}
+
 func run(c *qt.C, marks, session, cwd, tool string, input toolInput, now time.Time) string {
 	return runFrom(c, cwd, marks, session, cwd, tool, input, now)
 }
@@ -68,7 +79,7 @@ func runFrom(c *qt.C, project, marks, session, cwd, tool string, input toolInput
 	data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": tool, "tool_input": input})
 	c.Assert(err, qt.IsNil)
 	var out strings.Builder
-	c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, reminder.Session{Project: project, Marks: marks, Now: now}), qt.IsNil)
+	c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, reminder.Session{Project: project, Marks: marks, Now: now, Environment: environment(project)}), qt.IsNil)
 	if out.Len() == 0 {
 		return ""
 	}
@@ -211,6 +222,58 @@ func TestShellCommands(t *testing.T) {
 		{"open quote", `grep -rn "func NewLease`, source + `{"symbols":["NewLease"]}`},
 		{"only a program", `grep`, ""},
 		{"first look-up of a line", `grep -rn "lease expired" .; grep -rn "func NewLease" .; grep -rn "func newPool" .`, source + `{"symbols":["NewLease"]}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			c.Assert(run(c, c.TempDir(), "session", app, "Bash", toolInput{"command": test.command}, time.Now()), qt.Equals, test.want)
+		})
+	}
+}
+
+// Agents name the directory of their work once and use it in each command.
+func TestVariables(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir := project(c)
+	app := filepath.Join(dir, "app")
+	other, err := json.Marshal(filepath.Join(dir, "other"))
+	c.Assert(err, qt.IsNil)
+	const here = `go_symbol_source {"symbols":["NewLease"]}`
+	there := `go_symbol_source {"symbols":["NewLease"],"dir":` + string(other) + `}`
+	const search = `grep -rn "func NewLease" `
+	tests := []struct{ name, command, want string }{
+		{"of the environment", `cd $WORK/other && ` + search + `.`, there},
+		{"in quotes", `cd "$WORK/other" && ` + search + `.`, there},
+		{"in braces", `cd ${WORK}/other && ` + search + `.`, there},
+		{"without the last slash", `cd "${SLASH%/}/other" && ` + search + `.`, there},
+		{"in single quotes", `grep -rn 'func $NAME(' .`, ""},
+		{"home directory", `cd ~/other && ` + search + `.`, there},
+		{"home directory of a user", `cd ~someone/other && ` + search + `.`, ""},
+		{"of the line", `D=../other; ` + search + `$D`, there},
+		{"on a line of its own", "D=../other\n" + search + "$D", there},
+		{"from another one", `T=$WORK/other; cd $T; ` + search + `.`, there},
+		{"exported", `export D=../other; ` + search + `"$D"`, there},
+		{"two at once", `A=1 D=../other; ` + search + `$D`, there},
+		{"after a condition", `[ -d x ] && D=../other; ` + search + `$D`, there},
+		{"changed", `D=../scripts; D=../other; ` + search + `$D`, there},
+		{"instead of the environment", `WORK=..; ` + search + `$WORK/other`, there},
+		{"unknown instead of the environment", `WORK=$(pwd); ` + search + `$WORK/other`, ""},
+		{"extended", `D=../oth; D+=er; ` + search + `$D`, ""},
+		{"with a list", `D=(../other lease); ` + search + `$D`, ""},
+		{"only for a command", `D=../other true; ` + search + `$D`, ""},
+		{"of a loop", `D=../other; for D in lease; do ` + search + `$D; done`, ""},
+		{"from the input", `D=../other; read -r D; ` + search + `$D`, ""},
+		{"removed", `D=../other; unset D; ` + search + `$D`, ""},
+		{"of a subshell", `(D=../other); ` + search + `$D`, ""},
+		{"in a subshell", `D=../other; (` + search + `$D)`, there},
+		{"in a pipe", `true | D=../other; ` + search + `$D`, ""},
+		{"with two words", search + `$TWO`, ""},
+		{"with a modifier of zsh", search + `$WORK:h`, ""},
+		{"with another expansion", search + `${WORK:-.}`, ""},
+		{"in the pattern", `grep -rn "func $NAME(" .`, here},
+		{"position", search + `$1`, ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

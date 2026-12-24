@@ -31,9 +31,9 @@ type lookup struct {
 }
 
 // find returns the look-ups of a shell line in the order of its commands.
-func find(ctx context.Context, line, dir string) []lookup {
+func find(ctx context.Context, line string, started shell) []lookup {
 	var found []lookup
-	for _, command := range parseShell(line, dir) {
+	for _, command := range parseShell(line, started) {
 		if command.input {
 			continue // It filters the output of another command.
 		}

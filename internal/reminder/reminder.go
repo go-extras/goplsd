@@ -79,7 +79,9 @@ type Session struct {
 	// another worktree, which has different code.
 	Project string
 	Marks   string // the directory for the time of the last reminders
-	Now     time.Time
+	// Environment looks up a variable that the shell of the agent has, too.
+	Environment func(string) (string, bool)
+	Now         time.Time
 }
 
 // Run reads one tool call and writes a reminder if goplsd has a call for it.
@@ -101,7 +103,7 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
 		return write(stdout, text) // Each such answer is about the wrong code.
 	}
-	text := remind(ctx, c, s.Project)
+	text := remind(ctx, c, s)
 	if text == "" {
 		return nil
 	}
@@ -172,16 +174,16 @@ func coveredFrom(ctx context.Context, started, module string) bool {
 	})
 }
 
-func remind(ctx context.Context, c call, started string) string {
+func remind(ctx context.Context, c call, s Session) string {
 	var lookups []lookup
 	switch c.Tool {
 	case "Bash":
-		lookups = find(ctx, c.Input.Command, c.Dir)
+		lookups = find(ctx, c.Input.Command, shell{dir: c.Dir, environment: s.Environment})
 	case "Grep":
 		lookups = grepTool(c)
 	}
 	for _, l := range lookups {
-		if arguments := l.arguments(started); arguments != "" {
+		if arguments := l.arguments(s.Project); arguments != "" {
 			return "goplsd can answer this without a text search: " + l.tool + " " + arguments + ". It knows types, scopes and build tags."
 		}
 	}
