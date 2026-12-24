@@ -288,6 +288,34 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	c.Assert(got.Partial.CanMiss, qt.Not(qt.Equals), "")
 }
 
+func TestSupplementKeepsWhatItHasAtTheDeadline(t *testing.T) {
+	c := qt.New(t)
+	view, tree, root := builds(t)
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	outcome := sourceview.Outcome{Texts: []string{"watch.Open: References: 1 in 1 files\nwatch.Source: References: 1 in 1 files\nuser: References: 1 in 1 files\n"}}
+	ask := func(reads int) (sourceview.Supplement, error) {
+		read := func(ctx context.Context, paths []string, visit func(string, []byte)) error {
+			if reads--; reads < 0 {
+				return context.DeadlineExceeded
+			}
+			return tree.read(ctx, paths, visit)
+		}
+		return files.Supplement(t.Context(), read, "go_symbol_references", json.RawMessage(`{"symbol":"watch.Open|watch.Source|user"}`), outcome)
+	}
+	_, err = ask(0)
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	reads := 1
+	got, err := ask(reads)
+	for ; err != nil; got, err = ask(reads) {
+		c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+		reads++
+	}
+	c.Assert(got.Text, qt.Equals, "watch.Open: The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. Paths are relative to "+filepath.ToSlash(root)+
+		"\n\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n"+
+		"INCOMPLETE: the files outside the build were not checked for watch.Source, user.\n")
+}
+
 func TestLeftOutReadsOnlyChangedFiles(t *testing.T) {
 	c := qt.New(t)
 	view, tree, root := builds(t)
