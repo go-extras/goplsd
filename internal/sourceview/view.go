@@ -59,10 +59,11 @@ type Answer struct {
 type question func(*View, context.Context, json.RawMessage) (Answer, error)
 
 var questions = map[string]question{
-	"go_workspace":    (*View).workspace,
-	"go_search":       (*View).search,
-	"go_package_api":  (*View).packageAPI,
-	"go_file_context": (*View).fileContext,
+	"go_workspace":     (*View).workspace,
+	"go_search":        (*View).search,
+	"go_package_api":   (*View).packageAPI,
+	"go_file_context":  (*View).fileContext,
+	"go_symbol_source": (*View).source,
 }
 
 // Tools returns the names of the Go tools with a useful partial answer. A list

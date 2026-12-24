@@ -29,10 +29,10 @@ const (
 
 // dirTools can be called without a file. On a resilient connection they take a
 // dir. The engine does not know it.
-var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references"}
+var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source"}
 
 // fileTools take one file, and it must be a Go file.
-var fileTools = []string{"go_file_context", "go_symbol_references", "go_rename_symbol"}
+var fileTools = []string{"go_file_context", "go_symbol_references", "go_symbol_source", "go_rename_symbol"}
 
 // visit is another registered project or Git worktree that a call of this
 // connection named by a path. It loads in the background, gives partial

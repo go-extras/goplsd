@@ -47,8 +47,8 @@ func TestNativeAuditCoversPinnedDefaultAndOptionalTools(t *testing.T) {
 	c := qt.New(t)
 	// Source: gopls/v0.24.0 internal/mcp/mcp.go addToolByName. Optional
 	// entries remain audited even when a profile disables them in the catalog.
-	// go_call_hierarchy is only in the embedded core.
-	want := []string{"go_call_hierarchy", "go_context", "go_diagnostics", "go_file_context", "go_file_diagnostics", "go_file_metadata", "go_package_api", "go_references", "go_rename_symbol", "go_search", "go_symbol_references", "go_vulncheck", "go_workspace"}
+	// go_call_hierarchy and go_symbol_source are only in the embedded core.
+	want := []string{"go_call_hierarchy", "go_context", "go_diagnostics", "go_file_context", "go_file_diagnostics", "go_file_metadata", "go_package_api", "go_references", "go_rename_symbol", "go_search", "go_symbol_references", "go_symbol_source", "go_vulncheck", "go_workspace"}
 	var got []string
 	for name := range NativeAudit() {
 		got = append(got, name)

@@ -419,7 +419,7 @@ func TestResilientInstructionsNameTheTools(t *testing.T) {
 		c.Errorf("%d bytes, and Claude Code cuts the text after 2 KB", size)
 	}
 	c.Assert(resilientInstructions, qt.Contains, "instead of a text search")
-	for _, tool := range []string{"go_search", "go_symbol_references", "go_call_hierarchy", "go_package_api", "go_diagnostics"} {
+	for _, tool := range []string{"go_search", "go_symbol_source", "go_symbol_references", "go_call_hierarchy", "go_package_api", "go_diagnostics"} {
 		c.Check(resilientInstructions, qt.Contains, "\n- "+tool+": ")
 	}
 }

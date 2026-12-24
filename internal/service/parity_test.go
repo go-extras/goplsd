@@ -103,4 +103,5 @@ func TestSharedEngineBaselineHarnessCoversTheContract(t *testing.T) {
 	}
 	c.Assert(baselineHarnessCases(frozen, false), qt.Not(qt.HasLen), 0)
 	c.Assert(baselineHarnessCases(frozen, true), qt.Contains, "mcp/go_call_hierarchy")
+	c.Assert(baselineHarnessCases(frozen, true), qt.Contains, "mcp/go_symbol_source")
 }

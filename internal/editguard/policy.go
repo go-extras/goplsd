@@ -43,7 +43,7 @@ func NativeAudit() map[string]Effect {
 		"go_diagnostics": ProposalOnly, "go_file_diagnostics": ProposalOnly,
 		"go_rename_symbol": ProposalOnly, "go_vulncheck": DeniedSubprocess,
 		// Only in the embedded core.
-		"go_call_hierarchy": ReadOnly,
+		"go_call_hierarchy": ReadOnly, "go_symbol_source": ReadOnly,
 	}
 }
 

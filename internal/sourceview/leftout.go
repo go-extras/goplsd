@@ -140,6 +140,7 @@ type callArguments struct {
 	File         string   `json:"file"`
 	Files        []string `json:"files"`
 	Symbol       string   `json:"symbol"`
+	Symbols      []string `json:"symbols"`
 	PackagePaths []string `json:"packagePaths"`
 	Direction    string   `json:"direction"`
 	From         string   `json:"from"`
@@ -181,7 +182,7 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
 	case "go_search":
-		text, err := l.search(ctx, read, paths, params, outcome.empty())
+		text, err := l.searchAll(ctx, read, paths, params, outcome)
 		return Supplement{Text: text}, err
 	case "go_package_api":
 		return Supplement{Text: l.packages(paths, params.PackagePaths)}, nil
@@ -195,6 +196,8 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 			return Supplement{}, nil
 		}
 		return Supplement{Text: l.diagnostics(params.Files)}, nil
+	case "go_symbol_source":
+		return l.source(ctx, read, paths, params, outcome)
 	case "go_symbol_references", "go_rename_symbol":
 		if l.files[params.File].out != nil {
 			paths = slices.Sorted(maps.Keys(l.files))
@@ -256,6 +259,26 @@ func countFiles(count int) string {
 	return strconv.Itoa(count) + " Go files"
 }
 
+// searchAll searches each name of a query such as "Open|Close".
+func (l *LeftOut) searchAll(ctx context.Context, read Read, paths []string, params callArguments, outcome Outcome) (string, error) {
+	queries := alternatives(params.Query)
+	if len(queries) < 2 {
+		return l.search(ctx, read, paths, params, outcome.empty())
+	}
+	var all strings.Builder
+	for _, query := range queries {
+		params.Query = query
+		text, err := l.search(ctx, read, paths, params, outcome.emptyFor(query))
+		if err != nil {
+			return "", err
+		}
+		if text != "" {
+			all.WriteString(query + ": " + text)
+		}
+	}
+	return all.String(), nil
+}
+
 func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params callArguments, empty bool) (string, error) {
 	words := queryWords(params.Query)
 	if len(words) == 0 {
@@ -272,7 +295,7 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 		return "", err
 	}
 	tests := ""
-	if other := params.withoutTests(matches); len(other) != len(matches) && (len(other) != 0 || !empty) {
+	if other := withoutTestFiles(params.Query, params.IncludeTests, matches); len(other) != len(matches) && (len(other) != 0 || !empty) {
 		matches, tests = other, "Of the files outside this build, _test.go files with matches are left out. Set include_tests to search them.\n"
 	}
 	// The name of a type also matches all its fields and methods.

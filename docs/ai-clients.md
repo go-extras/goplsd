@@ -345,10 +345,41 @@ If your client does not show this text, or an agent still searches Go code with
 
 ```markdown
 For Go code, use the goplsd tools instead of grep: go_search finds a
-declaration, go_symbol_references all uses of a symbol, go_call_hierarchy the
-callers and the way from main, go_package_api the API of a package, and
-go_diagnostics the errors after an edit.
+declaration, go_symbol_source shows the code of functions and types by name,
+go_symbol_references all uses of a symbol, go_call_hierarchy the callers and the
+way from main, go_package_api the API of a package, and go_diagnostics the
+errors after an edit.
 ```
+
+## Read code by name
+
+`go_symbol_source` returns the source of functions, methods, types, constants
+and variables. It replaces a search for the position and a guess how many lines
+to read:
+
+```json
+{"name": "go_symbol_source", "arguments": {"symbols": ["Lease.Release", "manager.Options"]}}
+```
+
+```text
+Paths are relative to /home/me/project
+
+internal/manager/lease.go:44-61
+(the code with its comment)
+
+internal/manager/types.go:81-100
+(the code with its comment)
+```
+
+One call takes up to 20 names. A type also has a list of its methods with their
+lines. A field shows its struct, and a constant its group if that has fewer
+than 60 lines. If two or three declarations have the name, the answer shows all
+of them. If there are more, it lists them. A declaration with more than 400
+lines is cut, and an answer has at most 60 KB. Both cases are marked.
+
+The tool also finds declarations in imported packages, such as
+`http.Client.Do`. It answers while the project is still loading, and for files
+that the build leaves out.
 
 ## Follow a call chain
 
@@ -433,7 +464,7 @@ gets shorter answers than other connections:
   If there are none, it shows up to ten rough matches, and those in dependencies
   only if the project has no match. It searches `_test.go` files if
   `include_tests` is set, if the query contains `test`, or if no other name
-  contains the query.
+  contains the query. A query can have up to ten names, as in `Open|Close`.
 - `go_symbol_references` groups the references by file, with one source line for
   each. If there are more than 100, some files have only line numbers. After
   600, they have only the number of references. For a method, it says that uses
@@ -462,11 +493,11 @@ A session belongs to the checkout in which it started. Agents often work in a
 Git worktree that they created later, or look something up in another project.
 On a `--resilient` connection the Go tools take an absolute path for that:
 
-- `go_file_context`, `go_symbol_references`, `go_rename_symbol` and
-  `go_diagnostics` with `files` answer for the project and the worktree that
+- `go_file_context`, `go_symbol_source`, `go_symbol_references`,
+  `go_rename_symbol` and `go_diagnostics` with `files` answer for the project and the worktree that
   contain the file.
-- `go_search`, `go_symbol_references`, `go_call_hierarchy`, `go_package_api`
-  and `go_diagnostics` also work without a file. They take `dir`, for example
+- `go_search`, `go_symbol_source`, `go_symbol_references`,
+  `go_call_hierarchy`, `go_package_api` and `go_diagnostics` also work without a file. They take `dir`, for example
   `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
 
 A new worktree of a registered project needs no registration. For a project
@@ -493,12 +524,12 @@ A file argument can be an absolute path, a `file://` URI or a path relative to
 the root of the Go project. `go_package_api` needs import paths. On a
 `--resilient` connection it also accepts the directory of a package.
 
-`go_symbol_references` and `go_call_hierarchy` need only the name of a symbol,
-such as `Type.Method`. If several symbols have the name, the answer lists them.
+`go_symbol_source`, `go_symbol_references` and `go_call_hierarchy` need only the
+name of a symbol, such as `Type.Method`. If several symbols have the name, the answer lists them.
 Then put the package name or path before it, as in `store.Type.Method` or
-`example.com/app/store.Type.Method`. `go_symbol_references` also finds symbols
-of a dependency or the standard library, such as `json.Decoder.Decode`, if the
-project imports the package. With `file`, a name means what it means in that
+`example.com/app/store.Type.Method`. `go_symbol_source` and
+`go_symbol_references` also find symbols of a dependency or the standard
+library, such as `json.Decoder.Decode`, if the project imports the package. With `file`, a name means what it means in that
 file. `go_rename_symbol` always needs the file.
 
 On a `--resilient` connection, an answer without a result gives the reason: the

@@ -147,6 +147,7 @@ func TestFileSelectsItsProject(t *testing.T) {
 			{"go_file_context", map[string]any{"file": watch.PathURI(filepath.Join(other, "x.go"))}, "other"},
 			{"go_diagnostics", map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(tree, "b.go")}}, "tree"},
 			{"go_call_hierarchy", map[string]any{"symbol": "F", "from_file": filepath.Join(other, "x.go")}, "other"},
+			{"go_symbol_source", map[string]any{"file": filepath.Join(other, "x.go"), "symbols": []string{"F"}}, "other"},
 			{"go_workspace", map[string]any{"dir": other}, "other"},
 			{"go_search", map[string]any{"query": "x"}, "main"},
 		} {
@@ -447,7 +448,7 @@ func TestToolsTakeADir(t *testing.T) {
 		data, err := json.Marshal(tool.InputSchema)
 		c.Assert(err, qt.IsNil)
 		switch tool.Name {
-		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references":
+		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source":
 			c.Check(string(data), qt.Contains, "(default: /main)", qt.Commentf("%s", tool.Name))
 		default:
 			c.Check(string(data), qt.Not(qt.Contains), "/main", qt.Commentf("%s", tool.Name))

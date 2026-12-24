@@ -657,8 +657,8 @@ the name of the session's profile, the call uses it, and otherwise its default
 profile. Up to eight other checkouts stay attached at a time. One that has no
 call for five minutes is released.
 
-`go_workspace`, `go_search`, `go_package_api` and `go_file_context` do not wait
-that long. Five seconds after the start of the load they answer from the source
+`go_workspace`, `go_search`, `go_symbol_source`, `go_package_api` and
+`go_file_context` do not wait that long. Five seconds after the start of the load they answer from the source
 files. Such an answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
@@ -671,7 +671,8 @@ with `minSequence` always waits for the loaded project.
 A partial answer covers the main modules of the workspace with the target and
 the build tags of the profile. It does not cover dependencies or the standard
 library. `go_search` finds names that contain the query, but not those that
-match only roughly. `go_file_context` shows package-level declarations, but not
+match only roughly. `go_symbol_source` does not find methods that a type has
+from an embedded type. `go_file_context` shows package-level declarations, but not
 the methods and fields that the file uses. If the source files do not answer a
 question, for example one about a package of a dependency, the call waits for
 the project as before.
@@ -796,6 +797,7 @@ such as `GOOS=linux` or `-tags=integration`.
 | --- | --- |
 | `go_workspace` | The platform of the build, and the number of files that it leaves out, by setting. |
 | `go_search` | Declarations in these files. If the engine finds nothing either, the answer says that they were searched. |
+| `go_symbol_source` | The code of a declaration that only these files have, or the positions of the variants for other builds. |
 | `go_package_api` | The files of the package that are left out. |
 | `go_symbol_references` | Files that mention the name and are in the same package or import it. |
 | `go_call_hierarchy` | The same list for a question about callers, and for any question about a function in such a file. The call names that file with `file`, or with `from_file`. |
@@ -979,9 +981,10 @@ paths. This makes aliases such as macOS `/var` and Windows short directory names
 select the same files as the keeper. Other arguments, native schemas and result
 content retain their native form.
 
-`go_call_hierarchy` follows calls between functions. It is part of the
-embedded engine, and the private backend does not have it. See
-[follow a call chain](ai-clients.md#follow-a-call-chain).
+`go_call_hierarchy` follows calls between functions, and `go_symbol_source`
+shows code by name. They are part of the embedded engine, and the private backend
+does not have them. See [follow a call chain](ai-clients.md#follow-a-call-chain)
+and [read code by name](ai-clients.md#read-code-by-name).
 
 Rename and diagnostics quick fixes return proposed edits. The broker never
 applies them and the keeper denies `workspace/applyEdit`. The whole proposal is

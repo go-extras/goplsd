@@ -31,6 +31,16 @@ func (o Outcome) empty() bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.HasPrefix(text, "No symbols found") })
 }
 
+// emptyFor reports whether a search has found nothing for one of its names.
+func (o Outcome) emptyFor(query string) bool {
+	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains("\n"+text, "\n"+query+": No symbols found") })
+}
+
+// missing reports whether the engine does not know one of the symbols.
+func (o Outcome) missing(name string) bool {
+	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains(text, "no symbol "+name+" in the workspace") })
+}
+
 // hint tells what is wrong with the arguments of a call that failed or found
 // nothing. The errors of the engine do not name the reason.
 func (l *LeftOut) hint(ctx context.Context, read Read, tool string, params callArguments, outcome Outcome) (string, error) {

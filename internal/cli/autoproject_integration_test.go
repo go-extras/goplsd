@@ -125,6 +125,7 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
 		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_symbol_source", map[string]any{"symbols": []string{"TaggedMarker"}}, "func TaggedMarker()"},
 		{"go_package_api", map[string]any{"packagePaths": []string{"example.test/second/pkg"}}, "leaves out these files"},
 	} {
 		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})

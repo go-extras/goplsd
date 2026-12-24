@@ -199,6 +199,18 @@
       ]
     },
     {
+      "name": "go_symbol_source",
+      "catalog": "engine",
+      "effect": "read_only",
+      "inputs": "symbols, a list of names, optionally with file. The schema is in internal/service/engine_catalog.json.",
+      "outputs": "The source code of each declaration with its file and lines. For a type also its methods and their lines.",
+      "configuration": "On by default in the embedded engine. The profile's mcpTools setting can turn it off.",
+      "conformance": [
+        "TestEngineSharedEngineBaseline/mcp/go_symbol_source",
+        "TestEngineHybridCatalogMatchesBackend"
+      ]
+    },
+    {
       "name": "go_workspace",
       "catalog": "default",
       "effect": "read_only",
