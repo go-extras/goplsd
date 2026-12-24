@@ -173,9 +173,11 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	}
 	params.resolve(l.view)
 	if tool == "go_symbol_references" {
-		if several, _ := alternatives(params.Symbol); len(several) > 1 {
+		several := severalSymbols(params.Symbol)
+		if len(several) > 1 {
 			return l.eachSymbol(ctx, read, tool, params, several, outcome)
 		}
+		params.Symbol = several[0]
 	}
 	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
 	if err != nil || supplement.Partial != nil {
@@ -199,17 +201,25 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 // answer of the engine has a part for each of them.
 func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params callArguments, several []string, outcome Outcome) (Supplement, error) {
 	var all Supplement
-	aboutFile := l.fileHint(params.File) // It is the same for all symbols.
+	// These are the same for all symbols.
+	aboutFile, leavesOut := l.fileHint(params.File), ""
+	if l.files[params.File].out != nil {
+		leavesOut = l.unknownFile(params.File)
+	}
 	for i, part := range outcome.split(several) {
 		params.Symbol = several[i]
 		supplement, err := l.otherBuilds(ctx, read, tool, nil, params, part)
 		if err != nil {
 			return Supplement{}, err
 		}
-		if i > 0 && l.files[params.File].out != nil {
-			supplement.Text = strings.TrimPrefix(supplement.Text, l.unknownFile(params.File))
+		text, found := strings.CutPrefix(supplement.Text, leavesOut)
+		if found && !strings.HasPrefix(all.Text, leavesOut) {
+			all.Text += leavesOut
 		}
-		all.Text += supplement.Text
+		if text != "" {
+			// Symbols of different packages can have the same name.
+			all.Text += several[i] + ": " + text
+		}
 		all.found = append(all.found, supplement.found...)
 		if aboutFile != "" {
 			continue
