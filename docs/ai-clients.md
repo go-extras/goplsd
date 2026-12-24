@@ -341,6 +341,14 @@ server. A `--resilient` connection sends such a text. It says which question
 each tool answers, and that the tools replace a text search in Go code. Agents
 with many other tools often use `grep` without it.
 
+Claude Code shows the tools of an MCP server only by name until the agent
+searches for them. In a Go project, a `--resilient` connection therefore marks
+`go_search`, `go_symbol_source` and `go_symbol_references` with
+[`anthropic/alwaysLoad`](https://code.claude.com/docs/en/mcp), so that Claude
+Code loads their definitions at the start. The other tools stay behind the
+search. To defer all of them, set `"alwaysLoad": false` for the server in the
+configuration of Claude Code.
+
 If your client does not show this text, or an agent still searches Go code with
 `grep`, add this to the `AGENTS.md` or `CLAUDE.md` of the project:
 

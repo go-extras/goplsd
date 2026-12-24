@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -137,13 +138,12 @@ func (c *connection) load(done chan struct{}) {
 	keep := !c.changed && c.lifetime.Err() == nil
 	changed := false
 	if keep {
-		before := c.catalogLocked()
 		c.workspace, c.binding = next, binding
 		c.loadEnded = time.Now()
 		if catalog != nil {
 			c.native = catalog
 		}
-		changed = c.listed && !reflect.DeepEqual(before, c.catalogLocked())
+		changed = c.listed != nil && !reflect.DeepEqual(c.listed, c.catalogLocked())
 	}
 	c.loading = nil
 	c.mu.Unlock()
@@ -444,7 +444,37 @@ func (c *connection) catalogLocked() []*mcp.Tool {
 	if c.workspace.State == stateInactive {
 		return withPath(tools)
 	}
+	if c.target.selected() {
+		return loadedAtOnce(tools)
+	}
 	return tools
+}
+
+// Claude Code shows the tools of an MCP server only by name. The agent has to
+// search for a definition before its first call, while grep is always ready.
+// This key in the metadata of a tool loads the definition at the start.
+const alwaysLoadKey = "anthropic/alwaysLoad"
+
+// These tools answer the questions that agents ask most often about Go code.
+// Each definition takes room in every request, so the others stay behind the
+// search, and so do all tools in a directory without a Go project.
+var frequentTools = []string{"go_search", "go_symbol_source", "go_symbol_references"}
+
+func loadedAtOnce(tools []*mcp.Tool) []*mcp.Tool {
+	result := slices.Clone(tools)
+	for i, tool := range result {
+		if !slices.Contains(frequentTools, tool.Name) {
+			continue
+		}
+		marked := *tool
+		marked.Meta = maps.Clone(tool.Meta)
+		if marked.Meta == nil {
+			marked.Meta = mcp.Meta{}
+		}
+		marked.Meta[alwaysLoadKey] = true
+		result[i] = &marked
+	}
+	return result
 }
 
 func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
@@ -457,8 +487,8 @@ func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.listed = true
 	tools := c.catalogLocked()
+	c.listed = tools
 	if c.workspace.State == stateLoading && c.lookup == nil && !c.target.selected() {
 		// The launcher found no project, and the load is about to say so.
 		tools = withPath(tools)
