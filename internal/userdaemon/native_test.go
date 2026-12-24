@@ -332,6 +332,32 @@ func nativePriority(t *testing.T, ctx context.Context, installDir string) {
 	}
 }
 
+// nativeJob returns the program and the process that launchd started, or an
+// empty path on other systems. The active version is a child of the launcher.
+func nativeJob(t *testing.T, ctx context.Context, installDir string) (program, pid string) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return "", ""
+	}
+	c := qt.New(t)
+	m, err := New(Options{InstallDir: installDir})
+	c.Assert(err, qt.IsNil)
+	state, err := m.load()
+	c.Assert(err, qt.IsNil)
+	data, err := m.runner(ctx, "launchctl", "print", domain(state)+"/"+state.Label)
+	c.Assert(err, qt.IsNil)
+	for line := range strings.Lines(string(data)) {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), " = ")
+		switch {
+		case key == "program" && program == "":
+			program = value
+		case key == "pid" && pid == "":
+			pid = value
+		}
+	}
+	return program, pid
+}
+
 func nativeArtifactCrashRecovery(t *testing.T, ctx context.Context, binary, installDir, runtimeDir, root string) {
 	t.Helper()
 	c := qt.New(t)
@@ -367,7 +393,21 @@ func nativeArtifactCrashRecovery(t *testing.T, ctx context.Context, binary, inst
 	case "linux":
 		_, err = m.runner(ctx, "systemctl", "--user", "kill", "--kill-whom=main", "--signal=KILL", state.Label+".service")
 	case "darwin":
+		// First the launcher dies, and launchd has to end its child, which holds
+		// the locks of the installation. Then the service dies.
+		_, launcher := nativeJob(t, ctx, installDir)
 		_, err = m.runner(ctx, "launchctl", "kill", "SIGKILL", domain(state)+"/"+state.Label)
+		c.Assert(err, qt.IsNil)
+		again, stopAgain := context.WithTimeout(ctx, 30*time.Second)
+		defer stopAgain()
+		c.Assert(waitFor(again, func(ctx context.Context) error {
+			if _, pid := nativeJob(t, ctx, installDir); pid == "" || pid == launcher {
+				return errors.New("waiting for another launcher")
+			}
+			return probeBroker(ctx, runtimeDir, state.Label)
+		}), qt.IsNil)
+		_, launcher = nativeJob(t, ctx, installDir)
+		_, err = m.runner(ctx, "pkill", "-KILL", "-P", launcher)
 	default:
 		t.Fatal("crash recovery requires a Unix service manager")
 	}

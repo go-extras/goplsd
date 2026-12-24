@@ -25,6 +25,7 @@ Operations:
   rollback    Activate the retained previous immutable version
   uninstall   Remove the owned service; retain projects unless --purge is explicit
   run         Run the installed foreground service (used by the OS supervisor)
+  launch      Run an installed version as a child process (used by launchd)
 
 Flags:
   --install-dir PATH       Private installation state and immutable versions
@@ -55,6 +56,14 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	// Handle the probe without resolving paths or starting a user service.
 	if operation == "run" && len(args) == 2 && args[1] == "--check-engine-install" {
 		return exitOK
+	}
+	if operation == "launch" {
+		// The rest is a command, not flags of goplsd.
+		code, err := userdaemon.Launch(ctx, args[1:], stdout, stderr)
+		if err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return code
 	}
 	switch operation {
 	case "install", "start", "stop", "status", "doctor", "update", "rollback", "uninstall", "run":

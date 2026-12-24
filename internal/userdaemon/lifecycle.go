@@ -131,7 +131,7 @@ func (m *Manager) status(parent context.Context, state installation) Status {
 	if state.Previous != nil {
 		result.Previous = state.Previous.Version
 	}
-	if err := m.verifySnapshot(ctx, state.Active); err != nil {
+	if err := m.verifyInstalled(ctx, state); err != nil {
 		result.Recovery = err.Error()
 		return result
 	}
@@ -243,6 +243,9 @@ func (m *Manager) Update(parent context.Context) (status Status, err error) {
 	next.Previous, next.Active = &previous, candidate
 	next.PreviousGo, next.PreviousEnvironment = old.Go, slices.Clone(old.Environment)
 	next.Go, next.Environment = options.Go, options.Environment
+	if err := m.verifyInstalled(ctx, next); err != nil {
+		return status, err
+	}
 	if err := m.activate(ctx, old, next); err != nil {
 		return m.status(ctx, old), err
 	}
@@ -272,15 +275,15 @@ func (m *Manager) Rollback(parent context.Context) (status Status, err error) {
 	if old.Previous == nil {
 		return status, errors.New("no previous installed version is retained")
 	}
-	if err := m.verifySnapshot(ctx, *old.Previous); err != nil {
-		return status, err
-	}
 	next := old
 	previous := old.Active
 	next.Active, next.Previous = *old.Previous, &previous
 	if old.PreviousGo != "" {
 		next.Go, next.Environment = old.PreviousGo, slices.Clone(old.PreviousEnvironment)
 		next.PreviousGo, next.PreviousEnvironment = old.Go, slices.Clone(old.Environment)
+	}
+	if err := m.verifyInstalled(ctx, next); err != nil {
+		return status, err
 	}
 	if err := m.activate(ctx, old, next); err != nil {
 		return m.status(ctx, old), err
