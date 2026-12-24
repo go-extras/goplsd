@@ -239,7 +239,7 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 	switch {
 	case partial && len(used) != 0:
 		return lookup{}, false // No tool answers both.
-	case partial && file == "":
+	case partial && !general && file == "":
 		return lookup{tool: searchTool, symbols: limit(declared), dir: target}, true
 	case general || partial:
 		if file == "" || len(used) != 0 {

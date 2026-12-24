@@ -113,6 +113,8 @@ func TestShellCommands(t *testing.T) {
 		{"part of a function name with a basic pattern", `grep -rn 'func .*Lease.*' .`, find + `{"query":"Lease"}`},
 		{"part of a function name in a file", `rg -n 'func .*Lease' lease/lease.go`, source + `{"file":` + quoted("app/lease/lease.go") + `}`},
 		{"part of a function name and a use", `rg -n 'func .*Lease|NewLease\(' lease -g '*.go'`, ""},
+		{"a text that looks like a pattern", `grep -rnF 'func .*Lease' .`, ""},
+		{"part of a function name and all types", `rg -n '^type |func .*Lease' lease -g '*.go'`, ""},
 		{"any method with a name", `rg -n 'func .*Release\(' lease`, source + `{"symbols":["Release"]}`},
 		{"end of the receiver", `grep -rn ') Release(' --include=*.go .`, source + `{"symbols":["Release"]}`},
 		{"method of a generic type", `grep -n 'func (p \*Pool\[T\]) Take' lease/lease.go`, source + `{"symbols":["Pool.Take"],"file":` + quoted("app/lease/lease.go") + `}`},
