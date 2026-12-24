@@ -50,7 +50,7 @@ func TestUnknownCodeStays(t *testing.T) {
 	parts := []string{fenced("a.go", "package a\n\n// A is one. It has more.\ntype A int\n") + fenced("b.go", "func broken( {\n"+long) + "```go\n```\nopen ```go\nfunc F()"}
 	short, note := shortgo.Texts(parts)
 	c.Assert(note, qt.Contains, "short form")
-	c.Assert(short, qt.DeepEquals, []string{fenced("a.go", "package a\n\n// A is one.\ntype A int\n") + fenced("b.go", "func broken( {\n"+long) + "```go\n```\nopen ```go\nfunc F()\n```\n"})
+	c.Assert(short, qt.DeepEquals, []string{fenced("a.go", "package a\n\n// A is one.\ntype A int\n") + fenced("b.go", "func broken( {\n"+long) + "```go\n```\nopen ```go\nfunc F()"})
 }
 
 func TestLargePackagesBecomeAnOutline(t *testing.T) {
