@@ -260,8 +260,8 @@ that did not work.
   sharing. It does not use a gopls that you have installed.
 
 The exact profile, fallback rules and error codes are in the
-[runtime guide](docs/runtime.md#indexed-saved-file-queries) and the
-[release notes](docs/release-notes.md).
+[runtime guide](docs/runtime.md#indexed-saved-file-queries). The
+[changelog](CHANGELOG.md) lists what each version contains.
 
 ## Documentation
 

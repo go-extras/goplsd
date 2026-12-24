@@ -1,7 +1,8 @@
-# Portable service and indexed agent release notes
+# Release notes for v0.1.0
 
-These notes describe the behavior of the portable service and the opt-in
-indexed saved-file agent path, first published as v0.1.0. The
+These notes describe the portable service and the opt-in indexed saved-file
+agent path as published in v0.1.0. Later versions differ: v0.2.0 runs gopls
+inside goplsd, keeps the index on disk, and signs the macOS executables. The
 [changelog](../CHANGELOG.md) lists what each published version contains. The
 exact qualified version, source revision, platforms and artifact digests of a
 release are in its `acceptance.json` asset and native workflow evidence.
