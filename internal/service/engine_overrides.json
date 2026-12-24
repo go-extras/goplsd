@@ -4,7 +4,7 @@
       "idempotentHint": false,
       "readOnlyHint": true
     },
-    "description": "Search for symbols in the Go workspace.\n\nSearch for symbols using case-insensitive fuzzy search, which may match all or\npart of the fully qualified symbol name. For example, the query 'foo' matches\nGo symbols 'Foo', 'fooBar', 'futils.Oboe', 'github.com/foo/bar.Baz'.\n\nResults are limited to 100 symbols.\n",
+    "description": "Search for symbols in the Go workspace.\n\nSearch for symbols using case-insensitive fuzzy search, which may match all or\npart of the fully qualified symbol name. For example, the query 'foo' matches\nGo symbols 'Foo', 'fooBar', 'futils.Oboe', 'github.com/foo/bar.Baz'. The query\n'foo|bar' searches both names.\n\nResults are limited to 100 symbols.\n",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -13,7 +13,7 @@
           "type": "boolean"
         },
         "query": {
-          "description": "the fuzzy search query to use for matching symbols",
+          "description": "the fuzzy search query to use for matching symbols, or several of them, such as Open|Close",
           "type": "string"
         }
       },

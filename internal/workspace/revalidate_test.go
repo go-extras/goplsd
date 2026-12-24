@@ -106,6 +106,22 @@ func TestBoundIndexedResolutionDefersBuildInputsButObservesTopology(t *testing.T
 		c.Assert(code(subtest, err), qt.Equals, contract.CodeStaleGeneration)
 		c.Assert(goCalls, qt.Equals, 2)
 	})
+	t.Run("module becomes a repository of its own", func(subtest *testing.T) {
+		c := qt.New(subtest)
+		module := filepath.Join(root, "module")
+		singleModule(t, module, "example.com/module")
+		nested, err := r.ResolveIndexed(ctx, p, module, "", "backend")
+		c.Assert(err, qt.IsNil)
+		c.Assert(nested.evidence, qt.IsNotNil)
+		c.Assert(nested.EditRoots, qt.DeepEquals, []string{root})
+		goCalls = 0
+		c.Assert(r.Revalidate(ctx, p, nested, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
+		gitCommand(subtest, module, "init", "-q")
+		subtest.Cleanup(func() { c.Check(os.RemoveAll(module), qt.IsNil) })
+		err = r.Revalidate(ctx, p, nested, "backend")
+		c.Assert(code(subtest, err), qt.Equals, contract.CodeStaleGeneration)
+	})
 	t.Run("SDK is no longer discoverable", func(t *testing.T) {
 		c := qt.New(t)
 		tools := filepath.Join(sdk, "pkg", "tool")

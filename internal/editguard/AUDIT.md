@@ -32,7 +32,8 @@ and physical edit roots. gopls marks a file without an editor buffer with
 version 0 instead of null; for a document the editor has not opened, version 0
 is validated like null, against the disk content digest. An open document must
 match its version. External dependency roots are readable only unless
-explicitly permitted. Nested checkouts remain excluded. Edit and resource
+explicitly permitted. Nested checkouts remain excluded, and so do nested
+repositories that contain a module but no main module. Edit and resource
 paths with a `.git` component, or with a `.` or `..` segment in the URI, are
 refused. A create followed by text edits of the created file is validated
 against its proposed content in memory. Other ordered operations that reuse a

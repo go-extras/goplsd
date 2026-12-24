@@ -102,3 +102,45 @@ func TestLinkedWorktreeInAHiddenDirectoryIsRefused(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 	}
 }
+
+// A replace directive can select a module of another repository inside the
+// checkout. The project reads it, but only its own repositories are edited.
+func TestEditInAnotherRepositoryIsRefused(t *testing.T) {
+	c := qt.New(t)
+	root := reviewRoot(t)
+	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	for name, content := range map[string]string{
+		"app/go.mod": "", "app/main.go": "package before\n", "shared/go.mod": "", "shared/a.go": "package before\n",
+		"app/third/.git/HEAD": "", "app/third/a.go": "package before\n",
+		"clone/.git/HEAD": "", "clone/go.mod": "", "clone/pkg/a.go": "package before\n",
+		"submodule/.git": "gitdir: ../.git/modules/submodule\n", "submodule/deep/go.mod": "", "submodule/deep/a.go": "package before\n",
+		"used/.git/HEAD": "", "used/mod/go.mod": "", "used/mod/a.go": "package before\n", "used/lib/go.mod": "", "used/lib/a.go": "package before\n",
+	} {
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		write(t, in(name), content)
+	}
+	validate := func(file string, editRoots ...string) error {
+		snapshot, err := watch.Scan(t.Context(), watch.Options{Roots: []string{in("app"), in("shared"), in("clone"), in("submodule/deep"), in("used/mod"), in("used/lib")},
+			IdentityRoots: append(editRoots, root), MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 100})
+		c.Assert(err, qt.IsNil)
+		policy := Policy{Identity: contract.Identity{ContextID: "context", BackendEpoch: 1, Generation: 2}, ProfileKey: "profile",
+			OriginClient: "client", DiskRevision: snapshot.Revision, ReadRoots: []string{root}, EditRoots: append(editRoots, root),
+			ModuleRoots: []string{in("app"), in("used/mod")}, Snapshot: snapshot, MaxBytes: 1 << 20, MaxFiles: 1000}
+		_, err = ResolveReadURI(policy, watch.PathURI(in(file)))
+		c.Assert(err, qt.IsNil, qt.Commentf("reading %s", file))
+		raw := `{"documentChanges":[{"textDocument":{"uri":"` + watch.PathURI(in(file)) + `","version":null},"edits":[{"range":{"start":{"line":0,"character":8},"end":{"line":0,"character":14}},"newText":"after"}]}]}`
+		_, err = ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(raw), nil)
+		return err
+	}
+	for _, file := range []string{"app/main.go", "app/third/a.go", "shared/a.go", "used/mod/a.go", "used/lib/a.go"} {
+		c.Check(validate(file), qt.IsNil, qt.Commentf(file))
+	}
+	for file, repository := range map[string]string{"clone/pkg/a.go": "clone", "submodule/deep/a.go": "submodule"} {
+		err := validate(file)
+		assertCode(t, err, contract.CodePermissionDenied)
+		c.Check(err, qt.ErrorMatches, `(?s).*Git repository in .*`+repository+`.*permittedEditRoots.*`)
+		c.Check(validate(file, in(repository)), qt.IsNil)
+	}
+	requireSymlink(t, in("clone/pkg"), in("alias"))
+	c.Check(validate("alias/a.go"), qt.ErrorMatches, `(?s).*Git repository in .*clone.*`)
+}

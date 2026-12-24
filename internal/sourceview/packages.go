@@ -197,7 +197,7 @@ packages:
 		return Answer{}, ErrNoAnswer
 	}
 	if len(missing) != 0 {
-		fmt.Fprintf(&text, "Not found in the source files of the workspace: %s.\n", strings.Join(missing, ", "))
+		fmt.Fprintf(&text, notInSources+"%s.\n", strings.Join(missing, ", "))
 	}
 	if len(large) != 0 {
 		fmt.Fprintf(&text, "Too large to show before the project is loaded: %s.\n", strings.Join(large, ", "))

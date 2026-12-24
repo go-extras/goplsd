@@ -268,6 +268,8 @@ func seedNativeCLIModuleCache(t *testing.T, ctx context.Context, goPath, root st
 	t.Setenv("GOENV", goenv)
 	t.Setenv("GOMODCACHE", "")
 	t.Setenv("GOFLAGS", "-tags=goplsdclifixture")
+	// The package smoke test runs with GOWORK=off, but fixtures have go.work files.
+	t.Setenv("GOWORK", "")
 }
 
 func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, root string) {

@@ -16,8 +16,11 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-// maxMatches is the limit of the complete search for an agent.
-const maxMatches = 40
+// The limits of the complete search for an agent.
+const (
+	maxMatches = 40
+	maxQueries = 10 // in "Open|Close"
+)
 
 type symbol struct {
 	name string // As in "Type.Field", without the package.
@@ -39,8 +42,8 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return Answer{}, ErrNoAnswer
 	}
-	words := queryWords(params.Query)
-	if len(words) == 0 {
+	queries, tooMany := alternatives(params.Query)
+	if len(queries) == 0 {
 		return Answer{}, ErrNoAnswer
 	}
 	tree, err := v.files(ctx)
@@ -48,12 +51,14 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 		return Answer{}, err
 	}
 	var mu sync.Mutex
-	var matches []match
+	matches := make([][]match, len(queries))
 	err = tree.each(ctx, func(file watch.GoFile, content []byte) {
-		if found := v.matches(file.Path, content, words); len(found) != 0 && v.selected(file.Path, content) {
-			mu.Lock()
-			matches = append(matches, found...)
-			mu.Unlock()
+		for i, query := range queries {
+			if found := v.matches(file.Path, content, queryWords(query)); len(found) != 0 && v.selected(file.Path, content) {
+				mu.Lock()
+				matches[i] = append(matches[i], found...)
+				mu.Unlock()
+			}
 		}
 	})
 	if closeErr := tree.Close(); err == nil {
@@ -62,21 +67,50 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
-	listed := matches
-	if other := params.withoutTests(matches); len(other) != 0 {
-		listed = other
+	var text strings.Builder
+	header, limit, withoutTests := " "+v.relativePaths(), max(5, maxMatches/len(queries)), false
+	for i, query := range queries {
+		listed := matches[i]
+		if other := withoutTestFiles(query, params.IncludeTests, listed); len(other) != 0 && len(other) != len(listed) {
+			listed, withoutTests = other, true
+		}
+		if len(queries) > 1 {
+			text.WriteString(query + ": ")
+		}
+		text.WriteString(matchText(v, listed, query, header, limit))
+		if len(listed) != 0 {
+			header = "" // Once is enough.
+		}
 	}
-	text := v.matchText(listed, params.Query)
-	if len(listed) != len(matches) {
-		text += "Left out: _test.go files. Set include_tests to search them.\n"
+	if len(tooMany) != 0 {
+		fmt.Fprintf(&text, "Not searched, because one call takes %d names: %s\n", maxQueries, strings.Join(tooMany, ", "))
 	}
-	return Answer{Text: text, CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
+	if withoutTests {
+		text.WriteString("Left out: _test.go files. Set include_tests to search them.\n")
+	}
+	return Answer{Text: text.String(), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
 }
 
-// withoutTests follows the rule of the complete search: an agent rarely looks
-// for a test, and in many projects tests declare most of the names.
-func (a callArguments) withoutTests(matches []match) []match {
-	if a.IncludeTests || strings.Contains(strings.ToLower(a.Query), "test") {
+// alternatives splits a query such as "Open|Close". Agents know this form from
+// a text search. The second result has those above the limit of a call.
+func alternatives(query string) (queries, tooMany []string) {
+	for part := range strings.SplitSeq(strings.ReplaceAll(query, `\|`, "|"), "|") {
+		if part = strings.TrimSpace(part); len(queryWords(part)) == 0 || slices.Contains(queries, part) || slices.Contains(tooMany, part) {
+			continue
+		}
+		if len(queries) < maxQueries {
+			queries = append(queries, part)
+		} else {
+			tooMany = append(tooMany, part)
+		}
+	}
+	return queries, tooMany
+}
+
+// withoutTestFiles follows the rule of the complete search: an agent rarely
+// looks for a test, and in many projects tests declare most of the names.
+func withoutTestFiles(query string, includeTests bool, matches []match) []match {
+	if includeTests || strings.Contains(strings.ToLower(query), "test") {
 		return matches
 	}
 	return slices.DeleteFunc(slices.Clone(matches), func(entry match) bool { return isTest(entry.file) })
@@ -170,14 +204,14 @@ func compareMatches(left, right match) int {
 	)
 }
 
-func (v *View) matchText(matches []match, query string) string {
+func matchText(v *View, matches []match, query, header string, limit int) string {
 	if len(matches) == 0 {
 		return "No symbols found.\n"
 	}
 	slices.SortFunc(matches, compareMatches)
 	var text strings.Builder
-	fmt.Fprintf(&text, "Symbols that contain the query, the best first. %s\n", v.relativePaths())
-	for _, entry := range matches[:min(len(matches), maxMatches)] {
+	fmt.Fprintf(&text, "Symbols that contain the query, the best first.%s\n", header)
+	for _, entry := range matches[:min(len(matches), limit)] {
 		name := entry.name
 		switch {
 		case strings.Contains(query, "/"):
@@ -187,8 +221,8 @@ func (v *View) matchText(matches []match, query string) string {
 		}
 		fmt.Fprintf(&text, "\t%s (%s) %s\n", name, entry.kind, v.position(entry.file, entry.line))
 	}
-	if len(matches) > maxMatches {
-		fmt.Fprintf(&text, "Left out: %d more. A longer query or a package name, as in \"lib.Name\", finds them.\n", len(matches)-maxMatches)
+	if len(matches) > limit {
+		fmt.Fprintf(&text, "Left out: %d more. A longer query or a package name, as in \"lib.Name\", finds them.\n", len(matches)-limit)
 	}
 	return text.String()
 }

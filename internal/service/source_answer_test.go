@@ -55,3 +55,38 @@ func TestSourceAnswerLoadsNothing(t *testing.T) {
 	c.Assert(codeIs(err, contract.CodeStaleGeneration), qt.IsTrue, qt.Commentf("%v", err))
 	c.Assert(s.sourceSlots, qt.HasLen, 0)
 }
+
+// An answer tells an agent to use dir only if that works.
+func TestSourceAnswerNamesServedModules(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	s, _ := testService(t)
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(checkout, name) }
+	c.Assert(os.Mkdir(in(".git"), 0o700), qt.IsNil)
+	for _, name := range []string{"app", "tool", "lib"} {
+		c.Assert(os.Mkdir(in(name), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(in(name), "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.27\n"), 0o600), qt.IsNil)
+	}
+	register := func(root string) {
+		added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
+		c.Assert(added.Error, qt.IsNil)
+	}
+	search := func() string {
+		answer, err := s.SourceAnswer(t.Context(), bridge.Selection{Root: in("app")}, "go_search", json.RawMessage(`{"query":"Lint"}`))
+		c.Assert(err, qt.IsNil)
+		return answer.Text
+	}
+	const served = "Set dir to ask about one of them:\n\t"
+	const foreign = "run `goplsd project add --root DIRECTORY` to ask about them:\n\t"
+	register(in("app"))
+	c.Check(search(), qt.Contains, foreign+in("lib")+"\n\t"+in("tool")+"\n")
+	c.Check(search(), qt.Not(qt.Contains), served)
+	register(in("tool"))
+	c.Check(search(), qt.Contains, served+in("tool")+"\n")
+	c.Check(search(), qt.Contains, foreign+in("lib")+"\n")
+	register(checkout)
+	c.Check(search(), qt.Contains, served+in("lib")+"\n\t"+in("tool")+"\n")
+	c.Check(search(), qt.Not(qt.Contains), foreign)
+}

@@ -76,6 +76,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	paths := "Paths are relative to " + filepath.ToSlash(root) + "\n"
+	nested := "The project does not include these modules of the checkout. Set dir to ask about one of them:\n\t" + in("nested") + "\n"
 	refused := sourceview.Outcome{Failed: true}
 	const noTests = "Of the files outside this build, _test.go files with matches are left out. Set include_tests to search them.\n"
 	nothing := sourceview.Outcome{Texts: []string{"No symbols found.\n"}}
@@ -90,14 +91,54 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "The project is loaded for linux/amd64. This build leaves out 7 Go files:\n" +
 			"\t2 selected with GOOS=darwin\n\t1 that no known platform or tag selects\n\t1 selected with -tags=chosen,ignore\n" +
 			"\t1 selected with -tags=chosen,integration\n\t1 selected with GOOS=windows\n\t1 selected with GOOS=windows -tags=\n" +
-			"go_search also finds declarations in these files.\n",
+			"go_search also finds declarations in these files.\n" + nested,
 	}, {
 		name: "match", tool: "go_search", arguments: map[string]any{"query": "darwin"}, outcome: nothing,
 		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
 			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
 	}, {
+		name: "match for the only name", tool: "go_search", arguments: map[string]any{"query": "darwinSource|"}, outcome: nothing,
+		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
+	}, {
+		name: "match for one of two names", tool: "go_search", arguments: map[string]any{"query": "darwinSource|absent"},
+		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: No symbols found.\n"}},
+		want: "darwinSource: Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n" +
+			"absent: The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
+	}, {
+		name: "match for the only missing name", tool: "go_search", arguments: map[string]any{"query": "darwinSource|absent"},
+		outcome: sourceview.Outcome{Texts: []string{"darwinSource: No symbols found.\nabsent: Symbols that contain the query\n"}},
+		want: "darwinSource: Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tdarwinSource (struct) watch/watch_darwin.go:3, selected with GOOS=darwin\n",
+	}, {
+		name: "references of a symbol that only another build has", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.darwinSource in the workspace"}},
+		want: "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `darwinSource`, found by name only. " + paths + "\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n",
+	}, {
+		name: "callers of a symbol that only other builds have", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "limit"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol limit in the workspace"}},
+		want: "The build for linux/amd64 leaves out `" + in("watch/limit.go") + "`. It is selected with GOOS=windows -tags=.\n" +
+			"These files mention `limit`, found by name only. " + paths + "\twatch/limit.go: line 5 (selected with GOOS=windows -tags=)\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "symbol in several files outside the build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.open"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.open in the workspace"}},
+		want: "The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `open`, found by name only. " + paths + "\twatch/watch.go: line 6\n" +
+			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n\twatch/watch_linux.go: line 3\n" +
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "references that failed for another reason", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"context canceled"}},
+	}, {
+		name: "references of a symbol in no build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.absent"},
+		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.absent in the workspace"}},
+		want:    nested,
+	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
-		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n",
+		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + nested,
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
 	}, {

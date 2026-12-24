@@ -47,6 +47,9 @@ type View struct {
 	Filters       []string
 	ExcludedRoots []string
 	MaxFiles      int
+	// Served returns those of the other modules of the checkout that a call can
+	// select with dir. Without it, a call can select all of them.
+	Served func(ctx context.Context, modules []string) []string
 }
 
 // Answer is a partial answer. CanMiss names what the complete answer can
@@ -59,10 +62,11 @@ type Answer struct {
 type question func(*View, context.Context, json.RawMessage) (Answer, error)
 
 var questions = map[string]question{
-	"go_workspace":    (*View).workspace,
-	"go_search":       (*View).search,
-	"go_package_api":  (*View).packageAPI,
-	"go_file_context": (*View).fileContext,
+	"go_workspace":     (*View).workspace,
+	"go_search":        (*View).search,
+	"go_package_api":   (*View).packageAPI,
+	"go_file_context":  (*View).fileContext,
+	"go_symbol_source": (*View).source,
 }
 
 // Tools returns the names of the Go tools with a useful partial answer. A list
@@ -86,7 +90,11 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")
 	}
-	return ask(v, ctx, arguments)
+	answer, err := ask(v, ctx, arguments)
+	if err == nil && (tool == "go_workspace" || (Outcome{Texts: []string{answer.Text}}).unknown()) {
+		answer.Text += v.otherModules(ctx)
+	}
+	return answer, err
 }
 
 // sources are the Go files of the workspace during one call.

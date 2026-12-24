@@ -63,5 +63,36 @@
       "type": "object"
     },
     "name": "go_call_hierarchy"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Shows the source code of functions, methods, types, constants and variables by name.\n\nUse it instead of a text search and reading a part of the file. For example,\n{\"symbols\": [\"lib.New\", \"T.Method\"]} returns both declarations with their comments\nand the lines that they have in their files. A field shows its struct. For a type,\nthe answer also lists its methods and their lines.\n\nSymbols of imported packages work, too, such as \"http.Client.Do\". If several symbols\nhave a name, qualify it with a package path, as in \"example.com/lib.T.Method\".\nWith a file, the symbols mean what they mean there.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "the absolute path to a file that declares or uses the symbols. Omit it if you know only the names",
+          "type": "string"
+        },
+        "symbols": {
+          "description": "the names to read, such as Foo, T.Method or lib.T. Without file, qualify a name with its package name or path, such as lib.Foo or example.com/lib.T.Method, unless it is unique",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "symbols"
+      ],
+      "type": "object"
+    },
+    "name": "go_symbol_source"
   }
 ]

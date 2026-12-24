@@ -128,12 +128,19 @@ If the active profile sets `gowork` to `off`, automatic mode selects the
 nearest module. Otherwise, when a workspace leaves out the launch module,
 the launcher declines to select the other members. This also applies when
 `go.work` and `go.mod` share a directory.
-When started at a checkout root with neither file, it can select one
-unambiguous module or workspace in an immediate child. This check reads
-at most 257 entries and declines directories with more than 256. It skips
-hidden directories, nested checkouts, `node_modules`, `vendor` and `testdata`.
-Start in the intended module if you have several. A later `cd` in a shell
-does not move the connection.
+When started at a checkout root with neither file, it selects the module or
+workspace that is the least deep, if there is only one at that depth. This
+search reads at most 20,000 directories and selects nothing in a larger
+checkout. It skips hidden directories, names that begin with an underscore,
+nested checkouts, `node_modules`, `vendor` and `testdata`. A later `cd` in a
+shell does not move the connection.
+
+With `--multi`, the launcher also registers the checkout if it has modules
+outside the selected one and no registration covers them. The tools can then
+answer for these modules with `dir`. An edit plan of a module can then also
+change other files of the checkout, for example if a `replace` directive points
+to a module beside it. A checkout that contains the home directory is never
+searched or registered.
 
 Automatic registrations persist under `project list` with discovery set to
 `none`. A linked worktree covered by a Git registration uses that project's
@@ -657,8 +664,8 @@ the name of the session's profile, the call uses it, and otherwise its default
 profile. Up to eight other checkouts stay attached at a time. One that has no
 call for five minutes is released.
 
-`go_workspace`, `go_search`, `go_package_api` and `go_file_context` do not wait
-that long. Five seconds after the start of the load they answer from the source
+`go_workspace`, `go_search`, `go_symbol_source`, `go_package_api` and
+`go_file_context` do not wait that long. Five seconds after the start of the load they answer from the source
 files. Such an answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
@@ -671,7 +678,8 @@ with `minSequence` always waits for the loaded project.
 A partial answer covers the main modules of the workspace with the target and
 the build tags of the profile. It does not cover dependencies or the standard
 library. `go_search` finds names that contain the query, but not those that
-match only roughly. `go_file_context` shows package-level declarations, but not
+match only roughly. `go_symbol_source` does not find methods that a type has
+from an embedded type. `go_file_context` shows package-level declarations, but not
 the methods and fields that the file uses. If the source files do not answer a
 question, for example one about a package of a dependency, the call waits for
 the project as before.
@@ -796,6 +804,7 @@ such as `GOOS=linux` or `-tags=integration`.
 | --- | --- |
 | `go_workspace` | The platform of the build, and the number of files that it leaves out, by setting. |
 | `go_search` | Declarations in these files. If the engine finds nothing either, the answer says that they were searched. |
+| `go_symbol_source` | The code of a declaration that only these files have, or the positions of the variants for other builds. |
 | `go_package_api` | The files of the package that are left out. |
 | `go_symbol_references` | Files that mention the name and are in the same package or import it. |
 | `go_call_hierarchy` | The same list for a question about callers, and for any question about a function in such a file. The call names that file with `file`, or with `from_file`. |
@@ -979,16 +988,22 @@ paths. This makes aliases such as macOS `/var` and Windows short directory names
 select the same files as the keeper. Other arguments, native schemas and result
 content retain their native form.
 
-`go_call_hierarchy` follows calls between functions. It is part of the
-embedded engine, and the private backend does not have it. See
-[follow a call chain](ai-clients.md#follow-a-call-chain).
+`go_call_hierarchy` follows calls between functions, and `go_symbol_source`
+shows code by name. They are part of the embedded engine, and the private backend
+does not have them. See [follow a call chain](ai-clients.md#follow-a-call-chain)
+and [read code by name](ai-clients.md#read-code-by-name).
 
 Rename and diagnostics quick fixes return proposed edits. The broker never
 applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
 validated against context edit roots, canonical paths, nested checkout exclusions
 and file content/existence preconditions. An external dependency is read-only
 unless `permittedEditRoots` explicitly grants an appropriate subdirectory of
-that already-resolved dependency. An out-of-scope proposal is rejected as a whole.
+that already-resolved dependency. The same holds for a module of another Git
+repository inside the checkout, such as a clone or a submodule that a `replace`
+directive selects. A repository that contains a main module, for example through
+`use` in `go.work`, belongs to the project and can be edited. A session in such
+a repository edits only that one, not the checkout around it, if all main
+modules are in it. An out-of-scope proposal is rejected as a whole.
 
 The qualified mutation audit denies `go_vulncheck`: it starts a separate process
 and has cache/network effects outside this release's bounded execution contract.

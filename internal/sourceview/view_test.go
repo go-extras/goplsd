@@ -197,7 +197,7 @@ func TestFileContextNamesUsedDeclarations(t *testing.T) {
 func TestOnlyHarmlessToolsHaveAPartialAnswer(t *testing.T) {
 	c := qt.New(t)
 	view, root := project(t)
-	c.Assert(sourceview.Tools(), qt.DeepEquals, []string{"go_file_context", "go_package_api", "go_search", "go_workspace"})
+	c.Assert(sourceview.Tools(), qt.DeepEquals, []string{"go_file_context", "go_package_api", "go_search", "go_symbol_source", "go_workspace"})
 	text, err := ask(t, view, "go_workspace", nil)
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Equals, "The `"+root+"` directory uses Go modules, with the following main modules:\n\t"+filepath.Join(root, "go.mod")+" (module example.com/app)\n")

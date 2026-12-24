@@ -799,6 +799,7 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	runBaselineMCP(t, ctx, f, setup.recording, run)
 	if setup.embedded {
 		run("mcp/go_call_hierarchy", func(t *testing.T) { checkCallHierarchy(t, ctx, f) })
+		run("mcp/go_symbol_source", func(t *testing.T) { checkSymbolSource(t, ctx, f) })
 	}
 	options, ok := initialize["initializationOptions"].(map[string]any)
 	c.Assert(ok, qt.IsTrue)
@@ -1040,6 +1041,31 @@ func checkCallHierarchy(t *testing.T, ctx context.Context, f *editorFixture) {
 		result, err := call(map[string]any{"from": "fixture.Describe", "symbol": "fixture.Measure", selector: outside})
 		c.Assert(err != nil || result.IsError, qt.IsTrue, qt.Commentf("%s", selector))
 	}
+}
+
+// checkSymbolSource covers another tool that only the embedded core has.
+func checkSymbolSource(t *testing.T, ctx context.Context, f *editorFixture) {
+	t.Helper()
+	c := qt.New(t)
+	session, closeSession := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
+	defer closeSession()
+	call := func(arguments map[string]any) (*mcp.CallToolResult, error) {
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: "go_symbol_source", Arguments: arguments})
+	}
+	for _, arguments := range []map[string]any{
+		{"symbols": []string{"fixture.Measure", "Square.Area"}},
+		{"symbols": []string{"Measure", "(Square).Area"}, "file": filepath.Join(f.root, "shapes.go")},
+	} {
+		result, err := call(arguments)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", toolText(result)))
+		c.Assert(toolText(result), qt.Contains, "\nshapes.go:")
+		c.Assert(toolText(result), qt.Contains, "\nfunc Measure(m Shape)")
+		c.Assert(toolText(result), qt.Matches, `(?s).*\nfunc \(.*Square\) Area\(.*`)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.go")
+	result, err := call(map[string]any{"symbols": []string{"fixture.Measure"}, "file": outside})
+	c.Assert(err != nil || result.IsError, qt.IsTrue)
 }
 
 func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recording *baselineRecording, run func(string, func(*testing.T))) {

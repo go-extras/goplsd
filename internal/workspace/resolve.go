@@ -124,7 +124,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	profile, effective, sdk := build.profile, build.effective, build.sdk
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
-		EditRoots: []string{selected.Root}, registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
+		registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
 	resolved.session = strategy == resolveSession
 	if sessionInputs {
 		// Native sessions have no index manager to observe declarations.
@@ -363,6 +363,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			})
 		}
 	}
+	resolved.EditRoots = []string{ownRepository(selected.Root, root, resolved.Modules)}
 	for _, permitted := range config.PermittedEditRoots {
 		canonical, err := project.CanonicalPath(permitted)
 		if err != nil || canonical != permitted {
@@ -380,6 +381,10 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		}
 		if !found && !Contains(selected.Root, permitted) {
 			return Context{}, failure(contract.CodePermissionDenied, nil)
+		}
+		if !found {
+			// It can be a repository of its own inside the checkout.
+			resolved.EditRoots = append(resolved.EditRoots, permitted)
 		}
 	}
 	resolved.EditRoots = uniquePaths(resolved.EditRoots)
@@ -483,6 +488,22 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
 	return resolved, nil
+}
+
+// ownRepository returns the innermost Git repository around the root of a
+// context that has all its main modules, or the checkout. A registration of the
+// checkout also serves the repositories inside it, but a session in one of them
+// must not edit the others.
+func ownRepository(checkout, root string, modules []Module) string {
+	for dir := root; dir != checkout && Contains(checkout, dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(modules, func(module Module) bool { return !Contains(dir, module.Directory) }) {
+			return dir
+		}
+	}
+	return checkout
 }
 
 // encloses reports whether another checkout is below the selected one.

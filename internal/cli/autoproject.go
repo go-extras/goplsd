@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,9 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 	root, err := projects.launchRoot(ctx, selection.CWD, home)
 	if err != nil {
 		return err
+	}
+	if selection.Multi {
+		projects = projects.withCheckout(ctx, opt.runtimeDir, selection.CWD, root, stderr)
 	}
 	if root == "" {
 		if selection.Multi {
@@ -162,7 +166,7 @@ func selectProject(ctx context.Context, opt options, request service.Request, st
 
 // launchRoot never leaves the current checkout. Workspace files take
 // precedence over the nearest module. A checkout root without either marker
-// may contain a single module in an immediate subdirectory.
+// may contain a single module further down.
 func (projects launchRegistry) launchRoot(ctx context.Context, cwd, home string) (string, error) {
 	start, err := project.CanonicalPath(cwd)
 	if err != nil {
@@ -195,7 +199,7 @@ func (projects launchRegistry) launchRoot(ctx context.Context, cwd, home string)
 			return "", err
 		}
 		if nearest == "" && start == dir {
-			child, err := childModule(dir)
+			child, err := onlyModule(ctx, dir)
 			if err != nil || child == "" {
 				return "", err
 			}
@@ -258,46 +262,18 @@ func launchMarker(dir string) (string, error) {
 	return "", nil
 }
 
-func childModule(dir string) (string, error) {
-	const limit = 256
-	// #nosec G304 G703 -- Read a bounded number of entries from the launch directory.
-	file, err := os.Open(dir)
-	if err != nil {
-		return "", err
+// onlyModule returns the module or workspace below the root of a checkout that
+// has neither itself. Deeper ones, such as examples, do not compete with it.
+func onlyModule(ctx context.Context, checkout string) (string, error) {
+	modules, complete := workspace.Modules(ctx, checkout)
+	if !complete || len(modules) == 0 {
+		return "", ctx.Err()
 	}
-	entries, err := file.ReadDir(limit + 1)
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	if err = errors.Join(err, file.Close()); err != nil {
-		return "", err
-	}
-	if len(entries) > limit {
+	depth := func(dir string) int { return strings.Count(dir, string(filepath.Separator)) }
+	if len(modules) > 1 && depth(modules[1]) == depth(modules[0]) {
 		return "", nil
 	}
-	var selected string
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.IsDir() || strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "testdata" {
-			continue
-		}
-		child := filepath.Join(dir, name)
-		if _, err := os.Lstat(filepath.Join(child, ".git")); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		marker, err := launchMarker(child)
-		if err != nil {
-			return "", err
-		}
-		if marker == "" {
-			continue
-		}
-		if selected != "" {
-			return "", nil
-		}
-		selected = child
-	}
-	return selected, nil
+	return modules[0], nil
 }
 
 type launchTarget struct {
@@ -350,6 +326,54 @@ func (projects launchRegistry) registerRoot(ctx context.Context, runtimeDir, roo
 		}
 	}
 	return launchTarget{}, fmt.Errorf("register Go project: %s: %s", r.Error.Code, r.Error.Message)
+}
+
+// withCheckout registers the checkout of the launch directory if it has modules
+// beside the root of the session. The session can ask about them with dir, and
+// its edits can cover the checkout as if the root had a module. A failure only
+// takes this away, so it does not end the launch.
+func (projects launchRegistry) withCheckout(ctx context.Context, runtimeDir, cwd, root string, stderr io.Writer) launchRegistry {
+	added, err := projects.addCheckout(ctx, runtimeDir, cwd, root)
+	if err != nil {
+		if ctx.Err() == nil {
+			fail(stderr, fmt.Errorf("other modules of the checkout are not available: %w", err), exitFailure)
+		}
+		return projects
+	}
+	return added
+}
+
+// hasOtherModules reports whether a checkout can have modules outside the root
+// of the session. A search that ended early does not rule them out.
+func hasOtherModules(root string, modules []string, complete bool) bool {
+	return !complete || slices.ContainsFunc(modules, func(module string) bool { return root == "" || !workspace.Contains(root, module) })
+}
+
+func (projects launchRegistry) addCheckout(ctx context.Context, runtimeDir, cwd, root string) (launchRegistry, error) {
+	start, err := project.CanonicalPath(cwd)
+	if err != nil {
+		return nil, err
+	}
+	checkout := workspace.CheckoutOf(start)
+	if checkout == "" || checkout == root {
+		return projects, nil // The registration of the root covers all modules below it.
+	}
+	if modules, complete := workspace.Modules(ctx, checkout); !hasOtherModules(root, modules, complete) {
+		return projects, nil
+	}
+	owned, err := projects.registeredRoot(ctx, checkout)
+	if err != nil || owned.root != "" || owned.uncertain {
+		return projects, err
+	}
+	cfg := project.Config{Root: checkout, Discovery: "none"}
+	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.add", Config: &cfg})
+	if err != nil {
+		return nil, err
+	}
+	if r.Error != nil && r.Conflict == nil {
+		return nil, fmt.Errorf("register the checkout: %s: %s", r.Error.Code, r.Error.Message)
+	}
+	return launchProjects(ctx, runtimeDir)
 }
 
 // A linked Git checkout has a .git file. When the main checkout is

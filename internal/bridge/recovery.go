@@ -47,7 +47,9 @@ const (
 // the text after 2 KB, and sessions without Go code pay for it, too.
 const resilientInstructions = "For Go code, use these tools instead of a text search with grep or rg. " +
 	"They know types, scopes, interfaces and build tags, so one call answers what takes several searches:\n" +
-	"- go_search: where is a function, method, type or constant declared?\n" +
+	"- go_search: where is a function, method, type or constant declared? A query can have several names: Open|Close.\n" +
+	"- go_symbol_source: read the code of functions, methods and types by name, several at once. " +
+	"Use it instead of grep -A or reading a part of a file.\n" +
 	"- go_symbol_references: what uses a function, type, method or field, also through interfaces? " +
 	"The name is enough, such as T.Method. Call it before you change or remove one.\n" +
 	"- go_call_hierarchy: what calls a function, what does it call, and how does main reach it?\n" +
@@ -375,7 +377,11 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	}
 	c.mu.Lock()
 	timedOut := c.workspace.State == stateDegraded && c.workspace.Failure.Code == contract.CodeTimeout
+	inactive, own := c.workspace.State == stateInactive, c.target
 	c.mu.Unlock()
+	if inactive {
+		return nil, contract.NewWorkspaceInactive(c.served(ctx, own, modulesAround(ctx, c.selection.CWD)))
+	}
 	if timedOut {
 		if err := c.blockedAccess(ctx); err != nil {
 			return nil, err
@@ -396,7 +402,7 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	case stateDegraded:
 		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
 	default:
-		return nil, contract.NewWorkspaceInactive()
+		return nil, contract.NewWorkspaceInactive(nil, 0)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
+	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 // checkoutRouter knows the projects in some directories. The ID of a context
@@ -31,6 +32,8 @@ type checkoutRouter struct {
 	shared  map[string]string
 	choices []Choice // of every project, if set
 	own     []Choice // of the first path that is a root, if set
+	broken  string   // the root whose linux profile fails
+	refused string   // a path that the service may not look up
 	lookups []string
 	loads   []string
 	load    func(ctx context.Context, name string) error
@@ -58,10 +61,30 @@ func (r *checkoutRouter) AttachInitialization(ctx context.Context, selection Sel
 	return r.attach(Selection{ContextID: name}, clientID)
 }
 
+// loadsAfter returns all loads as if that of the session's own project had been
+// the first. It runs in the background, so a call can overtake it.
+func (r *checkoutRouter) loadsAfter(t *testing.T, own string) []string {
+	t.Helper()
+	for range 500 {
+		r.mu.Lock()
+		loads := slices.Clone(r.loads)
+		r.mu.Unlock()
+		if i := slices.Index(loads, own); i >= 0 {
+			return append([]string{own}, slices.Delete(loads, i, i+1)...)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s was not loaded", own)
+	return nil
+}
+
 func (r *checkoutRouter) Choices(_ context.Context, path string) ([]Choice, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lookups = append(r.lookups, path)
+	if path == r.refused {
+		return nil, contract.NewError(contract.CodePermissionDenied, contract.Identity{}, nil)
+	}
 	for _, root := range r.roots {
 		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
 			if owner := r.shared[root]; owner != "" {
@@ -74,7 +97,11 @@ func (r *checkoutRouter) Choices(_ context.Context, path string) ([]Choice, erro
 			if r.choices != nil {
 				return slices.Clone(r.choices), nil
 			}
-			return []Choice{{ContextID: name, Root: root, Profile: "default", Default: true}, {ContextID: name + "-linux", Root: root, Profile: "linux"}}, nil
+			choices := []Choice{{ContextID: name, Root: root, Profile: "default", Default: true}, {ContextID: name + "-linux", Root: root, Profile: "linux"}}
+			if root == r.broken {
+				choices[1].Failure = contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+			}
+			return choices, nil
 		}
 	}
 	return nil, contract.NewContextPathError(true)
@@ -147,6 +174,7 @@ func TestFileSelectsItsProject(t *testing.T) {
 			{"go_file_context", map[string]any{"file": watch.PathURI(filepath.Join(other, "x.go"))}, "other"},
 			{"go_diagnostics", map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(tree, "b.go")}}, "tree"},
 			{"go_call_hierarchy", map[string]any{"symbol": "F", "from_file": filepath.Join(other, "x.go")}, "other"},
+			{"go_symbol_source", map[string]any{"file": filepath.Join(other, "x.go"), "symbols": []string{"F"}}, "other"},
 			{"go_workspace", map[string]any{"dir": other}, "other"},
 			{"go_search", map[string]any{"query": "x"}, "main"},
 		} {
@@ -157,7 +185,7 @@ func TestFileSelectsItsProject(t *testing.T) {
 		// Each directory and the session's profile need one lookup, and each
 		// project one load.
 		c.Assert(router.lookups, qt.HasLen, 5)
-		c.Assert(router.loads, qt.DeepEquals, []string{"main", "treedefault", "otherdefault", "nesteddefault"})
+		c.Assert(router.loadsAfter(t, "main"), qt.DeepEquals, []string{"main", "treedefault", "otherdefault", "nesteddefault"})
 
 		mixed := map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(mainRoot, "b.go")}}
 		c.Check(answer(t, client, "go_diagnostics", mixed), qt.Contains, "Make one call for each of them")
@@ -186,7 +214,7 @@ func TestDirSelectsAProject(t *testing.T) {
 		// A relative path belongs to the project of dir.
 		c.Check(answer(t, client, "go_diagnostics", map[string]any{"files": []string{"x.go"}, "dir": roots[1]}), qt.Equals, `other {"files":["x.go"]}`)
 		// The other project uses the build profile of this session.
-		c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherlinux"})
+		c.Assert(router.loadsAfter(t, "mainlinux"), qt.DeepEquals, []string{"mainlinux", "otherlinux"})
 	})
 }
 
@@ -225,6 +253,130 @@ func TestUnusableDirIsNotIgnored(t *testing.T) {
 	c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(nested, "x.go")}), qt.Contains, "main ")
 }
 
+// An agent can only choose a module that it knows.
+func TestDirOutsideModulesNamesThem(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
+	for _, name := range []string{"repo/.git", "repo/app/go.mod", "repo/sdk/go/go.mod", "repo/web/a.js", "plain/a.js"} {
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
+	}
+	router := &moduleRouter{newCheckoutRouter(in("repo/app"))}
+	client, closeClient := resilientClientOf(t, router, Selection{CWD: in("repo/web")})
+	defer closeClient()
+	const noProject = "no registered Go project contains this path"
+	app, sdk := "\n\t"+in("repo/app"), "\n\t"+in("repo/sdk/go")
+	const start = "This session did not start in a Go module, but its checkout has some."
+	const refused = "The directory in dir belongs to no Go module. Set dir to one of these modules of the checkout:"
+	search := func(dir string) string {
+		return answer(t, client, "go_search", map[string]any{"query": "x", "dir": dir})
+	}
+	// The service knows only one of the modules.
+	c.Check(search(""), qt.Equals, start+" Set dir to one of them, or give the absolute path of a file:"+app)
+	c.Check(search(in("repo")), qt.Equals, refused+app)
+	c.Check(search(in("repo/sdk")), qt.Contains, noProject)
+	c.Check(search(in("repo/sdk/go")), qt.Contains, noProject)
+
+	router.mu.Lock()
+	router.roots = append(router.roots, in("repo"))
+	router.mu.Unlock()
+	c.Check(search(""), qt.Equals, start+" Set dir to one of them, or give the absolute path of a file:"+app+sdk)
+	c.Check(search(in("repo")), qt.Equals, refused+app+sdk)
+	c.Check(search(in("repo/sdk")), qt.Equals, refused+sdk)
+	c.Check(search(in("repo/web")), qt.Equals, refused+app+sdk)
+	c.Check(search(in("repo/app")), qt.Equals, `app {"query":"x"}`)
+	c.Check(search(in("plain")), qt.Contains, noProject)
+
+	// A session with a profile cannot use a module whose build for it fails.
+	router.mu.Lock()
+	router.roots = []string{in("repo/app"), in("repo/sdk/go")}
+	router.broken = in("repo/app")
+	router.mu.Unlock()
+	linux, closeLinux := resilientClientOf(t, router, Selection{CWD: in("repo/web"), Profile: "linux"})
+	defer closeLinux()
+	c.Check(answer(t, linux, "go_search", map[string]any{"query": "x", "dir": in("repo")}), qt.Equals, refused+sdk)
+	c.Check(search(in("repo")), qt.Equals, refused+app+sdk)
+	router.mu.Lock()
+	router.roots = append(router.roots, in("repo"))
+	router.mu.Unlock()
+	c.Check(answer(t, linux, "go_search", map[string]any{"query": "x", "dir": in("repo")}), qt.Equals, refused+sdk)
+
+	// The list of modules must not hide another reason.
+	router.mu.Lock()
+	router.refused = in("repo")
+	router.mu.Unlock()
+	c.Check(search(in("repo")), qt.Contains, "denied")
+	c.Check(search(in("repo")), qt.Not(qt.Contains), refused)
+
+	// The reason is another one inside a module.
+	router.mu.Lock()
+	router.roots = nil
+	router.mu.Unlock()
+	c.Check(search(in("repo/sdk/go")), qt.Contains, noProject)
+	c.Check(search(""), qt.Contains, "goplsd_contexts lists the projects")
+}
+
+// moduleRouter refuses a registered directory outside of all modules, like the
+// service.
+type moduleRouter struct{ *checkoutRouter }
+
+func (r *moduleRouter) Choices(ctx context.Context, path string) ([]Choice, error) {
+	choices, err := r.checkoutRouter.Choices(ctx, path)
+	if err == nil && workspace.ModuleOf(path) == "" {
+		return nil, contract.NewError(contract.CodeUnavailableRoot, contract.Identity{}, nil)
+	}
+	return choices, err
+}
+
+func TestLongListOfModulesTellsItsRest(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(base, ".git"), 0o700), qt.IsNil)
+	var modules strings.Builder
+	for i := range 12 {
+		module := filepath.Join(base, fmt.Sprintf("m%02d", i))
+		c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(module, "go.mod"), nil, 0o600), qt.IsNil)
+		if i < 10 {
+			modules.WriteString("\n\t" + module)
+		}
+	}
+	modules.WriteString("\n\t... and 2 more, not checked")
+	client, closeClient := resilientClientOf(t, &moduleRouter{newCheckoutRouter(base)}, Selection{CWD: base})
+	defer closeClient()
+	for _, arguments := range []map[string]any{{"query": "x"}, {"query": "x", "dir": base}} {
+		_, list, _ := strings.Cut(answer(t, client, "go_search", arguments), ":")
+		c.Check(list, qt.Equals, modules.String())
+	}
+}
+
+func TestContextsNameModulesBelowARoot(t *testing.T) {
+	c := qt.New(t)
+	base, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	var want strings.Builder
+	want.WriteString("\n" + base)
+	for i := range 12 {
+		module := filepath.Join(base, fmt.Sprintf("m%02d", i))
+		c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(module, "go.mod"), nil, 0o600), qt.IsNil)
+		if i < 10 {
+			want.WriteString("\n\t" + module)
+		}
+	}
+	want.WriteString("\n\t... and 2 more")
+	router := &listRouter{checkoutRouter: newCheckoutRouter(), projects: []Project{{Root: base}, {Root: filepath.Join(base, "m03")}}}
+	client, closeClient := resilientClientOf(t, router, Selection{})
+	defer closeClient()
+	text := answer(t, client, "goplsd_contexts", nil)
+	_, list, found := strings.Cut(text, "need a context ID.\n")
+	c.Assert(found, qt.IsTrue)
+	c.Check(list, qt.Equals, want.String()+"\n"+filepath.Join(base, "m03"))
+}
+
 // Two profiles of a project can put one directory into different roots.
 func TestProfileSelectsTheRoot(t *testing.T) {
 	t.Parallel()
@@ -253,12 +405,14 @@ func TestProfileSelectsTheRoot(t *testing.T) {
 			}
 			client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot, Profile: selected})
 			defer closeClient()
+			// The two projects load independently of each other.
+			answer(t, client, "go_search", map[string]any{"query": "x"})
 			answer(t, client, "go_search", map[string]any{"query": "x", "dir": test.dir})
 			want := []string{"main" + selected}
 			if test.load != "" {
 				want = append(want, test.load)
 			}
-			c.Assert(router.loads, qt.DeepEquals, want)
+			c.Assert(router.loadsAfter(t, want[0]), qt.DeepEquals, want)
 		})
 	}
 }
@@ -281,7 +435,7 @@ func TestFailingProfileIsNotReplaced(t *testing.T) {
 	data, err := json.Marshal(result.Meta[contract.ErrorMetadataKey])
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Contains, string(contract.CodeInvalidConfiguration))
-	c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux"})
+	c.Assert(router.loadsAfter(t, "mainlinux"), qt.DeepEquals, []string{"mainlinux"})
 	// The list shows only what works.
 	text := answer(t, client, "goplsd_contexts", map[string]any{"path": roots[1]})
 	c.Assert(text, qt.Not(qt.Contains), "linux")
@@ -305,7 +459,7 @@ func TestExpiredVisitSelectsTheProfileAgain(t *testing.T) {
 		time.Sleep(visitIdle)
 		synctest.Wait()
 		answer(t, client, "go_search", ask)
-		c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
+		c.Assert(router.loadsAfter(t, "mainlinux"), qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
 	})
 }
 
@@ -334,7 +488,7 @@ func TestChangedRegistrationSelectsTheProfileAgain(t *testing.T) {
 		return call(ctx, b, params)
 	}
 	c.Assert(answer(t, client, "go_search", ask), qt.Contains, "other {")
-	c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
+	c.Assert(router.loadsAfter(t, "mainlinux"), qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
 }
 
 // visiting returns a connection without a client, and the peer of its wire.
@@ -482,7 +636,7 @@ func TestToolsTakeADir(t *testing.T) {
 		data, err := json.Marshal(tool.InputSchema)
 		c.Assert(err, qt.IsNil)
 		switch tool.Name {
-		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references":
+		case "go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy", "go_symbol_references", "go_symbol_source":
 			c.Check(string(data), qt.Contains, "(default: /main)", qt.Commentf("%s", tool.Name))
 		default:
 			c.Check(string(data), qt.Not(qt.Contains), "/main", qt.Commentf("%s", tool.Name))

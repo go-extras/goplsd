@@ -45,7 +45,7 @@ func checkPreparedSelectors(t *testing.T, root, spelling string) {
 		name, tool, field string
 		input, want       any
 	}{"path start", "go_call_hierarchy", "from_file", selectorFile, canonicalFile})
-	for _, tool := range []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy"} {
+	for _, tool := range []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy", "go_symbol_source"} {
 		cases = append(cases, struct {
 			name, tool, field string
 			input, want       any
@@ -118,6 +118,7 @@ func TestPrepareArgumentsPreservesMalformedNativeSelectors(t *testing.T) {
 		{"object file", "go_file_context", `{"file":{"path":"a.go"}}`},
 		{"array file", "go_file_context", `{"file":["a.go"]}`},
 		{"empty file of references", "go_symbol_references", `{"file":"","symbol":"T.M"}`},
+		{"empty file of sources", "go_symbol_source", `{"file":"","symbols":["T.M"]}`},
 		{"empty file of callers", "go_call_hierarchy", `{"file":"","from_file":"","symbol":"T.M"}`},
 		{"null files", "go_diagnostics", `{"files":null}`},
 		{"string files", "go_diagnostics", `{"files":"a.go"}`},

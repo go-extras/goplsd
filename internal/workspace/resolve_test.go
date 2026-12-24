@@ -153,6 +153,13 @@ func TestAncestorWorkspaceAndExternalReplacementsHaveExplicitAuthority(t *testin
 	p.PermittedEditRoots = []string{parent}
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodePermissionDenied)
+	// A repository inside the checkout needs the grant as well.
+	inside := filepath.Join(a, "inside")
+	c.Assert(os.Mkdir(inside, 0o700), qt.IsNil)
+	p.PermittedEditRoots = []string{inside}
+	authorized, err = r.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(authorized.EditRoots, qt.DeepEquals, []string{a, inside})
 	p.PermittedEditRoots = nil
 	// A selected explicit file preserves the same logical roots but reports
 	// the user's selection mode separately from automatic discovery.
@@ -221,6 +228,38 @@ func TestDuplicateModuleWorkspaceFailsAndRecovers(t *testing.T) {
 	writeFixture(t, workFile, "go 1.26.0\nuse (\n ./a\n ./a\n)\n")
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeWorkspaceLoadFailed)
+}
+
+// The registration of a checkout also serves the repositories inside it. A
+// session in one of them edits only that one.
+func TestEditRootOfARepositoryInsideTheCheckout(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	checkout := canonical(t, t.TempDir())
+	in := func(name string) string { return filepath.Join(checkout, filepath.FromSlash(name)) }
+	for _, name := range []string{"lib", "app", "clone", "clone/tools"} {
+		singleModule(t, in(name), "example.com/"+name)
+	}
+	writeFixture(t, in(".git/HEAD"), "")
+	writeFixture(t, in("clone/.git/HEAD"), "")
+	p := registration(t, checkout)
+	p.Discovery = "none"
+	r := testResolver(t)
+	editRoots := func(root string) []string {
+		t.Helper()
+		resolved, err := r.Resolve(t.Context(), p, in(root), "", "backend")
+		c.Assert(err, qt.IsNil)
+		return resolved.EditRoots
+	}
+	c.Check(editRoots("app"), qt.DeepEquals, []string{checkout})
+	c.Check(editRoots("clone"), qt.DeepEquals, []string{in("clone")})
+	c.Check(editRoots("clone/tools"), qt.DeepEquals, []string{in("clone")})
+	p.PermittedEditRoots = []string{in("lib")}
+	c.Check(editRoots("clone"), qt.DeepEquals, []string{in("clone"), in("lib")})
+	p.PermittedEditRoots = nil
+	// The main modules are the subject of the project.
+	writeFixture(t, in("clone/go.work"), "go 1.26.0\nuse (\n .\n ../lib\n)\n")
+	c.Check(editRoots("clone"), qt.DeepEquals, []string{checkout})
 }
 
 func TestNestedWorktreeFiltersRemainRelativeAndIndependent(t *testing.T) {

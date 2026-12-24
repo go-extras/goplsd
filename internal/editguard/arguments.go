@@ -50,7 +50,9 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 	if err := json.Unmarshal(data, &args); err != nil || args == nil {
 		return data, nil
 	}
-	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy"}
+	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy", "go_symbol_source"}
+	// They read an empty path as an omitted one.
+	optionalFile := []string{"go_call_hierarchy", "go_symbol_references", "go_symbol_source"}
 	if slices.Contains(fileTools, name) {
 		selectors := []string{"file"}
 		if name == "go_call_hierarchy" {
@@ -58,8 +60,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 		}
 		for _, selector := range selectors {
 			var file *string
-			// The tool reads an empty path as an omitted one.
-			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && (name == "go_call_hierarchy" || name == "go_symbol_references") {
+			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && slices.Contains(optionalFile, name) {
 				continue
 			}
 			resolved, err := v.argument(*file, name == "go_rename_symbol")

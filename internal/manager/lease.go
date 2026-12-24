@@ -777,7 +777,7 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 		return nil, metadata, nil, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
 	}
 	m.mu.Lock()
-	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, Root: e.spec.Root, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
+	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, Root: e.spec.Root, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ModuleRoots: e.spec.ModuleRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
 	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
 	if err != nil {

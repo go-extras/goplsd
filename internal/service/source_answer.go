@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
@@ -57,7 +59,7 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	if selection.ContextID != "" && (resolved.ID != selection.ContextID || resolved.ProjectRevision != target.contextRevision) {
 		return bridge.SourceAnswer{}, failure(contract.CodeStaleGeneration, nil)
 	}
-	view, err := sourceView(resolved, s.config.Limits.MaxFiles)
+	view, err := s.sourceView(resolved)
 	if err != nil {
 		return bridge.SourceAnswer{}, err
 	}
@@ -68,7 +70,7 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	return bridge.SourceAnswer{Text: answer.Text, CanMiss: answer.CanMiss}, err
 }
 
-func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, error) {
+func (s *Service) sourceView(resolved workspace.Context) (*sourceview.View, error) {
 	spec, err := contextSpec(resolved)
 	if err != nil {
 		return nil, err
@@ -90,11 +92,56 @@ func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, err
 	target.ToolTags = slices.DeleteFunc(slices.Clone(target.ToolTags), func(tag string) bool { return !strings.HasPrefix(tag, "goexperiment.") })
 	target.ToolTags = append(target.ToolTags, project.ArchitectureTags(target.GOARCH, environment[project.ArchitectureFeatureKey(target.GOARCH)])...)
 	view := &sourceview.View{Root: resolved.Root, WorkspaceFile: resolved.WorkspaceFile, Build: target,
-		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: maxFiles}
+		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: s.config.Limits.MaxFiles}
+	view.Served = s.served
 	for _, module := range resolved.Modules {
 		view.Modules = append(view.Modules, sourceview.Module{Path: module.Path, Directory: filepath.Clean(module.Directory), GoMod: module.GoMod})
 	}
 	return view, nil
+}
+
+// served returns those of the modules of a checkout that a call can select with
+// dir. It follows the rules of targetsOf. All of them are in the same checkouts
+// of a Git project, so it asks Git only once for them.
+func (s *Service) served(ctx context.Context, modules []string) []string {
+	projects, err := s.registry.Registrations(ctx)
+	if err != nil {
+		return nil
+	}
+	type question struct{ project, directory string }
+	type answer struct {
+		checkouts []workspace.Checkout
+		err       error
+	}
+	var mu sync.Mutex
+	known := make(map[question]answer)
+	discover := func(ctx context.Context, p project.Project, directory string) ([]workspace.Checkout, error) {
+		if p.Discovery != "git" {
+			return s.resolver.DiscoverContaining(ctx, p, directory)
+		}
+		if directory != p.ResolvedRoot {
+			directory = cmp.Or(workspace.CheckoutOf(directory), directory)
+		}
+		asked := question{p.ID, directory}
+		mu.Lock()
+		found, ok := known[asked]
+		mu.Unlock()
+		if !ok {
+			found.checkouts, found.err = s.resolver.DiscoverContaining(ctx, p, directory)
+			mu.Lock()
+			known[asked] = found
+			mu.Unlock()
+		}
+		return slices.Clone(found.checkouts), found.err
+	}
+	var served []string
+	for _, module := range modules {
+		owner, checkout, root, err := owner(ctx, projects, module, discover)
+		if err == nil && owner != nil && (workspace.Contains(root, module) || moduleIn(checkout, module) != "") {
+			served = append(served, module)
+		}
+	}
+	return served
 }
 
 // releaseTags lists go1.1 up to the language version of the Go command.

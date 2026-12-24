@@ -119,6 +119,41 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 	_, err = s.Choices(ctx, filepath.Join(repository, "c", "pkg"))
 	c.Assert(failureData(err).Code, qt.Equals, contract.CodeAmbiguousContext)
 
+	// Only modules that a call can select are offered. With one registration,
+	// these are all of its checkouts.
+	for _, checkout := range []string{repository, linked} {
+		in := func(name string) string { return filepath.Join(checkout, name) }
+		c.Check(s.served(ctx, []string{in("a"), in("b"), in("c")}), qt.DeepEquals, []string{in("a"), in("b")})
+		single, _ := testService(t)
+		added := single.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: filepath.Join(repository, "a"), Discovery: "git"}})
+		c.Assert(added.Error, qt.IsNil)
+		// A directory with only a go.work file is one too.
+		c.Assert(os.MkdirAll(in("work"), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(in("work"), "go.work"), []byte("go 1.26.11\n\nuse ../c\n"), 0o600), qt.IsNil)
+		c.Check(single.served(ctx, []string{in("b"), in("c"), in("work")}), qt.DeepEquals, []string{in("b"), in("c"), in("work")})
+		whole, _ := testService(t)
+		added = whole.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: repository, Discovery: "git"}})
+		c.Assert(added.Error, qt.IsNil)
+		// The session of c already covers its go.work file.
+		member, _ := testService(t)
+		added = member.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: filepath.Join(repository, "c"), Discovery: "git",
+			DefaultProfile: "work", Profiles: map[string]project.Profile{"work": {GOWORK: filepath.Join(repository, "work", "go.work")}}}})
+		c.Assert(added.Error, qt.IsNil)
+		if checkout == repository {
+			choices, err := member.Choices(ctx, in("work"))
+			c.Assert(err, qt.IsNil)
+			c.Check(choices[0].Root, qt.Equals, in("c"))
+		}
+		for _, s := range []*Service{single, whole} {
+			for _, name := range []string{"c", "work"} {
+				choices, err := s.Choices(ctx, in(name))
+				c.Assert(err, qt.IsNil)
+				c.Check(choices[0].Failure, qt.IsNil)
+				c.Check(choices[0].Root, qt.Equals, in(name))
+			}
+		}
+	}
+
 	// The short list names each project once. The contexts are those of its
 	// own directory, and a profile that does not work is left out.
 	projects, err := s.Projects(ctx)

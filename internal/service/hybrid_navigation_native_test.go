@@ -57,8 +57,9 @@ func runHybridCatalogMatchesBackend(t *testing.T, setup editorFixtureSetup) {
 			return err != nil
 		})
 		if profile == "all" {
-			// go_vulncheck is refused, and only the embedded core has go_call_hierarchy.
-			missing := 2
+			// go_vulncheck is refused, and only the embedded core has
+			// go_call_hierarchy and go_symbol_source.
+			missing := 3
 			if setup.embedded {
 				missing = 1
 			}

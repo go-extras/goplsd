@@ -93,6 +93,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Assert(broker.Close(), qt.IsNil)
 	broken.wait(t)
 
+	checkOtherModules(t, ctx, runtimeDir, sdk, home)
+
 	// Launching outside a Go project retains explicit broker tools only.
 	t.Chdir(home)
 	outside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
@@ -111,6 +113,111 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	outside.wait(t)
 }
 
+// A session finds the other modules of its checkout without a registration by
+// hand, also if the checkout has none in its root.
+func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home string) {
+	t.Helper()
+	c := qt.New(t)
+	files := map[string]string{
+		".git/HEAD":          "",
+		"web/index.js":       "",
+		"app/go.mod":         "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/clone v0.0.0\n\nreplace example.test/clone => ../clone\n",
+		"app/app.go":         "package app\n\nimport \"example.test/clone\"\n\nfunc InApp() { clone.InClone() }\n",
+		"app/other.go":       "package app\n\n// In line 5 of this file.\n\nfunc Other() {}\n",
+		"clone/.git/HEAD":    "",
+		"clone/go.mod":       "module example.test/clone\n\ngo 1.26.11\n",
+		"clone/clone.go":     "package clone\n\nfunc InClone() {}\n",
+		"fork/.git/HEAD":     "",
+		"fork/go.mod":        "module example.test/fork\n\ngo 1.26.11\n\nrequire example.test/lint v0.0.0\n\nreplace example.test/lint => ../tools/lint\n",
+		"fork/fork.go":       "package fork\n\nimport \"example.test/lint\"\n\nfunc InFork() { lint.InLint() }\n",
+		"tools/lint/go.mod":  "module example.test/lint\n\ngo 1.26.11\n",
+		"tools/lint/lint.go": "package lint\n\nfunc InLint() {}\n",
+	}
+	quoted := func(path string) string {
+		data, err := json.Marshal(path)
+		c.Assert(err, qt.IsNil)
+		return strings.Trim(string(data), `"`)
+	}
+	rename := func(client *mcp.ClientSession, file, symbol string) (string, bool) {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_rename_symbol", Arguments: map[string]any{"file": file, "symbol": symbol, "new_name": "Renamed"}})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		return string(text), answer.IsError
+	}
+	search := func(client *mcp.ClientSession, query, dir string) (string, bool) {
+		arguments := map[string]any{"query": query}
+		if dir != "" {
+			arguments["dir"] = dir
+		}
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: arguments})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		return string(text), answer.IsError
+	}
+	for _, launch := range []struct{ directory, state string }{{"web", "inactive"}, {"app", "attached"}} {
+		// Each launch has to register its own checkout.
+		checkout := filepath.Join(home, "several-"+launch.directory)
+		for name, content := range files {
+			file := filepath.Join(checkout, filepath.FromSlash(name))
+			c.Assert(os.MkdirAll(filepath.Dir(file), 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(file, []byte(content), 0o600), qt.IsNil)
+		}
+		cwd, tool := filepath.Join(checkout, launch.directory), filepath.Join(checkout, "tools", "lint")
+		t.Chdir(cwd)
+		launcher := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+		client := launcher.connect(t, ctx)
+		checkAutomaticStatus(t, ctx, client, launch.state)
+		text, failed := search(client, "InLint", "")
+		c.Check(failed, qt.Equals, launch.state == "inactive")
+		c.Check(text, qt.Contains, quoted(tool))
+		text, failed = search(client, "InLint", cwd)
+		c.Check(failed, qt.Equals, launch.state == "inactive")
+		c.Check(text, qt.Contains, quoted(tool))
+		text, failed = search(client, "InLint", tool)
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "InLint (function) lint.go:3")
+
+		// The checkout is registered, but not the clone inside it.
+		text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
+		c.Check(failed, qt.IsTrue)
+		c.Check(text, qt.Contains, "Git repository in `"+quoted(filepath.Join(checkout, "clone"))+"`")
+		text, failed = rename(client, filepath.Join(checkout, "app", "other.go"), "InApp")
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "+func Renamed() { clone.InClone() }")
+		c.Check(text, qt.Not(qt.Contains), "Other")
+		c.Assert(client.Close(), qt.IsNil)
+		launcher.wait(t)
+	}
+
+	// A session in a repository inside the checkout does not edit the checkout.
+	checkout := filepath.Join(home, "several-app")
+	fork := filepath.Join(checkout, "fork")
+	t.Chdir(fork)
+	inside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	forked := inside.connect(t, ctx)
+	text, failed := rename(forked, filepath.Join(fork, "fork.go"), "lint.InLint")
+	c.Check(failed, qt.IsTrue)
+	c.Check(text, qt.Contains, "outside this Go project")
+	text, failed = rename(forked, filepath.Join(fork, "fork.go"), "InFork")
+	c.Check(failed, qt.IsFalse, qt.Commentf("%s", text))
+	c.Check(text, qt.Contains, "+func Renamed() { lint.InLint() }")
+	c.Assert(forked.Close(), qt.IsNil)
+	inside.wait(t)
+
+	// With go.work, the clone is a part of the project.
+	c.Assert(os.WriteFile(filepath.Join(checkout, "go.work"), []byte("go 1.26.11\n\nuse (\n\t./app\n\t./clone\n)\n"), 0o600), qt.IsNil)
+	t.Chdir(checkout)
+	launcher := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	client := launcher.connect(t, ctx)
+	text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
+	c.Check(failed, qt.IsFalse, qt.Commentf("%s", text))
+	c.Check(text, qt.Contains, "+func Renamed() {}")
+	c.Assert(client.Close(), qt.IsNil)
+	launcher.wait(t)
+}
+
 // The engine does not know a file that the build leaves out. The answers still
 // lead to it.
 func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSession, tagged string) {
@@ -125,6 +232,7 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
 		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_symbol_source", map[string]any{"symbols": []string{"TaggedMarker"}}, "func TaggedMarker()"},
 		{"go_package_api", map[string]any{"packagePaths": []string{"example.test/second/pkg"}}, "leaves out these files"},
 	} {
 		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})

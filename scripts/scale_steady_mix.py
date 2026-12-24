@@ -922,7 +922,7 @@ def hybrid_defaults(arm, modules):
     """Match the seven oracle schemas and the exact annotations for this arm.
 
     Since goplsd.22 the embedded core also has tools of its own. The captured
-    schemas are those of goplsd.27. Runs with the tags before it need the
+    schemas are those of goplsd.28. Runs with the tags before it need the
     driver of their revision.
     """
     root = "github.com/go-extras/golang-tools"
@@ -941,9 +941,9 @@ def hybrid_defaults(arm, modules):
         hints = steady_mix.digest({"idempotentHint": False, "readOnlyHint": True})
         for entry in defaults.values():
             entry.update(annotationsSHA256=hints, readOnlyHint=True)
-        if 22 <= int(core[2]) < 27:
+        if 22 <= int(core[2]) < 28:
             raise Blocked("no captured engine catalog for these fork tags")
-        if int(core[2]) >= 27:
+        if int(core[2]) >= 28:
             for path in (acceptance_guard.ENGINE_CATALOG, acceptance_guard.ENGINE_OVERRIDES):
                 defaults.update(catalog_signature(acceptance_guard.native_catalog(path).values()))
     return defaults

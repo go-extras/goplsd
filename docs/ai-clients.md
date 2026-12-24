@@ -55,9 +55,10 @@ URLs cannot run this local command.
 | Outside a checkout, choosing between registered projects for each call | `mcp --multi --resilient` |
 
 Automatic mode registers a missing project from the launch directory. It
-recognizes a containing Go workspace, a Go module or a single unambiguous
-child module at a Git root. In a repository with several independent
-modules, start the client in the right one. A global `cwd` or `--root` pointing
+recognizes a containing Go workspace, a Go module or, at a Git root, the only
+module below it. In a repository with several independent modules, start the
+client in the one that you work on most. The tools reach the others with
+[`dir`](#several-modules-in-one-repository). A global `cwd` or `--root` pointing
 at last week's project pins every session to it. Remove that override before
 using automatic selection. Changing directories in a terminal after startup
 does not move the MCP connection.
@@ -345,10 +346,41 @@ If your client does not show this text, or an agent still searches Go code with
 
 ```markdown
 For Go code, use the goplsd tools instead of grep: go_search finds a
-declaration, go_symbol_references all uses of a symbol, go_call_hierarchy the
-callers and the way from main, go_package_api the API of a package, and
-go_diagnostics the errors after an edit.
+declaration, go_symbol_source shows the code of functions and types by name,
+go_symbol_references all uses of a symbol, go_call_hierarchy the callers and the
+way from main, go_package_api the API of a package, and go_diagnostics the
+errors after an edit.
 ```
+
+## Read code by name
+
+`go_symbol_source` returns the source of functions, methods, types, constants
+and variables. It replaces a search for the position and a guess how many lines
+to read:
+
+```json
+{"name": "go_symbol_source", "arguments": {"symbols": ["Lease.Release", "manager.Options"]}}
+```
+
+```text
+Paths are relative to /home/me/project
+
+internal/manager/lease.go:44-61
+(the code with its comment)
+
+internal/manager/types.go:81-100
+(the code with its comment)
+```
+
+One call takes up to 20 names. A type also has a list of its methods with their
+lines. A field shows its struct, and a constant its group if that has fewer
+than 60 lines. If two or three declarations have the name, the answer shows all
+of them. If there are more, it lists them. A declaration with more than 400
+lines is cut, and an answer has at most 60 KB. Both cases are marked.
+
+The tool also finds declarations in imported packages, such as
+`http.Client.Do`. It answers while the project is still loading, and for files
+that the build leaves out.
 
 ## Follow a call chain
 
@@ -433,7 +465,7 @@ gets shorter answers than other connections:
   If there are none, it shows up to ten rough matches, and those in dependencies
   only if the project has no match. It searches `_test.go` files if
   `include_tests` is set, if the query contains `test`, or if no other name
-  contains the query.
+  contains the query. A query can have up to ten names, as in `Open|Close`.
 - `go_symbol_references` groups the references by file, with one source line for
   each. If there are more than 100, some files have only line numbers. After
   600, they have only the number of references. For a method, it says that uses
@@ -455,7 +487,8 @@ connection with `"go-extras.github.io/gopls/brief": false` in `_meta`.
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only
 a separate gopls, `goplsd serve --backend`, still counts them from zero. It has
-no `go_call_hierarchy`, and its `go_symbol_references` needs a file.
+no `go_call_hierarchy` and no `go_symbol_source`, and its `go_symbol_references`
+needs a file.
 
 ## Other projects and worktrees
 
@@ -463,11 +496,11 @@ A session belongs to the checkout in which it started. Agents often work in a
 Git worktree that they created later, or look something up in another project.
 On a `--resilient` connection the Go tools take an absolute path for that:
 
-- `go_file_context`, `go_symbol_references`, `go_rename_symbol` and
-  `go_diagnostics` with `files` answer for the project and the worktree that
+- `go_file_context`, `go_symbol_source`, `go_symbol_references`,
+  `go_rename_symbol` and `go_diagnostics` with `files` answer for the project and the worktree that
   contain the file.
-- `go_search`, `go_symbol_references`, `go_call_hierarchy`, `go_package_api`
-  and `go_diagnostics` also work without a file. They take `dir`, for example
+- `go_search`, `go_symbol_source`, `go_symbol_references`,
+  `go_call_hierarchy`, `go_package_api` and `go_diagnostics` also work without a file. They take `dir`, for example
   `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
 
 A new worktree of a registered project needs no registration. For a project
@@ -484,7 +517,22 @@ the answer uses it. Otherwise it uses the default profile of that project. If
 the chosen profile does not work, the call reports why. It does not answer for
 another build.
 
-This also works in a session that did not start in a Go project, for example in
+### Several modules in one repository
+
+A session loads one module or one `go.work`. Modules beside it, such as
+`examples` or an SDK, are projects of their own. If a tool does not find a name
+or a package, the answer lists the other modules of the checkout, and `dir`
+selects one of them. `go_workspace` lists them, too. Automatic mode registers
+the checkout if the session's module does not contain them all. Without a
+registration the answer lists them separately and says how to add one.
+
+If `go.work` exists but does not use a module, the `go` command refuses to work
+there, and so the tools cannot answer for it. The answer names these modules
+separately. Add them to `go.work`, or use a profile with `gowork` set to `off`.
+
+### Sessions outside a Go project
+
+`dir` also works in a session that did not start in a Go project, for example in
 a directory with several repositories. Every call then needs an absolute path
 or `dir`, and only the tools that take one are listed.
 
@@ -494,12 +542,12 @@ A file argument can be an absolute path, a `file://` URI or a path relative to
 the root of the Go project. `go_package_api` needs import paths. On a
 `--resilient` connection it also accepts the directory of a package.
 
-`go_symbol_references` and `go_call_hierarchy` need only the name of a symbol,
-such as `Type.Method`. If several symbols have the name, the answer lists them.
+`go_symbol_source`, `go_symbol_references` and `go_call_hierarchy` need only the
+name of a symbol, such as `Type.Method`. If several symbols have the name, the answer lists them.
 Then put the package name or path before it, as in `store.Type.Method` or
-`example.com/app/store.Type.Method`. `go_symbol_references` also finds symbols
-of a dependency or the standard library, such as `json.Decoder.Decode`, if the
-project imports the package. With `file`, a name means what it means in that
+`example.com/app/store.Type.Method`. `go_symbol_source` and
+`go_symbol_references` also find symbols of a dependency or the standard
+library, such as `json.Decoder.Decode`, if the project imports the package. With `file`, a name means what it means in that
 file. `go_rename_symbol` always needs the file.
 
 On a `--resilient` connection, an answer without a result gives the reason: the
@@ -522,7 +570,7 @@ shell.
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
-| `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
+| `inactive` | No default was selected. Set `dir`, start in the module, set an explicit root, or dispatch by context ID. |
 | "no registered Go project contains this path" | Start a session in that project once, or run `goplsd project add --root DIRECTORY`. For a dependency, use `go_package_api`. |
 | `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available by their paths. |
 | Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |
