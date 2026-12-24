@@ -155,7 +155,8 @@ func (s *Service) register(ctx context.Context, config project.Config) (project.
 	return s.registry.Add(ctx, config)
 }
 
-// forgetWorktrees removes the registrations of register whose worktree is gone.
+// forgetWorktrees removes the registrations of register and Enroll whose
+// directory is gone.
 func (s *Service) forgetWorktrees(ctx context.Context) error {
 	notes, err := s.registry.Worktrees(ctx)
 	if err != nil {
@@ -180,6 +181,9 @@ func (s *Service) forgetWorktrees(ctx context.Context) error {
 // also be on a volume that is not mounted: for that, the repository must be
 // there, and Git has a lock.
 func worktreeGone(worktree project.Worktree) bool {
+	if worktree.GitDirectory == "" {
+		return directoryGone(worktree)
+	}
 	missing := func(path string) bool {
 		_, err := os.Lstat(path)
 		return errors.Is(err, fs.ErrNotExist)

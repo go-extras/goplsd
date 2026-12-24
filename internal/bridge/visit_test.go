@@ -144,6 +144,71 @@ func answer(t *testing.T, client *mcp.ClientSession, tool string, arguments map[
 	return text.String()
 }
 
+// enrollRouter can register the project in one directory.
+type enrollRouter struct {
+	*checkoutRouter
+	free     string
+	enrolled int
+	failure  error
+}
+
+func (r *enrollRouter) Enroll(_ context.Context, path string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.enrolled++
+	if r.failure != nil || !workspace.Contains(r.free, path) {
+		return false, r.failure
+	}
+	r.roots = append(r.roots, r.free)
+	return true, nil
+}
+
+// A launcher that registers the project of its directory also lets a call
+// register another one. Without it, the user decides about each project.
+func TestCallRegistersAnUnknownModule(t *testing.T) {
+	t.Parallel()
+	base, roots := checkouts(t, "main", "clone", "foreign")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		connect := func(automatic bool) (*enrollRouter, *mcp.ClientSession, func()) {
+			t.Helper()
+			router := &enrollRouter{checkoutRouter: newCheckoutRouter(roots[0]), free: roots[1]}
+			var lookup chan Lookup
+			selection := Selection{Multi: true, Resilient: true, Root: roots[0]}
+			if automatic {
+				lookup = make(chan Lookup, 1)
+				lookup <- Lookup{Root: roots[0]}
+				selection.Root = ""
+			}
+			client, closeClient := connectClientTestWithLookup(t, router, selection, lookup,
+				mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
+			return router, client, closeClient
+		}
+		search := func(client *mcp.ClientSession, dir string) string {
+			t.Helper()
+			return answer(t, client, "go_search", map[string]any{"query": "x", "dir": dir})
+		}
+		const unknown = "no registered Go project contains this path"
+
+		router, client, closeClient := connect(true)
+		for range 2 {
+			c.Check(search(client, roots[1]), qt.Equals, `clone {"query":"x"}`)
+		}
+		c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(roots[1], "x.go")}), qt.Contains, "clone ")
+		c.Check(router.enrolled, qt.Equals, 1)
+		c.Check(search(client, roots[2]), qt.Contains, unknown)
+		c.Check(search(client, base), qt.Contains, unknown)
+		router.failure = contract.NewError(contract.CodePermissionDenied, contract.Identity{}, nil)
+		c.Check(search(client, roots[2]), qt.Contains, "access to the requested operation is denied")
+		closeClient()
+
+		router, client, closeClient = connect(false)
+		c.Check(search(client, roots[1]), qt.Contains, unknown)
+		c.Check(router.enrolled, qt.Equals, 0)
+		closeClient()
+	})
+}
+
 func TestFileSelectsItsProject(t *testing.T) {
 	t.Parallel()
 	base, roots := checkouts(t, "main", "main/.claude/worktrees/tree", "other", "main/tools", "main/nested")

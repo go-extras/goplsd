@@ -118,6 +118,7 @@ type connection struct {
 	readyOnce sync.Once
 	deferred  bool
 	changed   bool
+	enrolls   bool // The launcher runs with --auto-project.
 	wire      *Transport
 
 	initializationTimeout time.Duration
@@ -180,7 +181,7 @@ func RunWithLookup(ctx context.Context, wire *Transport, router Router, selectio
 		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire,
-		initializationTimeout: initializationTimeout, lookup: lookup, located: make(chan struct{}), parts: make(chan struct{}, parallelParts)}
+		initializationTimeout: initializationTimeout, lookup: lookup, enrolls: lookup != nil, located: make(chan struct{}), parts: make(chan struct{}, parallelParts)}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},

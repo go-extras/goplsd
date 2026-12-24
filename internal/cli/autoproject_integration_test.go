@@ -179,7 +179,11 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		c.Check(failed, qt.IsFalse)
 		c.Check(text, qt.Contains, "InLint (function) lint.go:3")
 
-		// The checkout is registered, but not the clone inside it.
+		// Nobody registered the clone, but a call can ask about it. That does
+		// not extend the edits of the session to it.
+		text, failed = search(client, "InClone", filepath.Join(checkout, "clone"))
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "InClone (function) clone.go:3")
 		text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
 		c.Check(failed, qt.IsTrue)
 		c.Check(text, qt.Contains, "Git repository in `"+quoted(filepath.Join(checkout, "clone"))+"`")

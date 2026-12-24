@@ -169,12 +169,9 @@ func (s *Service) targetsAt(ctx context.Context, projects []project.Project, pat
 	if !filepath.IsAbs(path) {
 		return nil, contract.NewContextPathError(false)
 	}
-	directory, err := project.CanonicalPath(path)
+	directory, err := directoryOf(path)
 	if err != nil {
-		return nil, failure(contract.CodeUnavailableRoot, err)
-	}
-	for !isDirectory(directory) && directory != filepath.Dir(directory) {
-		directory = filepath.Dir(directory)
+		return nil, err
 	}
 	targets, unknown := s.targetsOf(ctx, projects, directory)
 	if codeOf(unknown) != contract.CodeUnknownContext {

@@ -232,10 +232,7 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 	if inside && (unit == "" || unit == root) {
 		return visitKey{}, nil
 	}
-	choices, err := c.router.Choices(ctx, path)
-	if err == nil && len(choices) == 0 {
-		err = contract.NewContextPathError(true)
-	}
+	choices, err := c.choicesAt(ctx, path)
 	if err != nil {
 		if inside && !dir && ctx.Err() == nil {
 			return visitKey{}, nil
@@ -266,6 +263,37 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 	c.places[unit] = found
 	c.mu.Unlock()
 	return found, nil
+}
+
+// EnrollingRouter can register the module around a path that no project has.
+type EnrollingRouter interface {
+	Enroll(ctx context.Context, path string) (added bool, err error)
+}
+
+// choicesAt returns the contexts for a path. If the user lets the launcher
+// register projects, a module without a project becomes one.
+func (c *connection) choicesAt(ctx context.Context, path string) ([]Choice, error) {
+	choices, err := c.router.Choices(ctx, path)
+	if err == nil && len(choices) == 0 {
+		err = contract.NewContextPathError(true)
+	}
+	router, ok := c.router.(EnrollingRouter)
+	if !ok || !c.enrolls || !isUnknown(err) {
+		return choices, err
+	}
+	added, failed := router.Enroll(ctx, path)
+	if failed != nil {
+		return nil, failed
+	}
+	if !added {
+		return nil, err
+	}
+	return c.router.Choices(ctx, path)
+}
+
+func isUnknown(err error) bool {
+	failure, ok := errors.AsType[*contract.Error](err)
+	return ok && failure.Data().Code == contract.CodeUnknownContext
 }
 
 // modulesInstead returns the modules that a call can select after it named a
@@ -380,6 +408,10 @@ func (c *connection) served(ctx context.Context, own Selection, modules []string
 	for i, module := range modules {
 		checks.Go(func() {
 			choices, err := c.router.Choices(ctx, module)
+			if c.enrolls && isUnknown(err) {
+				known[i] = true // The call with this dir registers it.
+				return
+			}
 			known[i] = err == nil && len(choices) != 0 && c.choose(ctx, own, choices).Failure == nil
 		})
 	}
@@ -549,7 +581,7 @@ const (
 // withDir adds the argument dir to the tools that work without a file. A client that
 // starts in one checkout learns here how to ask about another.
 func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
-	description := "absolute path of a directory in another registered project or Git worktree to ask about"
+	description := "absolute path of a directory in another Go project or Git worktree to ask about"
 	if root != "" {
 		description += fmt.Sprintf(" (default: %s)", root)
 	}

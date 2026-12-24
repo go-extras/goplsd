@@ -19,10 +19,12 @@ import (
 // with a field that it does not know, but it can work without the notes.
 const worktreeNotes = "worktrees.json"
 
-// Worktree is the Git worktree of a registration that goplsd made on its own.
+// Worktree is the directory of a registration that goplsd made on its own and
+// that ends with this directory. Usually it is a Git worktree.
 type Worktree struct {
 	Root         string `json:"root"`
-	GitDirectory string `json:"gitDirectory"` // what the repository keeps for the worktree
+	GitDirectory string `json:"gitDirectory,omitempty"` // what the repository keeps for the worktree
+	Volume       string `json:"volume,omitempty"`       // where the file system of any other directory begins
 }
 
 type diskWorktrees struct {
@@ -40,8 +42,8 @@ func (r *Registry) Worktrees(ctx context.Context) (found map[string]Worktree, er
 	return found, err
 }
 
-// AddWorktree is Add for a registration that goplsd makes on its own in a Git
-// worktree. RemoveWorktree can remove it. If the registration exists already,
+// AddWorktree is Add for a registration that goplsd makes on its own and that
+// ends with its directory. RemoveWorktree can remove it. If the registration exists already,
 // it stays as it is.
 func (r *Registry) AddWorktree(ctx context.Context, config Config, worktree Worktree) (Project, error) {
 	return r.add(ctx, config, &worktree)
@@ -118,7 +120,7 @@ func (r *Registry) readWorktrees() (_ map[string]Worktree, err error) {
 	}
 	// Without its paths, a worktree would look deleted.
 	maps.DeleteFunc(notes.Worktrees, func(_ string, worktree Worktree) bool {
-		return !filepath.IsAbs(worktree.Root) || !filepath.IsAbs(worktree.GitDirectory)
+		return !filepath.IsAbs(worktree.Root) || !filepath.IsAbs(worktree.GitDirectory) && !filepath.IsAbs(worktree.Volume)
 	})
 	return notes.Worktrees, nil
 }
