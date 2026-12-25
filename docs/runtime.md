@@ -1020,10 +1020,11 @@ be read against the inventory, or a directive that cannot be parsed, counts
 as selecting every file below its directory. Polling also discovers package
 additions, atomic file replacement, embedded resources, local dependencies and
 bulk Git changes. When a native read-only call races a save, the broker
-discards its old answer. It can replay the call once under the original
-deadline if a compatible successor has already been published or if the final
+discards its old answer. It can replay the call up to four times under the
+original deadline if a compatible successor has already been published or if a
 check found a source change with current external inputs and unchanged
-configuration. The retry refreshes the session and checks the new answer.
+configuration. Each retry refreshes the session and checks the new answer. A
+save during that refresh also leads to a retry.
 If the final check itself discovers a concurrent save, the broker can
 recalculate a successful `go_rename_symbol` preview or `go_diagnostics` with
 an explicit, nonempty file list once under that same deadline. The named

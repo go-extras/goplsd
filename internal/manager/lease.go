@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -468,7 +469,11 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 				same = sameInputs(ctx, &e.spec, session, subscriptions, e.watchOptions, before, after)
 			}
 			if !same {
-				return requestError(ctx, previous, contract.CodeNotReady, nil)
+				var cause error
+				if configurationMatches(e.spec.ConfigurationFiles, before, after) {
+					cause = errSourceChanged
+				}
+				return requestError(ctx, previous, contract.CodeNotReady, cause)
 			}
 			// The index and its source maps are bound to the build inventory.
 			// The second scan proved its Go inputs are still current.
@@ -542,6 +547,12 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 // the background watcher published it. Other not_ready errors (in particular
 // stale external inputs) do not provide this evidence.
 var errSourceChanged = errors.New("source changed during native call")
+
+// savedMeanwhile reports whether an operation only failed because a file
+// changed at that moment, so that a repetition can succeed.
+func savedMeanwhile(err error) bool {
+	return errors.Is(err, errSourceChanged) || errors.Is(err, safefs.ErrChanged)
+}
 
 type indexedRetry struct {
 	policy    IndexedInputPolicy
@@ -811,18 +822,24 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 		defer finish()
 		return l.callIndexed(ctx, client, metadata, params, joinCohort)
 	}
-	// Both attempts pay admission, refresh and result validation from the
+	// All attempts pay admission, refresh and result validation from the
 	// same request budget, even for a caller without its own deadline.
 	parent, cancel := context.WithTimeout(parent, l.manager.options.RequestTimeout)
 	defer cancel()
 	size := int64(len(data))
-	result, metadata, retry, err := l.callNative(parent, params, minSequence, size, nil)
-	if retry == nil || parent.Err() != nil {
-		return result, metadata, err
+	var retry *nativeRetry
+	for attempt := 1; ; attempt++ {
+		result, metadata, next, err := l.callNative(parent, params, minSequence, size, retry)
+		if next == nil || parent.Err() != nil || attempt == maxNativeAttempts {
+			return result, metadata, err
+		}
+		retry = next
 	}
-	result, metadata, _, err = l.callNative(parent, params, minSequence, size, retry)
-	return result, metadata, err
 }
+
+// maxNativeAttempts limits the repetitions of a read while other programs save
+// Go files. A preview is only repeated once.
+const maxNativeAttempts = 5
 
 // An ordinary read can return a different answer on the new generation.
 // A preview must also reproduce the exact proposal, including its inputs.
@@ -834,7 +851,11 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 	m, e := l.manager, l.entry
 	ctx, client, metadata, _, finish, err := l.begin(parent, bytes, minSequence, false, false, "")
 	if err != nil {
-		return nil, Metadata{}, nil, err
+		var next *nativeRetry
+		if effect, unknown := editguard.Classify(params.Name); unknown == nil && effect == editguard.ReadOnly && savedMeanwhile(err) {
+			next = &nativeRetry{}
+		}
+		return nil, Metadata{}, next, err
 	}
 	defer finish()
 	if e.spec.Indexed {
@@ -862,7 +883,7 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
 		var next *nativeRetry
-		if retry == nil && err == nil && result != nil && !result.IsError {
+		if (retry == nil || retry.preview == nil) && err == nil && result != nil && !result.IsError {
 			next = l.retryNative(params.Name, arguments, policy.Snapshot, metadata, result, checkErr)
 		}
 		metadata.Proposal = nil
@@ -886,7 +907,7 @@ func (l *Lease) retryNative(name string, arguments json.RawMessage, before watch
 		return nil
 	}
 	save := errors.Is(failure, errSourceChanged)
-	if effect == editguard.ReadOnly && (save || l.publishedSuccessor(metadata)) {
+	if effect == editguard.ReadOnly && (savedMeanwhile(failure) || l.publishedSuccessor(metadata)) {
 		return &nativeRetry{}
 	}
 	// A published successor alone does not establish that only source

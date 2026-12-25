@@ -108,3 +108,59 @@ func TestAnswersWhileAFileChanges(t *testing.T) {
 		})
 	}
 }
+
+// Other programs can save Go files while a question runs, during the call or
+// while the session takes over an earlier edit.
+func TestReadDuringSeveralSaves(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		tool      string
+		file      string
+		reconcile bool // The saves come during the reconciliation.
+		saves     int
+		calls     int
+		want      contract.Code
+	}{
+		{name: "call", tool: "go_search", file: "work.go", saves: 4, calls: 5},
+		{name: "too many calls", tool: "go_search", file: "work.go", saves: 5, calls: 5, want: contract.CodeNotReady},
+		{name: "reconciliation", tool: "go_search", file: "work.go", reconcile: true, saves: 4, calls: 1},
+		{name: "too many reconciliations", tool: "go_search", file: "work.go", reconcile: true, saves: 5, want: contract.CodeNotReady},
+		{name: "proposal", tool: "go_diagnostics", file: "work.go", reconcile: true, saves: 1, want: contract.CodeNotReady},
+		{name: "configuration", tool: "go_search", file: "go.mod", reconcile: true, saves: 1, want: contract.CodeNotReady},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			spec := fixture(t, "saves")
+			spec.ConfigurationFiles = []string{filepath.Join(spec.Root, "go.mod")}
+			f := &plainFactory{fakeFactory: &fakeFactory{register: true}}
+			m := newTestManager(t, f, nil)
+			lease := acquire(t, m, spec, "agent")
+			saves := 0
+			save := func() error {
+				if saves == test.saves {
+					return nil
+				}
+				saves++
+				return os.WriteFile(filepath.Join(spec.Root, test.file), []byte("// "+strconv.Itoa(saves)+"\n"), 0o600)
+			}
+			if test.reconcile {
+				f.during = save
+				c.Assert(os.WriteFile(filepath.Join(spec.Root, "work.go"), []byte("package fixture\n"), 0o600), qt.IsNil)
+			} else {
+				f.onCall = func(_ context.Context, session *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+					return nativeResult(session.loaded), save()
+				}
+			}
+			_, metadata, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool}, 0)
+			if test.want != "" {
+				code(t, err, test.want)
+			} else {
+				c.Assert(err, qt.IsNil)
+				c.Assert(metadata.Fresh, qt.IsTrue)
+			}
+			c.Assert(saves, qt.Equals, test.saves)
+			c.Assert(f.snapshot().calls, qt.Equals, test.calls)
+			c.Assert(f.snapshot().opens, qt.Equals, 1)
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -541,7 +542,7 @@ func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	result, _, err := search(t, l)
 	code(t, err, contract.CodeNotReady)
 	c.Assert(result, qt.IsNil)
-	c.Assert(f.snapshot().calls, qt.Equals, 2)
+	c.Assert(f.snapshot().calls, qt.Equals, maxNativeAttempts)
 	c.Assert(m.Status().Contexts[0].Fresh, qt.IsFalse)
 	f.mu.Lock()
 	f.onCall = nil
@@ -549,7 +550,7 @@ func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	result, metadata, err := search(t, l)
 	c.Assert(err, qt.IsNil)
 	c.Assert(metadata.Fresh, qt.IsTrue)
-	c.Assert(resultText(t, result), qt.Equals, "concurrent 2")
+	c.Assert(resultText(t, result), qt.Equals, "concurrent "+strconv.Itoa(maxNativeAttempts))
 	c.Assert(m.Status().FreshnessFailures > 0, qt.IsTrue)
 }
 
