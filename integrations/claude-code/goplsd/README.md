@@ -28,7 +28,8 @@ describes. You need v0.2.0 or newer. The plugin does not download or install any
   does not run.
 - **Hook before shell commands, searches and goplsd calls:** `goplsd remind`. If
   the agent searches Go code with `grep`, `rg` or `sed`, it also gets one line with
-  the goplsd command or call for it, at most once in ten minutes. If a command reads Go files
+  the goplsd command or call for it, at most once in ten minutes. For a `git diff`, it
+  gets the command that lists the changed declarations. If a command reads Go files
   of a registered project, the hook asks your local service to load it. The hook
   does not change, block or approve a command.
 

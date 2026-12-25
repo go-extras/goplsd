@@ -162,13 +162,13 @@ func TestCommandsForTheStartOfAnAgent(t *testing.T) {
 	}
 
 	commands := regexp.MustCompile(`(?m)^goplsd (query [^(\n]*?) \(`).FindAllStringSubmatch(introduction(project), -1)
-	c.Assert(commands, qt.HasLen, 7)
+	c.Assert(commands, qt.HasLen, 8)
 	for _, command := range commands {
 		var out, problems strings.Builder
 		args := append([]string{"query", "--runtime-dir", filepath.Join(project, "none"), "-C", project}, strings.Fields(command[1])[1:]...)
 		cli.RunContext(c.Context(), args, strings.NewReader(""), &out, &problems, version.Info{})
-		// The arguments are fine, and only the service is missing.
-		c.Assert(problems.String(), qt.Contains, "goplsd is not running", qt.Commentf(command[1]))
+		// The arguments are fine, and only the service or the repository is missing.
+		c.Assert(problems.String(), qt.Matches, `goplsd: (goplsd is not running|git: fatal: not a git repository).*\n`, qt.Commentf(command[1]))
 	}
 
 	call := regexp.MustCompile(`(?m)^\{.*\}$`).FindString(introduction(""))

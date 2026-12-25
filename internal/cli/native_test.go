@@ -203,11 +203,13 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 
 	// Nobody has registered this module. A failed question leaves the partial
 	// answer of another one.
-	fresh, err := filepath.EvalSymlinks(t.TempDir())
-	c.Assert(err, qt.IsNil)
+	repository := newGitFixture(t)
+	fresh := repository.root
 	c.Assert(os.Mkdir(filepath.Join(fresh, "store"), 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(fresh, "go.mod"), []byte("module example.com/fresh\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(fresh, "store", "store.go"), []byte("package store\n\n// Open opens it.\nfunc Open() {}\n"), 0o600), qt.IsNil)
+	repository.git("add", ".")
+	repository.git("commit", "-q", "-m", "one")
 	code, stdout, stderr = query("-C", fresh, "store.go:Open", "./store", "Nothing")
 	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
 	c.Assert(stdout, qt.Contains, "// Open opens it.")
@@ -224,6 +226,15 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 	code, stdout, stderr = query("-C", fresh, "--refs", "./store:Open")
 	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
 	c.Assert(stdout, qt.Contains, "store.Open()")
+
+	// The new file is not in the index yet.
+	code, stdout, stderr = query("-C", fresh, "--changed", "HEAD", "--callees", "--errors")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(stdout, qt.Contains, "\n\tnew cache.go:5-6 func Open()\n")
+	c.Assert(stdout, qt.Contains, "callees of Open\n")
+	c.Assert(stdout, qt.Contains, "store.Open")
+	c.Assert(stdout, qt.Contains, "No diagnostics.")
+	c.Assert(stdout, qt.Not(qt.Contains), "(failed)")
 
 	source := "package store\n\nfunc first() { second() }\n\nfunc second() { first() }\n\n" + strings.Repeat("func _() {} // Many of these are more than an agent sees.\n", 1000)
 	c.Assert(os.WriteFile(filepath.Join(fresh, "store", "long.go"), []byte(source), 0o600), qt.IsNil)
