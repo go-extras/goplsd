@@ -247,7 +247,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	session, subscriptions := e.session, e.subscriptions
 	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
 	previousInputs := e.inventory
-	previous := previousInputs.Revision
+	previous, settled := previousInputs.Revision, !e.unsettled
 	options := e.watchOptions
 	m.mu.Unlock()
 	if healthy {
@@ -259,7 +259,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if inspect == nil && healthy && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
+	if inspect == nil && healthy && settled && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -400,6 +400,12 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		m.markDegraded(e, err)
 		return err
 	}
+	m.mu.Lock()
+	unsettled := e.unsettled
+	m.mu.Unlock()
+	if unsettled {
+		return m.refresh(ctx, e)
+	}
 	return nil
 }
 
@@ -481,6 +487,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	e.inventory = after
 	e.snapshotToken = rand.Text()
 	e.fresh = true
+	e.unsettled = false
 	e.failure = nil
 	e.state = "ready"
 	e.use(m.now(), false)

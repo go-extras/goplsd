@@ -703,6 +703,10 @@ load takes longer, the call returns a `not_ready` error with `retryable` and
 agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
+Files can change during the load. goplsd then tells the loaded session about
+them, and the first request checks the result. Only a changed module file, a
+changed `go:embed` file or a changed cgo input needs another load.
+
 A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The
 connection then attaches to that checkout as well, with the same background

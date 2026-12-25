@@ -56,6 +56,7 @@ type entry struct {
 	indexedChanged   chan struct{}
 	declarations     map[string]declaration
 	fresh            bool
+	unsettled        bool // the session can hold later files than the inventory
 	failure          error
 	active           int
 	leases           map[*Lease]struct{}
@@ -562,7 +563,7 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 		e.fresh = false
 		e.state = "failed"
 		m.recordFailureLocked(e)
-	} else if len(e.leases) == 0 {
+	} else if len(e.leases) == 0 && e.fresh {
 		e.state = "idle"
 	}
 	if m.entries[e.spec.Key] != e || m.closed {
@@ -657,7 +658,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			if err == nil && !declarationsMatch(e, after) {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
 			} else if err == nil && before.Revision != after.Revision {
-				err = requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+				err = passEditsOfLoad(ctx, e, session, subscriptions, before, after)
 			}
 		}
 		if err == nil && ctx.Err() == nil {
@@ -671,7 +672,6 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			m.mu.Lock()
 			e.session = session
 			e.subscriptions = subscriptions
-			e.inventory = after
 			e.identity = session.Identity()
 			if e.spec.Indexed {
 				e.snapshotToken = rand.Text()
@@ -680,8 +680,16 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 				e.sequence = 1
 			}
 			e.failure = nil
-			e.fresh = true
-			e.state = "ready"
+			// After an edit, the next request reconciles the session, as after an
+			// edit of a loaded project.
+			e.unsettled = before.Revision != after.Revision
+			e.fresh = !e.unsettled
+			if e.unsettled {
+				e.state = "degraded"
+			} else {
+				e.inventory = after
+				e.state = "ready"
+			}
 			e.use(m.now(), false)
 			m.recordAnalysisLocked(e)
 			m.mu.Unlock()
@@ -823,6 +831,24 @@ func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64,
 	release := subscriptions.SeedStartup(before)
 	defer release()
 	return m.factory.Open(ctx, spec, generation, subscriptions)
+}
+
+// passEditsOfLoad tells a session about the files that have changed since the
+// scan before its load. The load can have read either version of them. A
+// change that needs a new session fails.
+func passEditsOfLoad(ctx context.Context, e *entry, session Session, subscriptions *watch.Set, before, after watch.Snapshot) error {
+	if _, ok := session.(SnapshotReconciler); !ok || e.spec.Indexed ||
+		!configurationMatches(e.spec.ConfigurationFiles, before, after) ||
+		watch.EmbeddedInputChanged(ctx, e.watchOptions, before, after) {
+		return requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+	}
+	if err := session.NotifyChanges(ctx, watch.Diff(before, after)); err != nil {
+		return err
+	}
+	// The session registers its watches during the load, so their baseline can
+	// be older than after. Without this, nobody would tell the session about a
+	// file that gets its old content back before the next request.
+	return subscriptions.PollSnapshot(ctx, after, session.NotifyChanges)
 }
 
 func retryableBuild(err error) bool {
