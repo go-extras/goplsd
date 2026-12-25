@@ -93,7 +93,8 @@ Windows paths. Never put `serve` in each client's startup command.
 ### Plugin for Claude Code and Codex
 
 The plugin `goplsd` is the shortest way for these two clients. It brings the MCP
-server, the [Go errors after each edit](#go-errors-after-each-edit) and the
+server, the [Go errors after each edit](#go-errors-after-each-edit), the
+[text at the start](#a-text-at-the-start) and the
 [reminder](#a-reminder-during-long-sessions). It runs `goplsd` from `PATH`, so
 check `command -v goplsd` first.
 
@@ -117,7 +118,7 @@ Then remove what it replaces:
   only [one language server](https://code.claude.com/docs/en/plugins/components.md)
   for `.go` files, and it could be the other one.
 
-Start a new session. Codex runs the reminder only after you trust its hook. A
+Start a new session. Codex runs the hooks only after you trust them. A
 new CLI session asks for that, and `/hooks` shows the state. Codex does not use
 the language server of the plugin. This was tested with Claude Code 2.1.358 and
 Codex CLI 0.179.0.
@@ -177,6 +178,16 @@ it did not touch, for example in the callers of a changed function.
 
 If a project cannot be checked, the edited file shows one warning with the
 reason. A missing warning means that the project is checked.
+
+#### A text at the start
+
+A subagent begins with an empty context, and after a compaction an agent has
+lost most of its own. The [plugin](#plugin-for-claude-code-and-codex) therefore
+adds a few lines when a session or a subagent starts and after each compaction.
+They show the [shell command](#ask-in-a-shell-line) with the usual questions, or
+`go_query` in Codex. The hook adds them only if the directory belongs to a Go
+module, or to a checkout with one, and if the service runs. It also asks the service to
+[load the project](runtime.md#load-a-project-before-the-first-question).
 
 #### A reminder during long sessions
 

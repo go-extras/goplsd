@@ -417,8 +417,86 @@ func TestModulesToLoad(t *testing.T) {
 			for range 2 { // The pause between two reminders does not matter.
 				var loaded []string
 				c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), io.Discard, reminder.Session{Project: app, Marks: marks, Now: time.Now(),
-					Load: func(_ context.Context, module string) { loaded = append(loaded, module) }}), qt.IsNil)
+					Load: func(_ context.Context, module string) bool { loaded = append(loaded, module); return true }}), qt.IsNil)
 				c.Assert(loaded, qt.DeepEquals, test.want)
+			}
+		})
+	}
+}
+
+// A subagent does not get the instructions of the agent that started it, and
+// an agent loses them with a compaction.
+func TestStartOfAnAgent(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir, err := filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
+	for _, name := range []string{
+		"app/.git/HEAD", "app/go.mod", "app/lease/lease.go",
+		"below/.git/HEAD", "below/go/go.mod", "below/web/index.ts",
+		"several/.git/HEAD", "several/a/go.mod", "several/b/go.mod",
+		"scripts/.git/HEAD", "scripts/run.py",
+		"plain/other/go.mod",
+	} {
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
+	}
+	c.Assert(os.Symlink(in("app"), in("link")), qt.IsNil)
+	const shell, tool = "goplsd query --refs Lease.Release", `{"queries":[{"symbol":"Lease.Release"}`
+	for _, test := range []struct {
+		name, event, shell string
+		codex, stopped     bool
+		asked, want        string
+	}{
+		{name: "session", event: "SessionStart", shell: "app", asked: "app", want: shell},
+		{name: "subagent", event: "SubagentStart", shell: "app", asked: "app", want: shell},
+		{name: "below the module", event: "SessionStart", shell: "app/lease", asked: "app", want: shell},
+		{name: "through a link", event: "SessionStart", shell: "link", asked: "app", want: shell},
+		{name: "above the only module", event: "SessionStart", shell: "below", asked: "below/go", want: shell},
+		{name: "beside the only module", event: "SubagentStart", shell: "below/web", asked: "below/go", want: shell},
+		{name: "above two modules", event: "SessionStart", shell: "several", asked: "several", want: shell},
+		{name: "session of Codex", event: "SessionStart", shell: "app", codex: true, asked: "app", want: tool},
+		{name: "subagent of Codex", event: "SubagentStart", shell: "app", codex: true, asked: "app", want: tool},
+		{name: "without a service", event: "SessionStart", shell: "app", stopped: true, asked: "app"},
+		{name: "without Go code", event: "SessionStart", shell: "scripts"},
+		{name: "without a checkout", event: "SessionStart", shell: "plain"},
+		{name: "in a missing directory", event: "SessionStart", shell: "missing"},
+		{name: "end of a session", event: "SessionEnd", shell: "app"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			start := map[string]any{"hook_event_name": test.event, "session_id": "one", "cwd": in(test.shell), "source": "startup"}
+			session := reminder.Session{Project: in("app"), Marks: c.TempDir(), Now: time.Now()}
+			switch {
+			case test.codex && test.event == "SubagentStart":
+				start["turn_id"] = "one" // Claude Code can have started Codex.
+			case test.codex:
+				session.Project = "" // Codex does not set the variable of Claude Code.
+			}
+			data, err := json.Marshal(start)
+			c.Assert(err, qt.IsNil)
+			for range 2 { // The text does not count as a reminder about a search.
+				var asked string
+				session.Load = func(_ context.Context, module string) bool { asked = module; return !test.stopped }
+				var out strings.Builder
+				c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), &out, session), qt.IsNil)
+				var place string
+				if test.asked != "" {
+					place = in(test.asked)
+				}
+				c.Assert(asked, qt.Equals, place)
+				if test.want == "" {
+					c.Assert(out.String(), qt.Equals, "")
+					continue
+				}
+				var answer struct {
+					Output map[string]string `json:"hookSpecificOutput"`
+				}
+				c.Assert(json.Unmarshal([]byte(out.String()), &answer), qt.IsNil)
+				c.Assert(answer.Output["hookEventName"], qt.Equals, test.event)
+				c.Assert(answer.Output["additionalContext"], qt.Contains, test.want)
 			}
 		})
 	}

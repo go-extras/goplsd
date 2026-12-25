@@ -1,6 +1,28 @@
 {
-  "description": "Adds the goplsd call for a search in Go files, or the directory that a goplsd call lacks. It never blocks a command.",
+  "description": "Tells an agent and its subagents about goplsd when they start in a Go project, and adds the goplsd call for a search in Go files, or the directory that a goplsd call lacks. It never blocks a command.",
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "goplsd remind 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "goplsd remind 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "^(Bash|Grep|mcp__.*__go_(query|search|package_api|diagnostics|call_hierarchy|symbol_references|symbol_source))$",

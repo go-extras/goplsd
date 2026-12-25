@@ -17,6 +17,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   `goplsd query Lease.Release store.go:120` or `goplsd query --refs Open`. The
   reminder of the plugin now names this command. See the
   [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#ask-in-a-shell-line).
+- The plugin tells each new session and each subagent in a Go project about
+  `goplsd query`, also after a compaction. In Codex it names `go_query`.
 - If up to eight declarations have a name, `go_symbol_references` shows the
   references of each one. Before, the agent had to ask again.
 - While a project loads, the agent also gets references, callers and callees, found

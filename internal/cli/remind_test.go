@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,11 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/cli"
+	"github.com/go-extras/goplsd/internal/reminder"
 	"github.com/go-extras/goplsd/internal/version"
 )
 
@@ -119,9 +122,13 @@ func TestRemindNeverBlocks(t *testing.T) {
 		}
 	}
 	c.Assert(json.Unmarshal(data, &plugin), qt.IsNil)
-	c.Assert(plugin.Hooks, qt.HasLen, 1)
-	c.Assert(plugin.Hooks["PreToolUse"], qt.HasLen, 1)
-	c.Assert(plugin.Hooks["PreToolUse"][0].Hooks, qt.HasLen, 1)
+	c.Assert(plugin.Hooks, qt.HasLen, 3)
+	for _, event := range []string{"PreToolUse", "SessionStart", "SubagentStart"} {
+		c.Assert(plugin.Hooks[event], qt.HasLen, 1, qt.Commentf(event))
+		c.Assert(plugin.Hooks[event][0].Hooks, qt.HasLen, 1)
+		// An older goplsd does not know the command and exits with 2.
+		c.Assert(plugin.Hooks[event][0].Hooks[0].Command, qt.Equals, "goplsd remind 2>/dev/null || true")
+	}
 	matcher, err := regexp.Compile(plugin.Hooks["PreToolUse"][0].Matcher)
 	c.Assert(err, qt.IsNil)
 	for _, tool := range []string{"Bash", "Grep", "BashOutput", "Read", "mcp__goplsd__goplsd_contexts"} {
@@ -130,8 +137,51 @@ func TestRemindNeverBlocks(t *testing.T) {
 	for _, tool := range bridge.NativeTools() {
 		c.Assert(matcher.MatchString("mcp__goplsd__"+tool.Name), qt.Equals, bridge.TakesDir(tool.Name), qt.Commentf(tool.Name))
 	}
-	// An older goplsd does not know the command and exits with 2.
-	c.Assert(plugin.Hooks["PreToolUse"][0].Hooks[0].Command, qt.Equals, "goplsd remind 2>/dev/null || true")
+}
+
+// The commands in the text for the start of an agent must work as they are.
+func TestCommandsForTheStartOfAnAgent(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	project, err := filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/app\n"), 0o600), qt.IsNil)
+	start, err := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "session_id": "one", "cwd": project})
+	c.Assert(err, qt.IsNil)
+	introduction := func(directory string) string {
+		var out strings.Builder
+		c.Assert(reminder.Run(c.Context(), strings.NewReader(string(start)), &out, reminder.Session{
+			Project: directory, Marks: c.TempDir(), Now: time.Now(),
+			Load: func(context.Context, string) bool { return true },
+		}), qt.IsNil)
+		var answer struct {
+			Output struct{ AdditionalContext string } `json:"hookSpecificOutput"`
+		}
+		c.Assert(json.Unmarshal([]byte(out.String()), &answer), qt.IsNil)
+		return answer.Output.AdditionalContext
+	}
+
+	commands := regexp.MustCompile(`(?m)^goplsd (query [^(\n]*?) \(`).FindAllStringSubmatch(introduction(project), -1)
+	c.Assert(commands, qt.HasLen, 4)
+	for _, command := range commands {
+		var out, problems strings.Builder
+		args := append([]string{"query", "--runtime-dir", filepath.Join(project, "none"), "-C", project}, strings.Fields(command[1])[1:]...)
+		cli.RunContext(c.Context(), args, strings.NewReader(""), &out, &problems, version.Info{})
+		// The arguments are fine, and only the service is missing.
+		c.Assert(problems.String(), qt.Contains, "goplsd is not running", qt.Commentf(command[1]))
+	}
+
+	call := regexp.MustCompile(`(?m)^\{.*\}$`).FindString(introduction(""))
+	decoder := json.NewDecoder(strings.NewReader(call))
+	decoder.DisallowUnknownFields()
+	var query struct {
+		Queries []struct {
+			Symbol, Search, File string
+			Show                 []string
+		}
+	}
+	c.Assert(decoder.Decode(&query), qt.IsNil)
+	c.Assert(query.Queries, qt.HasLen, 5)
 }
 
 func readPlugin(c *qt.C, elements ...string) []byte {

@@ -775,11 +775,12 @@ its profile sets `mcpTools`, the connection sends
 ### Load a project before the first question
 
 An agent often makes a new worktree for each task, and its first question would
-meet a project that is still loading. The [reminder of the
-plugin](ai-clients.md#a-reminder-during-long-sessions) sees the commands of the
-agent before that. If one names or searches Go files, the hook sends the module
-to the service and does not wait. The service then loads the project without a
-client. This is only a guess, so it has limits:
+meet a project that is still loading. The [hooks of the
+plugin](ai-clients.md#a-text-at-the-start) see the start of an agent and its
+commands before that. If an agent starts in a module, or a command names or
+searches Go files, the hook sends the module to the service and does not wait.
+The service then loads the project without a client. This is only a guess, so it
+has limits:
 
 - It loads only registered projects and their worktrees. Another module of a
   registered repository has to wait for a call.

@@ -2,8 +2,9 @@
 // to search in Go files with a shell command.
 //
 // It also tells an agent that a goplsd call is about another worktree than its
-// shell. It runs as a hook of an agent before a tool call. It only adds a text to the
-// call. It never blocks, changes or approves one, and it keeps no commands.
+// shell, and what goplsd can do when the agent or a subagent starts. It runs as a
+// hook of an agent. It only adds a text. It never blocks, changes or approves a
+// call, and it keeps no commands.
 package reminder
 
 import (
@@ -33,7 +34,10 @@ import (
 )
 
 const (
-	event = "PreToolUse"
+	// The events of an agent that have a text.
+	beforeTool    = "PreToolUse"
+	sessionStart  = "SessionStart" // also after a compaction
+	subagentStart = "SubagentStart"
 	// pause is the time without a reminder after one. An agent that prefers
 	// its own way must not read the same text at every command.
 	pause = 10 * time.Minute
@@ -44,6 +48,23 @@ const (
 	maxQuestions = 10
 	// maxModules limits what one call loads. Agents rarely work in more.
 	maxModules = 2
+	// maxModuleSearch is how long the start of an agent can wait for the modules
+	// of a large checkout.
+	maxModuleSearch = 300 * time.Millisecond
+)
+
+// The texts for the start of an agent. A shell line of an agent has several
+// steps, and a command can be one of them.
+const (
+	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use this shell command in place of grep, rg and sed. It is exact, and one command takes several questions:
+goplsd query Lease.Release lease.go:NewLease lease.go:120-160 (source of declarations)
+goplsd query --refs Lease.Release (all uses; --callers and --callees show calls)
+goplsd query --search Lease (parts of names)
+goplsd query ./store store.go (what a package or a file declares)
+It works in each worktree. Comments, strings and other files still need a text search.`
+	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. It is exact, and one call takes several questions:
+{"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
+For another worktree, set dir. Comments, strings and other files still need a text search.`
 )
 
 // call is what Claude Code and Codex tell a hook about a tool call. Codex
@@ -94,11 +115,14 @@ type Session struct {
 	Environment func(string) (string, bool)
 	Now         time.Time
 	// Load, if set, receives the modules with the Go files that a command names
-	// or searches. It is called after the reminder is written.
-	Load func(ctx context.Context, module string)
+	// or searches. It is called after the reminder is written. At the start of an
+	// agent, it receives the module or directory of the agent. It reports whether
+	// goplsd is running.
+	Load func(ctx context.Context, module string) bool
 }
 
-// Run reads one tool call and writes a reminder if goplsd has a call for it.
+// Run reads one event of an agent. For a tool call, it writes a reminder if
+// goplsd has a call for it.
 func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) error {
 	data, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
 	if err != nil {
@@ -111,11 +135,18 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if err := json.Unmarshal(data, &c); err != nil {
 		return fmt.Errorf("the input is not a tool call: %w", err)
 	}
-	if c.Event != event {
+	switch c.Event {
+	case beforeTool:
+	case sessionStart, subagentStart:
+		if text := introduction(ctx, c, s); text != "" {
+			return write(stdout, c.Event, text)
+		}
+		return nil
+	default:
 		return nil
 	}
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
-		return write(stdout, text) // Each such answer is about the wrong code.
+		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
 	err = writeIfDue(stdout, c.remind(lookups, s.Project), c, s)
@@ -135,10 +166,46 @@ func writeIfDue(stdout io.Writer, text string, c call, s Session) error {
 	if err != nil || !due {
 		return err
 	}
-	return write(stdout, text)
+	return write(stdout, c.Event, text)
 }
 
-func write(stdout io.Writer, text string) error {
+// introduction tells an agent about goplsd before its first question. A
+// subagent does not get the instructions of the agent that started it.
+func introduction(ctx context.Context, c call, s Session) string {
+	if s.Load == nil || !filepath.IsAbs(c.Dir) {
+		return ""
+	}
+	dir, err := project.CanonicalPath(c.Dir)
+	if err != nil {
+		return ""
+	}
+	place := moduleOf(dir)
+	if place == "" {
+		checkout := workspace.CheckoutOf(dir)
+		if checkout == "" {
+			return ""
+		}
+		search, cancel := context.WithTimeout(ctx, maxModuleSearch)
+		defer cancel()
+		modules, _ := workspace.Modules(search, checkout)
+		if len(modules) == 0 {
+			return ""
+		}
+		place = dir // Nobody knows yet which module the agent needs.
+		if len(modules) == 1 {
+			place = modules[0]
+		}
+	}
+	if !s.Load(ctx, place) {
+		return ""
+	}
+	if c.Turn != "" || s.Project == "" {
+		return toolIntroduction // Codex keeps its shell away from goplsd.
+	}
+	return shellIntroduction
+}
+
+func write(stdout io.Writer, event, text string) error {
 	return json.NewEncoder(stdout).Encode(answer{output{Event: event, Context: text}})
 }
 
