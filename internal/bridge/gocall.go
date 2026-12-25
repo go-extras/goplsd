@@ -184,13 +184,10 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 	switch {
 	case err != nil:
 		return nil, nil, err
+	case found == nil && c.expectsSource():
+		return nil, nil, contract.NewError(contract.CodeNotReady, contract.Identity{}, errors.New("the project is not known yet"))
 	case found == nil:
-		select {
-		case <-c.located:
-			return params, nil, nil // The caller explains that there is no project.
-		default:
-			return nil, nil, contract.NewError(contract.CodeNotReady, contract.Identity{}, errors.New("the project is not known yet"))
-		}
+		return params, nil, nil // The caller explains that there is no project.
 	case found.Failed || len(found.Declared) != len(names):
 		return nil, problem(found.Text), nil
 	}

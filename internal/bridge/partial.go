@@ -177,6 +177,25 @@ func (c *connection) outline(ctx context.Context, params *mcp.CallToolParamsRaw)
 	return &mcp.CallToolResult{IsError: answer.Failed, Content: []mcp.Content{&mcp.TextContent{Text: answer.Text}}}, nil
 }
 
+// expectsSource reports whether another call of sourceAnswer can have an answer
+// after one without a project. The launcher can select it at any time.
+func (c *connection) expectsSource() bool {
+	if _, ok := c.router.(SourceRouter); !ok {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return false
+	}
+	select {
+	case <-c.located:
+		return c.target.selected()
+	default:
+		return true
+	}
+}
+
 // sourceAnswer returns nil if there is no project.
 func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParamsRaw) (*SourceAnswer, error) {
 	source, ok := c.router.(SourceRouter)

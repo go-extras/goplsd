@@ -189,6 +189,12 @@ func TestPackageOfAnUnknownProject(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(result, qt.IsNil)
 		c.Assert(same, qt.Equals, call)
+
+		// The launcher can also select it right after the look-up.
+		waiting.target = Selection{Root: t.TempDir()}
+		c.Assert(waiting.expectsSource(), qt.IsTrue)
+		waiting.err = errors.New("closed")
+		c.Assert(waiting.expectsSource(), qt.IsFalse)
 	})
 }
 
