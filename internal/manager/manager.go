@@ -56,10 +56,12 @@ type entry struct {
 	indexedChanged   chan struct{}
 	declarations     map[string]declaration
 	fresh            bool
+	unsettled        bool // the session can hold later files than the inventory
 	failure          error
 	active           int
 	leases           map[*Lease]struct{}
-	lastUsed         time.Time
+	lastUsed         time.Time // also by a load ahead, which keeps the entry
+	asked            time.Time // last use by a client, or the last build
 	observed         time.Time // last background observation
 	instance         uint64
 	recoveryAttempts int
@@ -74,6 +76,14 @@ type entry struct {
 	retireOnce       sync.Once
 	retireErr        error
 	cleanupFinished  bool
+}
+
+// use notes a use of the entry. A load ahead only keeps it. It requires m.mu.
+func (e *entry) use(now time.Time, ahead bool) {
+	e.lastUsed = now
+	if !ahead {
+		e.asked = now
+	}
 }
 
 type equivalentCheckoutScanner func(context.Context, watch.Options, watch.Snapshot, string, string, string, string) (watch.Snapshot, bool, error)
@@ -274,7 +284,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
 			m.nextInstance++
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), asked: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if demand.cancels {
@@ -379,9 +389,9 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			return nil, err
 		}
 		lifetime, stop := context.WithCancel(e.ctx)
-		lease := &Lease{manager: m, entry: e, clientID: clientID, ctx: lifetime, cancel: stop}
+		lease := &Lease{manager: m, entry: e, clientID: clientID, ahead: demand.spare, ctx: lifetime, cancel: stop}
 		e.leases[lease] = struct{}{}
-		e.lastUsed = m.now()
+		e.use(m.now(), lease.ahead)
 		if e.state == "idle" {
 			e.state = "ready"
 		}
@@ -553,7 +563,7 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 		e.fresh = false
 		e.state = "failed"
 		m.recordFailureLocked(e)
-	} else if len(e.leases) == 0 {
+	} else if len(e.leases) == 0 && e.fresh {
 		e.state = "idle"
 	}
 	if m.entries[e.spec.Key] != e || m.closed {
@@ -648,7 +658,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			if err == nil && !declarationsMatch(e, after) {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
 			} else if err == nil && before.Revision != after.Revision {
-				err = requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+				err = passEditsOfLoad(ctx, e, session, subscriptions, before, after)
 			}
 		}
 		if err == nil && ctx.Err() == nil {
@@ -662,7 +672,6 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			m.mu.Lock()
 			e.session = session
 			e.subscriptions = subscriptions
-			e.inventory = after
 			e.identity = session.Identity()
 			if e.spec.Indexed {
 				e.snapshotToken = rand.Text()
@@ -671,9 +680,17 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 				e.sequence = 1
 			}
 			e.failure = nil
-			e.fresh = true
-			e.state = "ready"
-			e.lastUsed = m.now()
+			// After an edit, the next request reconciles the session, as after an
+			// edit of a loaded project.
+			e.unsettled = before.Revision != after.Revision
+			e.fresh = !e.unsettled
+			if e.unsettled {
+				e.state = "degraded"
+			} else {
+				e.inventory = after
+				e.state = "ready"
+			}
+			e.use(m.now(), false)
 			m.recordAnalysisLocked(e)
 			m.mu.Unlock()
 			return nil
@@ -814,6 +831,24 @@ func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64,
 	release := subscriptions.SeedStartup(before)
 	defer release()
 	return m.factory.Open(ctx, spec, generation, subscriptions)
+}
+
+// passEditsOfLoad tells a session about the files that have changed since the
+// scan before its load. The load can have read either version of them. A
+// change that needs a new session fails.
+func passEditsOfLoad(ctx context.Context, e *entry, session Session, subscriptions *watch.Set, before, after watch.Snapshot) error {
+	if _, ok := session.(SnapshotReconciler); !ok || e.spec.Indexed ||
+		!configurationMatches(e.spec.ConfigurationFiles, before, after) ||
+		watch.EmbeddedInputChanged(ctx, e.watchOptions, before, after) {
+		return requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+	}
+	if err := session.NotifyChanges(ctx, watch.Diff(before, after)); err != nil {
+		return err
+	}
+	// The session registers its watches during the load, so their baseline can
+	// be older than after. Without this, nobody would tell the session about a
+	// file that gets its old content back before the next request.
+	return subscriptions.PollSnapshot(ctx, after, session.NotifyChanges)
 }
 
 func retryableBuild(err error) bool {
@@ -1062,13 +1097,18 @@ func (m *Manager) sweep() {
 }
 
 // restingLocked tells whether the next background observation of an entry can
-// wait because no request has used it for a while. It requires m.mu.
+// wait. The observation only finds out that the entry has changed, and the next
+// request looks at the files itself. So one change is enough, and the pause grows
+// while no client asks. It requires m.mu.
 func (m *Manager) restingLocked(e *entry) bool {
 	if e.active > 0 {
 		return false
 	}
+	if e.state == "degraded" {
+		return true
+	}
 	now := m.now()
-	pause := watch.IdlePause(now.Sub(e.lastUsed), m.options.PollInterval)
+	pause := watch.IdlePause(now.Sub(e.asked), m.options.PollInterval)
 	return pause > m.options.PollInterval && now.Sub(e.observed) < pause
 }
 
@@ -1389,8 +1429,8 @@ func (m *Manager) LastUse() (time.Time, bool) {
 		if e.active > 0 || e.state == "creating" || e.state == "initializing" {
 			return time.Time{}, false
 		}
-		if e.lastUsed.After(last) {
-			last = e.lastUsed
+		if e.asked.After(last) {
+			last = e.asked
 		}
 	}
 	quiet := !m.closed && len(m.retiring) == 0 && m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0

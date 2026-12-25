@@ -74,7 +74,25 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	return untilUndisturbed(ctx, func() (Snapshot, error) {
+		return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	})
+}
+
+// maxDisturbedScans is the number of scans in a row that other programs can
+// disturb.
+const maxDisturbedScans = 5
+
+// untilUndisturbed repeats a scan that has met a Go file at the moment when
+// another program saved it. The next scan reads the new content.
+func untilUndisturbed(ctx context.Context, scan func() (Snapshot, error)) (Snapshot, error) {
+	for disturbed := 1; ; disturbed++ {
+		snapshot, err := scan()
+		refusal, ok := errors.AsType[*contract.Error](err)
+		if !ok || refusal.Data().Code != contract.CodeNotReady || ctx.Err() != nil || disturbed == maxDisturbedScans {
+			return snapshot, err
+		}
+	}
 }
 
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
@@ -686,6 +704,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	info, err := parent.Lstat(name)
 	if err != nil {
+		if len(ancestors) != 0 && !GoInputName(name) && vanished(err) {
+			return nil // Often a temporary file.
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			if missingRoot {
 				return nil
@@ -793,6 +814,32 @@ func (s *scanner) selects(logical string) (include, descend bool) {
 
 // walkFile records the regular file that the caller has just observed.
 func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
+	err := s.observeFile(parent, name, logical, physical, info, shallow)
+	failure, failed := errors.AsType[*contract.Error](err)
+	if !failed || s.ctx.Err() != nil || shallow || GoInputName(filepath.Base(logical)) ||
+		failure.Data().Code != contract.CodeNotReady && failure.Data().Code != contract.CodeUnavailableRoot {
+		return err
+	}
+	// A program can write a log or a database without a pause, or keep others
+	// from reading it. Such a file must not make the scan fail, because no
+	// answer comes from its content.
+	current, statErr := parent.Lstat(name)
+	switch {
+	case vanished(statErr) && s.result.fileAliases.target(logical) == "":
+		return nil
+	case statErr != nil || !current.Mode().IsRegular():
+		return err
+	}
+	return s.addNotRead(parent, name, logical, physical, current)
+}
+
+// vanished reports whether a listed file is gone. On Windows, the name of a
+// deleted file stays until its last handle is closed, and denies access.
+func vanished(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
+}
+
+func (s *scanner) observeFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
 	if _, exists := s.result.Entries[logical]; exists || s.inDeferredSubtree(logical) {
 		return nil
 	}
@@ -817,15 +864,18 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		after, err := parent.Lstat(name)
 		if err == nil && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
-			if s.journal != nil {
-				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
-					return err
-				}
+			if err := s.watchFile(parent, name, logical, physical, info, after, previous); err != nil {
+				return err
 			}
 			return s.addReusedFile(logical, previous)
 		}
 	}
 	if !shallow && irrelevantContent(filepath.Base(logical), info.Size()) {
+		if s.initial != nil {
+			if err := s.initial.reserve(0); err != nil {
+				return err
+			}
+		}
 		return s.addNotRead(parent, name, logical, physical, info)
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
@@ -879,10 +929,20 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	}); err != nil {
 		return err
 	}
-	if s.journal != nil {
-		return s.journal.watchFile(s.ctx, parent, name, physical, info, after, s.result.Entries[logical])
+	return s.watchFile(parent, name, logical, physical, info, after, s.result.Entries[logical])
+}
+
+// watchFile adds an observed file to the journal. If the file has changed
+// again, the journal gives up. The scan goes on unless it is a Go input.
+func (s *scanner) watchFile(parent *os.Root, name, logical, physical string, observed, expected fs.FileInfo, file Fingerprint) error {
+	if s.journal == nil {
+		return nil
 	}
-	return nil
+	err := s.journal.watchFile(s.ctx, parent, name, physical, observed, expected, file)
+	if err != nil && s.ctx.Err() == nil && !GoInputName(filepath.Base(logical)) {
+		return nil
+	}
+	return err
 }
 
 // Bind the digest to the generation observed before hashing. A same-inode

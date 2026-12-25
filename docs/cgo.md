@@ -183,6 +183,11 @@ The engine checks actual invocations as well as the resolved profile.
   status. The compiler and linker still check the actual headers and
   libraries when `pkg-config` returns the same flags.
 
+Another file in the checkout, such as a log, does not discard the cache, because
+the records name each file that a tool has read. There are two exceptions. The
+link has no record on Windows and for another target system, and SWIG has none at
+all. There, a change of any file discards the cache.
+
 A racing edit rejects the result, and divergent worktrees have independent
 cgo generations. Replacing the complete private cache can trigger a cold
 rebuild. The compiler-admission, semantic freshness, and latency checks

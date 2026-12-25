@@ -576,7 +576,7 @@ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, na
 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
 		return false
 	}
-	if entry.NotRead() || c.stableFile(info.ModTime()) {
+	if c.stableFile(info.ModTime()) || entry.NotRead() && irrelevantContent(name, entry.Size) {
 		return true
 	}
 	var digest [sha256.Size]byte

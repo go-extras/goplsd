@@ -38,20 +38,12 @@ func TestEngineNativeDiagnosticsFollowEmbeddedFiles(t *testing.T) {
 		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", contentText(result)))
 		return contentText(result)
 	}
-	opened := func() int64 {
-		t.Helper()
-		status, ok := f.s.backendStatus().(map[string]any)
-		c.Assert(ok, qt.IsTrue)
-		sessions, ok := status["sessions"].(map[string]int64)
-		c.Assert(ok, qt.IsTrue, qt.Commentf("%#v", status))
-		return sessions["opened"]
-	}
 	c.Assert(diagnostics(), qt.Contains, missing)
-	before := opened()
+	before := openedSessions(t, f)
 
 	c.Assert(os.WriteFile(filepath.Join(filepath.Dir(asset), "notes.txt"), []byte("not embedded\n"), 0o600), qt.IsNil)
 	c.Assert(diagnostics(), qt.Contains, missing)
-	c.Assert(opened(), qt.Equals, before, qt.Commentf("an unselected file replaced the keeper"))
+	c.Assert(openedSessions(t, f), qt.Equals, before, qt.Commentf("an unselected file replaced the keeper"))
 
 	c.Assert(os.WriteFile(asset, []byte("\x00asm\x01\x00\x00\x00"), 0o600), qt.IsNil)
 	text := diagnostics()
@@ -59,4 +51,15 @@ func TestEngineNativeDiagnosticsFollowEmbeddedFiles(t *testing.T) {
 
 	c.Assert(os.Remove(asset), qt.IsNil)
 	c.Assert(diagnostics(), qt.Contains, missing)
+}
+
+// openedSessions counts the engine sessions that the service has opened.
+func openedSessions(t *testing.T, f *editorFixture) int64 {
+	t.Helper()
+	c := qt.New(t)
+	status, ok := f.s.backendStatus().(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	sessions, ok := status["sessions"].(map[string]int64)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("%#v", status))
+	return sessions["opened"]
 }

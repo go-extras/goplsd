@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -20,6 +21,7 @@ type Lease struct {
 	manager     *Manager
 	entry       *entry
 	clientID    string
+	ahead       bool // no client holds it
 	ctx         context.Context
 	cancel      context.CancelFunc
 	mu          sync.Mutex
@@ -52,7 +54,7 @@ func (l *Lease) Release() error {
 		m, e := l.manager, l.entry
 		m.mu.Lock()
 		delete(e.leases, l)
-		e.lastUsed = m.now()
+		e.use(m.now(), l.ahead)
 		if len(e.leases) == 0 && e.state == "ready" {
 			e.state = "idle"
 		}
@@ -127,7 +129,21 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 }
 
 func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
+	ctx, client, metadata, joinCohort, finish, err := l.startOperation(parent, bytes, minSequence, usePublished, cohort, snapshot, connect)
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeCancelled && l.ctx.Err() != nil {
+		// The end of the lease has canceled the request before its work began.
+		// The caller could not tell this from its own cancellation, and would
+		// not attach again.
+		err = requestError(parent, l.Metadata().Identity, contract.CodeStaleGeneration, nil)
+	}
+	return ctx, client, metadata, joinCohort, finish, err
+}
+
+func (l *Lease) startOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
 	m, e := l.manager, l.entry
+	if l.ctx.Err() != nil {
+		return nil, nil, Metadata{}, nil, nil, requestError(parent, l.Metadata().Identity, contract.CodeStaleGeneration, nil)
+	}
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
 	cleanup := func() { stop(); cancel() }
@@ -174,7 +190,7 @@ func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence 
 	finish := func() {
 		m.mu.Lock()
 		e.active--
-		e.lastUsed = m.now()
+		e.use(m.now(), false)
 		m.mu.Unlock()
 		permit.release()
 		cleanup()
@@ -241,7 +257,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	session, subscriptions := e.session, e.subscriptions
 	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
 	previousInputs := e.inventory
-	previous := previousInputs.Revision
+	previous, settled := previousInputs.Revision, !e.unsettled
 	options := e.watchOptions
 	m.mu.Unlock()
 	if healthy {
@@ -253,7 +269,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if inspect == nil && healthy && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
+	if inspect == nil && healthy && settled && (snapshot.Revision == previous || sameInputs(ctx, &e.spec, session, subscriptions, options, previousInputs, snapshot)) {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -317,16 +333,17 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	m.mu.Unlock()
 	if session != nil && subscriptions != nil {
 		// Deliver negotiated watch events even though the conservative freshness
-		// policy reconstructs the keeper rather than inventing a flush RPC.
-		var err error
-		if e.spec.Indexed {
-			// The before-snapshot already covers the pinned indexed scope.
-			err = subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges)
-		} else {
-			err = subscriptions.Poll(ctx, session.NotifyChanges)
-		}
-		if err != nil {
+		// policy reconstructs the keeper rather than inventing a flush RPC. The
+		// snapshot covers the pinned scope, and later changes fail the validation.
+		if err := subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges); err != nil {
 			m.countWatchFailure()
+			if ctx.Err() != nil {
+				// The caller has given up. The next request delivers the same
+				// events, so the session does not need a new load.
+				err = requestError(ctx, m.entryIdentity(e), contract.CodeCancelled, ctx.Err())
+				m.markDegraded(e, err)
+				return err
+			}
 			healthy = false
 		}
 	}
@@ -394,13 +411,26 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		m.markDegraded(e, err)
 		return err
 	}
+	m.mu.Lock()
+	unsettled := e.unsettled
+	m.mu.Unlock()
+	if unsettled {
+		return m.refresh(ctx, e)
+	}
 	return nil
 }
 
-func sameIndexedInputs(session Session, options watch.Options, before, after watch.Snapshot) bool {
+// sameInputs reports whether the answers of a session do not depend on what has
+// changed between two observations, such as a log file.
+func sameInputs(ctx context.Context, spec *Spec, session Session, subscriptions *watch.Set, options watch.Options, before, after watch.Snapshot) bool {
 	proof, ok := session.(SnapshotInputEquivalence)
 	// GoCandidates contribute provider state to the revision outside Entries.
-	return ok && len(options.GoCandidates) == 0 && proof.SameSnapshotInputs(before, after)
+	if !ok || len(options.GoCandidates) != 0 || !proof.SameSnapshotInputs(before, after) {
+		return false
+	}
+	return spec.Indexed || subscriptions != nil && subscriptions.Unrelated(before, after) &&
+		configurationMatches(spec.ConfigurationFiles, before, after) &&
+		!watch.EmbeddedInputChanged(ctx, options, before, after)
 }
 
 func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup), exact bool) error {
@@ -412,12 +442,12 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	}
 	m.mu.Lock()
 	previous := e.identity
-	previousInputs := e.inventory
+	previousInputs, subscriptions := e.inventory, e.subscriptions
 	m.nextGeneration++
 	generation := m.nextGeneration
 	m.mu.Unlock()
 	var after watch.Snapshot
-	validate := func(ctx context.Context, sameInputs watch.SnapshotInputProof) error {
+	validate := func(ctx context.Context, proof watch.SnapshotInputProof) error {
 		var err error
 		if e.indexedInventory != nil {
 			// Enroll after the private build so an earlier proof cannot be
@@ -433,8 +463,18 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 			return requestError(ctx, previous, contract.CodeStaleGeneration, nil)
 		}
 		if before.Revision != after.Revision {
-			if exact || sameInputs == nil || len(e.watchOptions.GoCandidates) != 0 || !sameInputs(before, after) {
-				return requestError(ctx, previous, contract.CodeNotReady, nil)
+			same := false
+			if e.spec.Indexed {
+				same = !exact && proof != nil && len(e.watchOptions.GoCandidates) == 0 && proof(before, after)
+			} else {
+				same = sameInputs(ctx, &e.spec, session, subscriptions, e.watchOptions, before, after)
+			}
+			if !same {
+				var cause error
+				if configurationMatches(e.spec.ConfigurationFiles, before, after) {
+					cause = errSourceChanged
+				}
+				return requestError(ctx, previous, contract.CodeNotReady, cause)
 			}
 			// The index and its source maps are bound to the build inventory.
 			// The second scan proved its Go inputs are still current.
@@ -475,9 +515,10 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	e.inventory = after
 	e.snapshotToken = rand.Text()
 	e.fresh = true
+	e.unsettled = false
 	e.failure = nil
 	e.state = "ready"
-	e.lastUsed = m.now()
+	e.use(m.now(), false)
 	m.recordAnalysisLocked(e)
 	return nil
 }
@@ -508,6 +549,12 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 // stale external inputs) do not provide this evidence.
 var errSourceChanged = errors.New("source changed during native call")
 
+// savedMeanwhile reports whether an operation only failed because a file
+// changed at that moment, so that a repetition can succeed.
+func savedMeanwhile(err error) bool {
+	return errors.Is(err, errSourceChanged) || errors.Is(err, safefs.ErrChanged)
+}
+
 type indexedRetry struct {
 	policy    IndexedInputPolicy
 	params    *mcp.CallToolParams
@@ -529,7 +576,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	m.mu.Lock()
-	session := e.session
+	session, subscriptions := e.session, e.subscriptions
 	before, options := e.inventory, e.watchOptions
 	err = l.checkObservationLocked(ctx, session, metadata, retry)
 	m.mu.Unlock()
@@ -565,10 +612,14 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		}
 	}
 	matches := snapshot.Revision == metadata.Revision
-	if !matches && retry != nil && err == nil {
-		retry.exact = retry.policy != nil && retry.policy.NeedsExactInputs(retry.params)
-		if !retry.exact && current && before.Revision == metadata.Revision {
-			matches = sameIndexedInputs(session, options, before, snapshot)
+	if !matches && err == nil {
+		exact := false
+		if retry != nil {
+			retry.exact = retry.policy != nil && retry.policy.NeedsExactInputs(retry.params)
+			exact = retry.exact
+		}
+		if !exact && current && before.Revision == metadata.Revision {
+			matches = sameInputs(ctx, &e.spec, session, subscriptions, options, before, snapshot)
 		}
 	}
 	m.mu.Lock()
@@ -772,18 +823,24 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 		defer finish()
 		return l.callIndexed(ctx, client, metadata, params, joinCohort)
 	}
-	// Both attempts pay admission, refresh and result validation from the
+	// All attempts pay admission, refresh and result validation from the
 	// same request budget, even for a caller without its own deadline.
 	parent, cancel := context.WithTimeout(parent, l.manager.options.RequestTimeout)
 	defer cancel()
 	size := int64(len(data))
-	result, metadata, retry, err := l.callNative(parent, params, minSequence, size, nil)
-	if retry == nil || parent.Err() != nil {
-		return result, metadata, err
+	var retry *nativeRetry
+	for attempt := 1; ; attempt++ {
+		result, metadata, next, err := l.callNative(parent, params, minSequence, size, retry)
+		if next == nil || parent.Err() != nil || attempt == maxNativeAttempts {
+			return result, metadata, err
+		}
+		retry = next
 	}
-	result, metadata, _, err = l.callNative(parent, params, minSequence, size, retry)
-	return result, metadata, err
 }
+
+// maxNativeAttempts limits the repetitions of a read while other programs save
+// Go files. A preview is only repeated once.
+const maxNativeAttempts = 5
 
 // An ordinary read can return a different answer on the new generation.
 // A preview must also reproduce the exact proposal, including its inputs.
@@ -795,7 +852,11 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 	m, e := l.manager, l.entry
 	ctx, client, metadata, _, finish, err := l.begin(parent, bytes, minSequence, false, false, "")
 	if err != nil {
-		return nil, Metadata{}, nil, err
+		var next *nativeRetry
+		if effect, unknown := editguard.Classify(params.Name); unknown == nil && effect == editguard.ReadOnly && savedMeanwhile(err) {
+			next = &nativeRetry{}
+		}
+		return nil, Metadata{}, next, err
 	}
 	defer finish()
 	if e.spec.Indexed {
@@ -823,7 +884,7 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
 		var next *nativeRetry
-		if retry == nil && err == nil && result != nil && !result.IsError {
+		if (retry == nil || retry.preview == nil) && err == nil && result != nil && !result.IsError {
 			next = l.retryNative(params.Name, arguments, policy.Snapshot, metadata, result, checkErr)
 		}
 		metadata.Proposal = nil
@@ -847,7 +908,7 @@ func (l *Lease) retryNative(name string, arguments json.RawMessage, before watch
 		return nil
 	}
 	save := errors.Is(failure, errSourceChanged)
-	if effect == editguard.ReadOnly && (save || l.publishedSuccessor(metadata)) {
+	if effect == editguard.ReadOnly && (savedMeanwhile(failure) || l.publishedSuccessor(metadata)) {
 		return &nativeRetry{}
 	}
 	// A published successor alone does not establish that only source

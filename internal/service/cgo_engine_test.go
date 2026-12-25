@@ -110,6 +110,10 @@ func testCgoGeneratedFiles(t *testing.T, compiler string, includeSearch bool) {
 	}
 	length("")
 	if includeSearch {
+		before := openedSessions(t, f)
+		write("shape/notes.txt", "not an input\n")
+		length("")
+		c.Assert(openedSessions(t, f), qt.Equals, before)
 		write("include/extent.inc", "#define EXT_N 9\n")
 		length("9")
 		write("priority/extent.inc", "#define EXT_N 10\n")

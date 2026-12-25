@@ -34,6 +34,7 @@ type cgoInputs struct {
 	compilerProof     chan struct{}
 	pkgConfigLauncher string
 	pkgConfigJournal  string
+	recordsLinks      bool
 }
 
 type cgoCompiler struct {
@@ -75,13 +76,14 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 			return nil, nil
 		}
 	}
-	output, err := goEnv(ctx, spec, "-json", "CGO_ENABLED", "GOTOOLDIR", "CC", "CXX", "FC", "PKG_CONFIG",
+	output, err := goEnv(ctx, spec, "-json", "CGO_ENABLED", "GOOS", "GOTOOLDIR", "CC", "CXX", "FC", "PKG_CONFIG",
 		"CGO_CPPFLAGS", "CGO_CFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS")
 	if err != nil {
 		return nil, err
 	}
 	var environment struct {
 		CGOEnabled string `json:"CGO_ENABLED"`
+		Target     string `json:"GOOS"`
 		ToolDir    string `json:"GOTOOLDIR"`
 		CC         string `json:"CC"`
 		CXX        string `json:"CXX"`
@@ -116,7 +118,7 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 		}
 		named = append(named, filepath.Join(environment.ToolDir, tool))
 	}
-	inputs := &cgoInputs{}
+	inputs := &cgoInputs{recordsLinks: cgotools.RecordsLinks(environment.Target)}
 	inputs.search = cgocompiler.SearchPath(spec.Environment)
 	if environment.FC == "" {
 		environment.FC = "gfortran" // the Go command supplies this default when compiling Fortran.
@@ -263,10 +265,31 @@ func (c *cgoInputs) toolsUnused() bool {
 	return hasCC && (c.pkgConfigLauncher == "" || cgotools.JournalUnused(c.pkgConfigJournal))
 }
 
-// cgoInputsChanged checks direct build inputs and, once a tool may have
-// run, includes of any name. A new file can shadow a previous selection.
-// The keeper handles visible Go sources through watched-file events.
-func cgoInputsChanged(previous, current watch.Snapshot, checkIncludes bool) bool {
+// changed reports whether a change in the checkout can make the generated files
+// stale without a trace in the journals. They name each file that the compiler
+// and pkg-config have read or looked for, also an include with an unusual name,
+// and current compares these files. Only a link without a record, or SWIG, can
+// have read any file.
+func (c *cgoInputs) changed(previous, current watch.Snapshot) bool {
+	if cgoInputsChanged(previous, current, false) {
+		return true
+	}
+	return (!c.recordsLinks || usesSWIG(current)) && !c.toolsUnused() && cgoInputsChanged(previous, current, true)
+}
+
+func usesSWIG(snapshot watch.Snapshot) bool {
+	for path := range snapshot.Entries {
+		if extension := filepath.Ext(path); extension == ".swig" || extension == ".swigcxx" {
+			return true
+		}
+	}
+	return false
+}
+
+// cgoInputsChanged compares the direct build inputs or, with everyFile, all
+// regular files. The keeper handles visible Go sources through watched-file
+// events.
+func cgoInputsChanged(previous, current watch.Snapshot, everyFile bool) bool {
 	candidate := func(path string, entry watch.Fingerprint) bool {
 		if !entry.Mode.IsRegular() {
 			return false
@@ -275,15 +298,14 @@ func cgoInputsChanged(previous, current watch.Snapshot, checkIncludes bool) bool
 		if watch.GoInputName(name) {
 			return filepath.Ext(name) != ".go"
 		}
-		return checkIncludes
+		return everyFile
 	}
 	for path, before := range previous.Entries {
 		if !candidate(path, before) {
 			continue
 		}
 		after, ok := current.Entries[path]
-		if !ok || after.Digest != before.Digest || after.Mode != before.Mode ||
-			after.NotRead() && !after.Modified.Equal(before.Modified) {
+		if !ok || !after.SameContent(before) || after.Mode != before.Mode {
 			return true
 		}
 	}

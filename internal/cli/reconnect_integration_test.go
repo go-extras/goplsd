@@ -10,6 +10,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 // A client keeps its launchers when the service is replaced. It must not notice
@@ -21,7 +23,7 @@ func exerciseServiceRestart(t *testing.T) {
 	defer cancel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
-	t.Setenv("HOME", home)
+	testdir.UseHome(t, home)
 	root := filepath.Join(home, "module")
 	c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/restart\n\ngo 1.26.11\n"), 0o600), qt.IsNil)

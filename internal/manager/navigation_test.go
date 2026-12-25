@@ -350,6 +350,64 @@ func TestCatalogLooksAtNoFiles(t *testing.T) {
 	code(t, err, contract.CodeStaleGeneration)
 }
 
+// A connection attaches again if its lease is stale, but not if a request was
+// canceled. The end of the lease must not look like the latter.
+func TestRequestAfterTheLeaseIsStale(t *testing.T) {
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{register: true}, nil)
+	lease, err := m.Acquire(t.Context(), fixture(t, "one"), "client", 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	for range 1000 { // The wrong answer needed a certain order of goroutines.
+		_, _, err = lease.Catalog(t.Context())
+		code(t, err, contract.CodeStaleGeneration)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err = lease.Catalog(canceled)
+	code(t, err, contract.CodeCancelled)
+}
+
+// The same applies to a request that waits for its turn.
+func TestWaitingRequestWhileTheLeaseEnds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		end  func(lease *Lease, cancel context.CancelFunc) error
+		want contract.Code
+	}{
+		{name: "lease", end: func(lease *Lease, _ context.CancelFunc) error { return lease.Release() }, want: contract.CodeStaleGeneration},
+		{name: "request", end: func(_ *Lease, cancel context.CancelFunc) error { cancel(); return nil }, want: contract.CodeCancelled},
+		{name: "both", end: func(lease *Lease, cancel context.CancelFunc) error { cancel(); return lease.Release() }, want: contract.CodeCancelled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			m := newTestManager(t, &fakeFactory{register: true}, nil)
+			lease, err := m.Acquire(t.Context(), fixture(t, "one"), "client", 0)
+			c.Assert(err, qt.IsNil)
+			running, err := m.admitLane(t.Context(), "other", 0, lease.entry)
+			c.Assert(err, qt.IsNil)
+			defer running.release()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, _, err := lease.Catalog(ctx)
+				result <- err
+			}()
+			waiting := func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return m.clientPending["client"] == 1
+			}
+			for !waiting() {
+				time.Sleep(time.Millisecond)
+			}
+			c.Assert(test.end(lease, cancel), qt.IsNil)
+			code(t, <-result, test.want)
+		})
+	}
+}
+
 func TestCatalogChecksItsAnswer(t *testing.T) {
 	c := qt.New(t)
 	factory := &fakeFactory{onList: func(s *fakeSession) { s.crash() }}
@@ -395,6 +453,60 @@ func TestCatalogKeepsItsSession(t *testing.T) {
 		c.Assert(<-answered, qt.IsNil)
 		c.Assert(factory.snapshot().opens, qt.Equals, 2)
 	})
+}
+
+// An agent that works in a project keeps it loaded. As long as it asks nothing,
+// this must not cost the checks of a project in use.
+func TestLoadAheadKeepsAnIdleProjectCheap(t *testing.T) {
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{}, func(o *Options) { o.PollInterval, o.IdleTTL = time.Second, 5*time.Minute })
+	spec := fixture(t, "ahead")
+	// The file journal of Linux reads from the kernel, so a synctest bubble
+	// cannot supply the time here.
+	start := time.Now()
+	now := start
+	m.mu.Lock()
+	m.now = func() time.Time { return now }
+	m.mu.Unlock()
+	contexts := func() int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.entries)
+	}
+	var last time.Time
+	checks := func(work func()) (count int) {
+		for second := range 600 {
+			if second%60 == 0 {
+				work()
+			}
+			m.mu.Lock()
+			now = now.Add(time.Second)
+			m.mu.Unlock()
+			m.sweep()
+			m.mu.Lock()
+			if e := m.entries[spec.Key]; e != nil && !e.observed.Equal(last) {
+				count, last = count+1, e.observed
+			}
+			m.mu.Unlock()
+		}
+		return count
+	}
+	ahead := func() {
+		lease, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Release(), qt.IsNil)
+	}
+	checks(ahead)
+	c.Check(checks(ahead), qt.Equals, 20) // one in 30 seconds
+	used, quiet := m.LastUse()
+	c.Check(quiet, qt.IsTrue)
+	c.Check(used, qt.Equals, start) // Nobody has asked since the load.
+	c.Check(contexts(), qt.Equals, 1)
+
+	asked := checks(func() { c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil) })
+	c.Check(asked > 100, qt.IsTrue, qt.Commentf("%d checks", asked))
+	checks(func() {}) // Without a use, the project is closed.
+	c.Check(contexts(), qt.Equals, 0)
 }
 
 // A client can already wait for the load when its caller leaves, at a place that

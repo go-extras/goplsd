@@ -73,7 +73,7 @@ func configurationFingerprintMatches(before, after watch.Fingerprint) bool {
 	if before.Mode.IsDir() {
 		return before.DirectoryIdentity == after.DirectoryIdentity
 	}
-	return before.Digest == after.Digest
+	return before.SameContent(after)
 }
 
 func (m *Manager) entryIdentity(e *entry) contract.Identity {

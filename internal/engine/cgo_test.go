@@ -64,6 +64,46 @@ func TestCgoInputsChanged(t *testing.T) {
 	c.Assert(cgoInputsChanged(base, with("/w/a.go", &changedGo), false), qt.IsFalse)
 }
 
+// The journals of the tools name an include with an unusual name. Without a
+// complete record, each file counts.
+func TestCgoInputsWithoutARecord(t *testing.T) {
+	file := func(content string) watch.Fingerprint {
+		return watch.Fingerprint{Digest: sha256.Sum256([]byte(content))}
+	}
+	for _, test := range []struct {
+		name                string
+		changed             string
+		source              string
+		used, records, want bool
+	}{
+		{name: "text file", changed: "/w/notes.txt", used: true, records: true},
+		{name: "header", changed: "/w/x.h", used: true, records: true, want: true},
+		{name: "header before the first use", changed: "/w/x.h", records: true, want: true},
+		{name: "link without a record", changed: "/w/libx.a", used: true, want: true},
+		{name: "link without a record, not used", changed: "/w/libx.a"},
+		{name: "SWIG", changed: "/w/types.i", source: "/w/x.swigcxx", used: true, records: true, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			journal := t.TempDir()
+			if test.used {
+				c.Assert(os.WriteFile(filepath.Join(journal, "used"), nil, 0o600), qt.IsNil)
+			}
+			inputs := &cgoInputs{recordsLinks: test.records, compilers: []cgoCompiler{{variable: "CC", journal: journal}}}
+			before := watch.Snapshot{Entries: map[string]watch.Fingerprint{"/w/a.go": file("package a"), test.changed: file("old")}}
+			if test.source != "" {
+				before.Entries[test.source] = file("%module x")
+			}
+			after := watch.Snapshot{Entries: maps.Clone(before.Entries)}
+			after.Entries[test.changed] = file("new")
+			c.Assert(inputs.changed(before, after), qt.Equals, test.want)
+			c.Assert((&engineSession{cgo: inputs}).SameSnapshotInputs(before, after), qt.Equals, !test.want)
+			c.Assert(inputs.changed(before, before), qt.IsFalse)
+		})
+	}
+	qt.New(t).Assert((&engineSession{}).SameSnapshotInputs(watch.Snapshot{}, watch.Snapshot{}), qt.IsTrue)
+}
+
 func TestCgoUnusedRequiresEveryConfiguredJournal(t *testing.T) {
 	c := qt.New(t)
 	inputs := &cgoInputs{compilers: []cgoCompiler{{variable: "CXX", journal: t.TempDir()}}}

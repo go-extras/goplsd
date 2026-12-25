@@ -703,6 +703,23 @@ load takes longer, the call returns a `not_ready` error with `retryable` and
 agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
+Files can change during the load. goplsd then tells the loaded session about
+them, and the first request checks the result. Another load is only
+necessary after a change of a module file, of the vendored packages, of a
+`go:embed` file or of a cgo input.
+
+A file that has nothing to do with Go does not delay an answer, for example a log
+or a database that changes all the time. The files that count are the Go files,
+the module files, the C sources and headers, the files that `go:embed` selects,
+the files that a cgo tool has read, and all directories. In some projects with
+cgo, each file counts, see
+[the exceptions](cgo.md#embedded-engine-cache-and-invalidation).
+
+A failed check of the files does not end the session, for example if another
+program saves a Go file just then or if the client cancels its request. The next
+check finds the same changes. The project loads again only if gopls has ended or
+refuses the changes.
+
 A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The
 connection then attaches to that checkout as well, with the same background
@@ -791,7 +808,8 @@ has limits:
   one of two or three. With a limit of one there is no such load.
 - It loads each module at most once a minute. With an `--idle-ttl` of more than a
   minute, this also keeps a project open while the agent works there without
-  goplsd.
+  goplsd. It does not count as a question, so the background checks of the files
+  slow down as in any project that nobody asks about.
 
 ### Work with a project that has missing dependencies
 
@@ -1009,10 +1027,11 @@ be read against the inventory, or a directive that cannot be parsed, counts
 as selecting every file below its directory. Polling also discovers package
 additions, atomic file replacement, embedded resources, local dependencies and
 bulk Git changes. When a native read-only call races a save, the broker
-discards its old answer. It can replay the call once under the original
-deadline if a compatible successor has already been published or if the final
+discards its old answer. It can replay the call up to four times under the
+original deadline if a compatible successor has already been published or if a
 check found a source change with current external inputs and unchanged
-configuration. The retry refreshes the session and checks the new answer.
+configuration. Each retry refreshes the session and checks the new answer. A
+save during that refresh also leads to a retry.
 If the final check itself discovers a concurrent save, the broker can
 recalculate a successful `go_rename_symbol` preview or `go_diagnostics` with
 an explicit, nonempty file list once under that same deadline. The named
@@ -1153,7 +1172,10 @@ classes, which add up to `totalBytes`. `heapReleasedBytes` has been returned to
 the operating system. `metadataBytes` (span, cache and other runtime metadata)
 mostly stays sized for the largest heap the process has reached; parts of it,
 such as the collector's work buffers, can shrink again.
-Idle unleased keepers expire after five minutes. Shards also have a cumulative
+Idle unleased keepers expire after five minutes. A background check looks for
+changed files every second after a request, and every 30 seconds after five
+minutes without one. When it has found a change, it stops until the next request,
+which looks at the files itself. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
 An indexed `CallTool` read releases its active-operation slot before the

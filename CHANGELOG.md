@@ -50,10 +50,16 @@ commands.
   analysis results. In a test with four copies of the goplsd repository, a further
   copy added 57 MiB of heap, and 210 MiB without sharing.
 - A saved edit no longer rebuilds the gopls session. In v0.1.0 the first query
-  after an edit waited for a workspace load.
+  after an edit waited for a workspace load. A project also loads while its files
+  change, and a file that has nothing to do with Go, such as a log, no longer
+  delays an answer. If Go files are saved while a question runs, goplsd repeats
+  it up to four times. A project stays loaded if a check of its files fails or if
+  a client cancels its request.
 - In a container that denies fanotify, which is Docker's default, goplsd no longer
   compares all files of a checkout for each request. It relies on the inotify
   watches of the directories and compares the files at most every five seconds.
+- A project that no agent asks about needs almost no processor time, also while its
+  files change.
 - `goplsd dashboard --open` shows projects, clients and limits in the browser.
 - One broken package or another checkout inside the project no longer prevents a
   project from loading. Refusals name the reason.

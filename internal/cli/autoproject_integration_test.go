@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/version"
 )
 
@@ -25,7 +26,7 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c := qt.New(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
-	t.Setenv("HOME", home)
+	testdir.UseHome(t, home)
 	root := filepath.Join(home, "new")
 	pkg := filepath.Join(root, "pkg")
 	c.Assert(os.MkdirAll(pkg, 0o700), qt.IsNil)

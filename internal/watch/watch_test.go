@@ -6,19 +6,36 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/safefs"
 )
 
 func testOptions(root string) Options {
 	return Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
 }
+
+// Poll observes the scope itself, as the owner of a set does before it
+// delivers the changes.
+func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
+	s.mu.Lock()
+	seed := newestBaseline(s.registrations)
+	s.mu.Unlock()
+	return s.poll(ctx, func(ctx context.Context) (Snapshot, error) { return ScanReuse(ctx, s.options, seed) }, notify)
+}
+
 func write(t *testing.T, path, value string) {
 	t.Helper()
 	qt.New(t).Assert(os.WriteFile(path, []byte(value), 0o600), qt.IsNil)
@@ -37,7 +54,7 @@ func TestVanishedDirectoryEntryCanBeObservedAgain(t *testing.T) {
 	root, err := os.OpenRoot(path)
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
-	name := "preview.ts"
+	name := "preview.go"
 	file := filepath.Join(path, name)
 	write(t, file, "old")
 	entry, err := root.Lstat(name)
@@ -49,6 +66,170 @@ func TestVanishedDirectoryEntryCanBeObservedAgain(t *testing.T) {
 	assertCode(t, scan.walk(root, name, file, file, []os.FileInfo{parent}, false, 0), contract.CodeNotReady)
 	assertCode(t, scan.walkFile(root, name, file, file, entry, false), contract.CodeNotReady)
 	assertCode(t, scan.walk(root, name, file, file, nil, false, 0), contract.CodeUnavailableRoot)
+}
+
+// A scan goes on if a file that has nothing to do with Go disappears or
+// changes between the steps of its observation.
+func TestScanGoesOnBesideChangingFiles(t *testing.T) {
+	c := qt.New(t)
+	path := t.TempDir()
+	root, err := os.OpenRoot(path)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
+	file := filepath.Join(path, "run.log")
+	write(t, file, "old")
+	entry, err := root.Lstat("run.log")
+	c.Assert(err, qt.IsNil)
+	parent, err := root.Stat(".")
+	c.Assert(err, qt.IsNil)
+	options := testOptions(path)
+	scan := scanner{ctx: t.Context(), options: options, reusePath: newContentReuseDomains(),
+		result: Snapshot{Entries: make(map[string]Fingerprint)}}
+	c.Assert(root.Remove("run.log"), qt.IsNil)
+	c.Assert(scan.walk(root, "run.log", file, file, []os.FileInfo{parent}, false, 0), qt.IsNil)
+	c.Assert(scan.walkFile(root, "run.log", file, file, entry, false), qt.IsNil)
+	c.Assert(scan.result.Entries, qt.HasLen, 0)
+
+	// Another file has the name now. The first one must exist until then, or
+	// both could have the same inode number.
+	write(t, file, "old")
+	entry, err = root.Lstat("run.log")
+	c.Assert(err, qt.IsNil)
+	write(t, filepath.Join(path, "next.log"), "next")
+	c.Assert(root.Rename("next.log", "run.log"), qt.IsNil)
+	c.Assert(scan.walkFile(root, "run.log", file, file, entry, false), qt.IsNil)
+	c.Assert(scan.result.Entries[file].NotRead(), qt.IsTrue)
+	c.Assert(scan.result.Entries[file].Size, qt.Equals, int64(4))
+	c.Assert(os.Remove(file), qt.IsNil)
+	c.Assert(os.Mkdir(file, 0o700), qt.IsNil)
+	clear(scan.result.Entries)
+	assertCode(t, scan.walkFile(root, "run.log", file, file, entry, false), contract.CodePermissionDenied)
+}
+
+// A small file without a pause between its writes never makes a scan fail. The
+// scan after the last write reads it again.
+func TestScansBesideAWriter(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.go"), "package a\n")
+	file := filepath.Join(root, "run.log")
+	write(t, file, "")
+	var stop atomic.Bool
+	written := make(chan error, 1)
+	go func() {
+		log, err := os.OpenFile(file, os.O_WRONLY|os.O_TRUNC, 0) // #nosec G304 -- file is in the directory of the test.
+		for i := int64(0); err == nil && !stop.Load(); i++ {
+			_, err = log.WriteAt([]byte(strconv.FormatInt(i, 10)), i%4096)
+			if err == nil && i%8 == 0 {
+				temporary := filepath.Join(root, "run.tmp")
+				err = errors.Join(os.WriteFile(temporary, nil, 0o600), os.Remove(temporary))
+			}
+		}
+		written <- errors.Join(err, log.Close())
+	}()
+	options := testOptions(root)
+	var last Snapshot
+	unread := 0
+	for i := range 400 {
+		var err error
+		var journal *SnapshotJournal
+		if i%2 == 0 {
+			last, err = ScanReuse(t.Context(), options, last)
+		} else {
+			last, journal, err = ScanTracked(t.Context(), options, last)
+		}
+		c.Assert(err, qt.IsNil)
+		c.Assert(journal.Close(), qt.IsNil)
+		c.Assert(last.Entries[file].Mode.IsRegular(), qt.IsTrue)
+		if last.Entries[file].NotRead() {
+			unread++
+		}
+	}
+	stop.Store(true)
+	c.Assert(<-written, qt.IsNil)
+	c.Logf("%d of 400 scans did not read the file", unread)
+	last, err := ScanReuse(t.Context(), options, last)
+	c.Assert(err, qt.IsNil)
+	c.Assert(last.Entries[file].NotRead(), qt.IsFalse)
+}
+
+// A scan can meet a Go file just when an editor saves it.
+func TestDisturbedScans(t *testing.T) {
+	disturbed := failure(contract.CodeNotReady, safefs.ErrChanged)
+	for _, test := range []struct {
+		name     string
+		failures []error
+		canceled bool
+		scans    int
+		want     error
+	}{
+		{name: "undisturbed", scans: 1},
+		{name: "disturbed", failures: []error{disturbed, disturbed, disturbed, disturbed}, scans: 5},
+		{name: "always disturbed", failures: slices.Repeat([]error{disturbed}, 9), scans: 5, want: disturbed},
+		{name: "canceled", failures: []error{disturbed}, canceled: true, scans: 1, want: disturbed},
+		{name: "unreadable", failures: []error{failure(contract.CodeUnavailableRoot, fs.ErrPermission)}, scans: 1, want: fs.ErrPermission},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if test.canceled {
+				cancel()
+			}
+			scans := 0
+			snapshot, err := untilUndisturbed(ctx, func() (Snapshot, error) {
+				scans++
+				if scans <= len(test.failures) {
+					return Snapshot{}, test.failures[scans-1]
+				}
+				return Snapshot{Revision: "current"}, nil
+			})
+			c.Assert(scans, qt.Equals, test.scans)
+			if test.want != nil {
+				c.Assert(err, qt.ErrorIs, test.want)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Assert(snapshot.Revision, qt.Equals, "current")
+		})
+	}
+}
+
+// Only a Go input that cannot be read makes a project unusable.
+func TestUnreadableFiles(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the permissions do not stop this user")
+	}
+	c := qt.New(t)
+	root := t.TempDir()
+	secret, source := filepath.Join(root, "secret.env"), filepath.Join(root, "a.go")
+	write(t, secret, "x")
+	write(t, source, "package a\n")
+	c.Assert(os.Chmod(secret, 0), qt.IsNil)
+	snapshot, err := Scan(t.Context(), testOptions(root))
+	c.Assert(err, qt.IsNil)
+	c.Assert(snapshot.Entries[secret].NotRead(), qt.IsTrue)
+	c.Assert(os.Chmod(source, 0), qt.IsNil)
+	_, err = Scan(t.Context(), testOptions(root))
+	assertCode(t, err, contract.CodeUnavailableRoot)
+}
+
+// The size and the time prove a large file. A small one was only not read
+// because it changed at that moment.
+func TestReuseOfFilesWithoutContent(t *testing.T) {
+	c := qt.New(t)
+	path := t.TempDir()
+	root, err := os.OpenRoot(path)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
+	for name, size := range map[string]int64{"small.log": 3, "large.log": maxIrrelevantBytes + 1} {
+		write(t, filepath.Join(path, name), strings.Repeat("x", int(size)))
+		info, err := root.Lstat(name)
+		c.Assert(err, qt.IsNil)
+		entry := Fingerprint{Digest: sizeDigest(size), Size: size, Mode: info.Mode(), Modified: info.ModTime()}
+		cache := new(reuseParentCache)
+		c.Check(cache.validateFile(t.Context(), root, name, filepath.Join(path, name), info, entry), qt.Equals, size > maxIrrelevantBytes)
+	}
 }
 
 func TestInventoryTracksIgnoredEmbedAtomicAndExternalChanges(t *testing.T) {
@@ -350,6 +531,67 @@ func TestSubscriptionPollSnapshotUsesSuppliedObservation(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+}
+
+func TestUnrelatedChanges(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		file string // changed, or created or removed in the other cases
+		want bool
+	}{
+		{name: "log", file: "out/run.log", want: true},
+		{name: "database", file: "app.db", want: true},
+		{name: "Go source", file: "a.go"},
+		{name: "left out Go source", file: "_a.go"},
+		{name: "module file", file: "go.sum"},
+		{name: "vendored modules", file: "vendor/modules.txt"},
+		{name: "C header", file: "x.h"},
+		{name: "template of the settings", file: "page.gotmpl"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			options := testOptions(root)
+			set, err := New(options)
+			c.Assert(err, qt.IsNil)
+			defer set.Close()
+			c.Assert(set.Register("go", json.RawMessage(`{"watchers":[{"globPattern":"**/*.{go,mod,sum,work,gotmpl}"}]}`)), qt.IsNil)
+			file := filepath.Join(root, filepath.FromSlash(test.file))
+			c.Assert(os.MkdirAll(filepath.Dir(file), 0o700), qt.IsNil)
+			scan := func() Snapshot {
+				snapshot, err := Scan(t.Context(), options)
+				c.Assert(err, qt.IsNil)
+				return snapshot
+			}
+			none := scan()
+			write(t, file, "one\n")
+			one := scan()
+			write(t, file, "one\ntwo\n")
+			two := scan()
+			c.Check(set.Unrelated(one, two), qt.Equals, test.want)
+			c.Check(set.Unrelated(none, one), qt.Equals, test.want)
+			c.Check(set.Unrelated(two, none), qt.Equals, test.want)
+			c.Check(set.Unrelated(two, two), qt.IsTrue)
+		})
+	}
+}
+
+// An empty vendor directory changes how the Go command finds packages.
+func TestDirectoriesAreRelated(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	options := testOptions(root)
+	set, err := New(options)
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(root, "vendor"), 0o700), qt.IsNil)
+	after, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Check(set.Unrelated(before, before), qt.IsTrue)
+	c.Check(set.Unrelated(before, after), qt.IsFalse)
+	set.Close()
+	c.Check(set.Unrelated(before, before), qt.IsFalse)
 }
 
 // A registration replaced from inside a notification keeps its own baseline,

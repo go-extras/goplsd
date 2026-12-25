@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func TestWarmAppleGitRoster(t *testing.T) {
@@ -17,7 +18,7 @@ func TestWarmAppleGitRoster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	t.Setenv("PATH", "/usr/bin:/bin")
 	r := NewResolver(goexe, os.Environ())
 	root := repository(t)
@@ -108,7 +109,7 @@ func TestWarmGitRosterRechecksPrimaryDirectory(t *testing.T) {
 		{"new incarnation", os.Rename},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			testdir.UseHome(t, t.TempDir())
 			t.Setenv("PATH", "/usr/bin:/bin")
 			r := NewResolver("", os.Environ())
 			root := repository(t)

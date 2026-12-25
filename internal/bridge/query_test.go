@@ -308,6 +308,49 @@ func TestQueryRepeatsARefusedPart(t *testing.T) {
 	}
 }
 
+// Another question can update the project before an answer is on its way.
+func TestOutdatedAnswerIsRepeated(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		code     contract.Code
+		outdated int32
+		calls    int32
+		failed   bool
+	}{
+		{"once", contract.CodeNotReady, 1, 2, false},
+		{"twice", contract.CodeNotReady, 2, 3, false},
+		{"always", contract.CodeNotReady, 1000, maxOutdatedAnswers, true},
+		{"other deliveries", contract.CodeOverloaded, 1, 1, false},
+		{"another failure", contract.CodeInvalidConfiguration, 1000, 1, true},
+	} {
+		for tool, arguments := range map[string]map[string]any{queryTool: {"symbol": "F"}, "go_symbol_source": {"symbols": []string{"F"}}} {
+			t.Run(test.name+" "+tool, func(t *testing.T) {
+				t.Parallel()
+				_, roots := checkouts(t, "main")
+				synctest.Test(t, func(t *testing.T) {
+					c := qt.New(t)
+					router := queryRouter{newCheckoutRouter(roots...)}
+					var pins atomic.Int32
+					router.onPin = func() error {
+						if pins.Add(1) <= test.outdated {
+							return refusal(test.code)
+						}
+						return nil
+					}
+					client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+					defer closeClient()
+					before := router.calls.Load()
+					result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments})
+					c.Assert(err, qt.IsNil)
+					c.Assert(result.IsError, qt.Equals, test.failed)
+					c.Assert(router.calls.Load()-before, qt.Equals, test.calls)
+				})
+			})
+		}
+	}
+}
+
 // All queries of a client together have a few places in the service.
 func TestQueryLimitsItsParts(t *testing.T) {
 	t.Parallel()

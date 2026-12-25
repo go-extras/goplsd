@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 // primeSystemGit runs Apple's Git shim once under the test's HOME and PATH.
@@ -35,7 +37,7 @@ func primeSystemGit(t *testing.T) {
 }
 
 func TestGitEvidenceAvoidsWarmGitSubprocesses(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
@@ -70,7 +72,7 @@ func TestGitEvidenceAvoidsWarmGitSubprocesses(t *testing.T) {
 }
 
 func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	first := filepath.Join(canonical(t, t.TempDir()), "first")
 	second := filepath.Join(canonical(t, t.TempDir()), "second")
@@ -115,7 +117,7 @@ func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
 // deleted without "git worktree prune".
 func TestGitEvidenceCoversRepositoriesOfCodingAgents(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testdir.UseHome(t, home)
 	writeFixture(t, filepath.Join(home, ".gitconfig"), "[includeIf \"gitdir:~/work/\"]\n\tpath = ~/work/.gitconfig\n")
 	root := repository(t)
 	gitCommand(t, root, "config", "extensions.worktreeConfig", "true")
@@ -205,7 +207,7 @@ func TestValidGitHead(t *testing.T) {
 // record then does not show that a target is inside this worktree, and the
 // target would be taken for a part of the checkout around it.
 func TestGitEvidenceRefusesARecordThroughALink(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	physical := filepath.Join(root, "physical", "agent")
 	gitCommand(t, root, "worktree", "add", "--detach", physical, "HEAD")
@@ -232,7 +234,7 @@ func TestGitEvidenceRefusesARecordThroughALink(t *testing.T) {
 
 // The Go module of a project can be a directory of a larger repository.
 func TestGitEvidenceCoversAModuleBelowTheRepositoryRoot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	module := filepath.Join(root, "services", "api")
 	singleModule(t, module, "example.com/api")
@@ -255,7 +257,7 @@ func TestGitEvidenceCoversAModuleBelowTheRepositoryRoot(t *testing.T) {
 }
 
 func TestGitEvidenceForgetsRemovedWorktrees(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	kept := filepath.Join(canonical(t, t.TempDir()), "kept")
 	removed := filepath.Join(canonical(t, t.TempDir()), "removed")
@@ -288,7 +290,7 @@ func TestGitEvidenceForgetsRemovedWorktrees(t *testing.T) {
 }
 
 func TestGitEvidenceDetectsConfigurationAndTopologyChanges(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")

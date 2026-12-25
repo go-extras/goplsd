@@ -491,7 +491,7 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 	for _, path := range s.spec.DeclarationFiles {
 		before, b := previous.Entries[path]
 		after, a := snapshot.Entries[path]
-		if a != b || a && before.Digest != after.Digest {
+		if a != b || a && !before.SameContent(after) {
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
 	}

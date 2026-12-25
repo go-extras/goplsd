@@ -158,7 +158,7 @@ func (u *editorUpstream) BuildInputsCurrent(ctx context.Context, before, after w
 	if u.inputsClosed {
 		return false, net.ErrClosed
 	}
-	if u.inputs != nil && before.Revision != after.Revision && cgoInputsChanged(before, after, true) {
+	if u.inputs != nil && before.Revision != after.Revision && u.inputs.changed(before, after) {
 		return false, nil
 	}
 	return u.inputs.current(ctx)
