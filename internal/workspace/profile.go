@@ -7,7 +7,9 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,23 +43,34 @@ const (
 type compilerEvidence struct {
 	name, path string
 	found      bool
-	sure       bool // It does not depend on the current directory.
 }
 
-func searchCompiler(name, path string) compilerEvidence {
-	// Go also looks into relative directories, but does not use a compiler from
-	// there. If one comes first, it has no compiler at all.
+// searchCompiler searches as the Go command does in a directory. Go also looks
+// into the relative directories of PATH, and on Windows first of all into the
+// current one. It does not use a compiler from there, and then has none.
+func searchCompiler(name, path, root string) compilerEvidence {
 	directories := filepath.SplitList(path)
-	relative := slices.IndexFunc(directories, func(directory string) bool { return !filepath.IsAbs(directory) })
-	if relative >= 0 {
-		directories = directories[:relative]
+	if runtime.GOOS == "windows" {
+		directories = slices.Insert(directories, 0, ".")
 	}
-	_, err := executablePath(name, map[string]string{"PATH": strings.Join(directories, string(filepath.ListSeparator))})
-	return compilerEvidence{name: name, path: path, found: err == nil, sure: err == nil || relative < 0}
+	evidence := compilerEvidence{name: name, path: path}
+	for _, directory := range directories {
+		usable := filepath.IsAbs(directory)
+		if !usable {
+			directory = filepath.Join(root, directory)
+		}
+		// With a directory in the name, LookPath does not search in PATH.
+		if _, err := exec.LookPath(filepath.Join(directory, name)); err == nil {
+			evidence.found = usable
+			break
+		}
+	}
+	return evidence
 }
 
-func (e compilerEvidence) same() bool {
-	return e == compilerEvidence{} || e == searchCompiler(e.name, e.path)
+// same reports whether the Go command would decide in the same way in root.
+func (e compilerEvidence) same(root string) bool {
+	return e == compilerEvidence{} || e == searchCompiler(e.name, e.path, root)
 }
 
 func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, use goInputs) (profileResolution, error) {
@@ -113,7 +126,7 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	key := hashStrings(string(encoded))
-	return r.cachedProfileEvidence(ctx, key, module, func() (profileResolution, error) {
+	return r.cachedProfileEvidence(ctx, key, root, module, func() (profileResolution, error) {
 		result, err := capture()
 		if searched && result.effective["GOWORK"] != workspace {
 			result.sdk = nil // Go has a rule that the search here does not know.
@@ -194,7 +207,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := json.Unmarshal(data, &effective); err != nil || effective["GOVERSION"] != first["GOVERSION"] || effective["GOROOT"] != first["GOROOT"] || effective["GOOS"] == "" || effective["GOARCH"] == "" {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
-	compiler, known := cgoDecision(environment, effective)
+	compiler, known := cgoDecision(root, environment, effective)
 	for _, key := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS"} {
 		environment[key] = effective[key]
 	}
@@ -288,18 +301,18 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 // cgoDecision returns what the Go command searched to decide about cgo. It
 // uses cgo for the platform of the host if CC is set or if it finds its default
 // compiler. The second result is false if it decided in another way.
-func cgoDecision(environment, effective map[string]string) (compiler compilerEvidence, known bool) {
+func cgoDecision(root string, environment, effective map[string]string) (compiler compilerEvidence, known bool) {
 	if value := environment["CGO_ENABLED"]; value == "0" || value == "1" || environment["CC"] != "" {
 		return compilerEvidence{}, true
 	}
 	if effective["GOOS"] != effective["GOHOSTOS"] || effective["GOARCH"] != effective["GOHOSTARCH"] {
 		return compilerEvidence{}, effective["CGO_ENABLED"] == "0"
 	}
-	compiler = searchCompiler(effective["CC"], environment["PATH"])
-	return compiler, compiler.sure && compiler.found == (effective["CGO_ENABLED"] == "1")
+	compiler = searchCompiler(effective["CC"], environment["PATH"], root)
+	return compiler, compiler.found == (effective["CGO_ENABLED"] == "1")
 }
 
-func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, module string, capture func() (profileResolution, error)) (profileResolution, error) {
+func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root, module string, capture func() (profileResolution, error)) (profileResolution, error) {
 	for {
 		r.profileEvidenceMu.Lock()
 		entry := r.profileEvidence[key]
@@ -332,7 +345,7 @@ func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, module string
 		case <-ctx.Done():
 			return profileResolution{}, ctx.Err()
 		}
-		if entry.err == nil && entry.result.sdk != nil && hasSDKTools(entry.result.sdk.root) && entry.result.sdk.sameInputs(ctx) && entry.result.compiler.same() {
+		if entry.err == nil && entry.result.sdk != nil && hasSDKTools(entry.result.sdk.root) && entry.result.sdk.sameInputs(ctx) && entry.result.compiler.same(root) {
 			r.profileEvidenceHits.Add(1)
 			result := cloneProfileResolution(entry.result)
 			if module != "" {

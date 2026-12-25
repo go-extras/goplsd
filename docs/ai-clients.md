@@ -504,7 +504,8 @@ An agent sees only the start of a long command output. The answer therefore
 ends after 28 KB. The parts that are cut say so, and there is a note on the
 standard error output, which a filter such as `grep` does not hide.
 
-The project is the one of the current directory, or of `-C DIR`. A new worktree or
+The project is the one of the current directory, or of `-C DIR`. A path in another
+project still means that project, so `-C` is no limit for an agent. A new worktree or
 clone needs no preparation: the command registers its project like an MCP client
 that starts there. While the project loads, the answer can be
 [partial](runtime.md#keep-the-connection-open-during-a-load-failure) and says so.

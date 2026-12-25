@@ -107,9 +107,7 @@ func TestAnswersOfGoFollowTheCompiler(t *testing.T) {
 	without, _ := s.resolve(t, p, root)
 	c.Assert(without.Profile.CGO, qt.Equals, "0")
 
-	writeFixture(t, s.compiler, "")
-	// #nosec G302 -- The test's compiler must be executable, but nothing runs it.
-	c.Assert(os.Chmod(s.compiler, 0o700), qt.IsNil)
+	addCompiler(t, s.compiler)
 	c.Assert(code(t, s.resolver.Revalidate(t.Context(), p, without, "backend")), qt.Equals, contract.CodeStaleGeneration)
 	with, _ := s.resolve(t, p, root)
 	c.Assert(with.Profile.CGO, qt.Equals, "1")
@@ -122,43 +120,68 @@ func TestAnswersOfGoFollowTheCompiler(t *testing.T) {
 	c.Assert(again.ID, qt.Equals, without.ID)
 }
 
-// Go rejects a compiler from a relative directory in PATH and then has none.
+// Go rejects a compiler from a relative directory in PATH and then has none. The
+// same directory can have a compiler in one project and none in another.
 func TestAnswersOfGoFollowARelativeDirectory(t *testing.T) {
+	c := qt.New(t)
+	s := newGoSession(t)
+	root, other := canonical(t, t.TempDir()), canonical(t, t.TempDir())
+	singleModule(t, root, "example.com/plain")
+	singleModule(t, other, "example.com/other")
+	p, second := plainProject(t, root), plainProject(t, other)
+	addCompiler(t, s.compiler)
+	cgo := func(p project.Project, root, want string, again bool) {
+		t.Helper()
+		resolved, asked := s.resolve(t, p, root)
+		c.Assert(resolved.Profile.CGO, qt.Equals, want)
+		c.Assert(asked, qt.Equals, again)
+	}
+	environment := environmentMap(s.resolver.environment)
+	environment["PATH"] = "tools" + string(filepath.ListSeparator) + environment["PATH"]
+	s.resolver.environment = environmentList(environment)
+
+	cgo(p, root, "1", true)
+	cgo(second, other, "1", false)
+	relative := filepath.Join(root, "tools", filepath.Base(s.compiler))
+	c.Assert(os.Mkdir(filepath.Dir(relative), 0o700), qt.IsNil)
+	addCompiler(t, relative)
+	cgo(p, root, "0", true)
+	cgo(p, root, "0", false)
+	cgo(second, other, "1", true)
+	c.Assert(os.Remove(relative), qt.IsNil)
+	cgo(p, root, "1", false)
+}
+
+func TestAnswersOfGoFollowTheUseOfTheCompiler(t *testing.T) {
 	c := qt.New(t)
 	s := newGoSession(t)
 	root := canonical(t, t.TempDir())
 	singleModule(t, root, "example.com/plain")
 	p := plainProject(t, root)
-	addCompiler := func(path string) {
-		writeFixture(t, path, "")
-		// #nosec G302 -- The test's compiler must be executable, but nothing runs it.
-		c.Assert(os.Chmod(path, 0o700), qt.IsNil)
+	s.resolve(t, p, root)
+	if runtime.GOOS != "windows" {
+		addCompiler(t, s.compiler)
+		s.resolve(t, p, root)
+		// #nosec G302 -- Only the owner, which is this test, must not run it.
+		c.Assert(os.Chmod(s.compiler, 0o611), qt.IsNil)
+		s.resolve(t, p, root) // It compares the result with a new answer of Go.
+		return
 	}
-	addCompiler(s.compiler)
-	search := func(directories ...string) {
-		environment := environmentMap(s.resolver.environment)
-		environment["PATH"] = strings.Join(directories, string(filepath.ListSeparator))
-		s.resolver.environment = environmentList(environment)
-	}
-	absolute := filepath.Dir(s.compiler)
-
-	search(absolute, "tools")
+	script := strings.TrimSuffix(s.compiler, ".exe") + ".cmd"
+	addCompiler(t, script)
 	resolved, _ := s.resolve(t, p, root)
 	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
-	_, asked := s.resolve(t, p, root)
-	c.Assert(asked, qt.IsFalse) // It does not get as far as the relative one.
-
-	search("tools", absolute)
-	resolved, _ = s.resolve(t, p, root)
-	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
-	c.Assert(os.Mkdir(filepath.Join(root, "tools"), 0o700), qt.IsNil)
-	relative := filepath.Join(root, "tools", filepath.Base(s.compiler))
-	addCompiler(relative)
+	addCompiler(t, filepath.Join(root, filepath.Base(s.compiler))) // Windows searches here first.
 	resolved, _ = s.resolve(t, p, root)
 	c.Assert(resolved.Profile.CGO, qt.Equals, "0")
-	c.Assert(os.Remove(relative), qt.IsNil)
-	resolved, _ = s.resolve(t, p, root)
-	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
+}
+
+// addCompiler writes a file that Go takes for a compiler. Nothing runs it.
+func addCompiler(t *testing.T, path string) {
+	t.Helper()
+	writeFixture(t, path, "")
+	// #nosec G302 -- It must be executable.
+	qt.New(t).Assert(os.Chmod(path, 0o700), qt.IsNil)
 }
 
 func TestAnswersOfGoFollowTheWorkspaceFile(t *testing.T) {
