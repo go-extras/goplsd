@@ -704,8 +704,14 @@ agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
 Files can change during the load. goplsd then tells the loaded session about
-them, and the first request checks the result. Only a changed module file, a
-changed `go:embed` file or a changed cgo input needs another load.
+them, and the first request checks the result. Another load is only
+necessary after a change of a module file, of the vendored packages, of a
+`go:embed` file or of a cgo input.
+
+A file that has nothing to do with Go never delays an answer, for example a log
+or a database that changes all the time. The files that count are the Go files,
+the module files, the C sources and headers, the files that `go:embed` selects,
+the files that a cgo tool has read, and all directories.
 
 A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The

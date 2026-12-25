@@ -337,6 +337,44 @@ func (s *Set) poll(ctx context.Context, observe func(context.Context) (Snapshot,
 	return nil
 }
 
+// Unrelated reports whether two snapshots of the pinned scope differ only in
+// regular files that no registration selects and that do not decide which
+// packages the Go command finds. It does not know the files that go:embed
+// selects, see EmbeddedInputChanged.
+func (s *Set) Unrelated(before, after Snapshot) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	unrelated := func(path string, entry Fingerprint) bool {
+		if !entry.Mode.IsRegular() || GoInputName(filepath.Base(path)) {
+			return false
+		}
+		for _, registration := range s.registrations {
+			if slices.ContainsFunc(registration.patterns, func(pattern pattern) bool { return s.matches(pattern, path) }) {
+				return false
+			}
+		}
+		return true
+	}
+	for path, now := range after.Entries {
+		old, exists := before.Entries[path]
+		if exists && old.SameObservation(now) {
+			continue
+		}
+		if !unrelated(path, now) || exists && !unrelated(path, old) {
+			return false
+		}
+	}
+	for path, old := range before.Entries {
+		if _, exists := after.Entries[path]; !exists && !unrelated(path, old) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Set) matches(pattern pattern, path string) bool {
 	if pattern.base == "" && pattern.expression.MatchString(filepath.ToSlash(path)) {
 		return true

@@ -22,8 +22,15 @@ const (
 	linkGNU
 )
 
-func hostLinkFormat() linkFormat {
-	if target := os.Getenv("GOOS"); target != "" && target != runtime.GOOS {
+func hostLinkFormat() linkFormat { return linkFormatFor(os.Getenv("GOOS")) }
+
+// RecordsLinks reports whether the journal of a build for an operating system
+// also names the files that a cgo link has read. The records of the other tools
+// are complete on each system.
+func RecordsLinks(target string) bool { return linkFormatFor(target) != linkUnobserved }
+
+func linkFormatFor(target string) linkFormat {
+	if target != "" && target != runtime.GOOS {
 		return linkUnobserved
 	}
 	switch runtime.GOOS {

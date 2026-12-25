@@ -38,6 +38,7 @@ var contentNotRead = sha256.Sum256([]byte("goplsd: this file was not read"))
 // maxIrrelevantBytes is the size up to which the scan reads a file that cannot
 // decide what the Go command loads. Larger ones, such as built programs and
 // videos, are observed by size and time. They do not count against MaxBytes.
+// The same applies to a smaller one that changes while the scan reads it.
 const maxIrrelevantBytes = 1 << 20
 
 func sizeDigest(size int64) [sha256.Size]byte {
@@ -52,7 +53,7 @@ func (f Fingerprint) NotListed() bool {
 	return f.Mode.IsDir() && f.Digest == directoryNotListed
 }
 
-// NotRead reports a large file that the scan observed by size and time only.
+// NotRead reports a file that the scan observed by size and time only.
 func (f Fingerprint) NotRead() bool {
 	return f.Mode.IsRegular() && bytes.Equal(f.Digest[:sha256.Size-8], contentNotRead[:sha256.Size-8])
 }
@@ -294,19 +295,11 @@ func (s *scanner) addNotListed(logical string, info fs.FileInfo) error {
 
 // addNotRead records a file by its size and time.
 func (s *scanner) addNotRead(parent *os.Root, name, logical, physical string, info fs.FileInfo) error {
-	if s.initial != nil {
-		if err := s.initial.reserve(0); err != nil {
-			return err
-		}
-	}
 	file := Fingerprint{Digest: sizeDigest(info.Size()), Size: info.Size(), Mode: info.Mode(), Modified: info.ModTime()}
 	if err := s.add(logical, file); err != nil {
 		return err
 	}
-	if s.journal != nil {
-		return s.journal.watchFile(s.ctx, parent, name, physical, info, info, file)
-	}
-	return nil
+	return s.watchFile(parent, name, logical, physical, info, info, file)
 }
 
 // hiddenAndNotListed returns the directories without a listing, and the hidden

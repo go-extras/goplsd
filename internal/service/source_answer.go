@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/sourceview"
 	"github.com/go-extras/goplsd/internal/workspace"
@@ -37,7 +38,7 @@ func (s *Service) Loaded(ctx context.Context, selection bridge.Selection) bool {
 	var states []string
 	for _, status := range contexts {
 		if status.ContextID == selection.ContextID || selection.ContextID == "" && s.isContextOf(ctx, status.ContextID, root, selection.Profile) {
-			states = append(states, status.State)
+			states = append(states, loadedState(status))
 		}
 	}
 	return anyLoaded(states)
@@ -60,6 +61,16 @@ func (s *Service) isContextOf(ctx context.Context, id, root, profile string) boo
 		profile = selected.DefaultProfile
 	}
 	return record.Context.Profile.Name == profile
+}
+
+// loadedState returns the state of a context, or "ready" for one that is only
+// behind the files of the project. Its session is alive, and the next request
+// tells it about the changes.
+func loadedState(status manager.ContextStatus) string {
+	if status.State == "degraded" && status.Registrations > 0 {
+		return "ready"
+	}
+	return status.State
 }
 
 // anyLoaded reports whether one of the contexts of a directory is loaded and

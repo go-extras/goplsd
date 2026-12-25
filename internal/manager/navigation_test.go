@@ -368,6 +368,46 @@ func TestRequestAfterTheLeaseIsStale(t *testing.T) {
 	code(t, err, contract.CodeCancelled)
 }
 
+// The same applies to a request that waits for its turn.
+func TestWaitingRequestWhileTheLeaseEnds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		end  func(lease *Lease, cancel context.CancelFunc) error
+		want contract.Code
+	}{
+		{name: "lease", end: func(lease *Lease, _ context.CancelFunc) error { return lease.Release() }, want: contract.CodeStaleGeneration},
+		{name: "request", end: func(_ *Lease, cancel context.CancelFunc) error { cancel(); return nil }, want: contract.CodeCancelled},
+		{name: "both", end: func(lease *Lease, cancel context.CancelFunc) error { cancel(); return lease.Release() }, want: contract.CodeCancelled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			m := newTestManager(t, &fakeFactory{register: true}, nil)
+			lease, err := m.Acquire(t.Context(), fixture(t, "one"), "client", 0)
+			c.Assert(err, qt.IsNil)
+			running, err := m.admitLane(t.Context(), "other", 0, lease.entry)
+			c.Assert(err, qt.IsNil)
+			defer running.release()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, _, err := lease.Catalog(ctx)
+				result <- err
+			}()
+			waiting := func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return m.clientPending["client"] == 1
+			}
+			for !waiting() {
+				time.Sleep(time.Millisecond)
+			}
+			c.Assert(test.end(lease, cancel), qt.IsNil)
+			code(t, <-result, test.want)
+		})
+	}
+}
+
 func TestCatalogChecksItsAnswer(t *testing.T) {
 	c := qt.New(t)
 	factory := &fakeFactory{onList: func(s *fakeSession) { s.crash() }}

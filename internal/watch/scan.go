@@ -691,6 +691,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 				return nil
 			}
 			if len(ancestors) != 0 {
+				if !GoInputName(name) {
+					return nil // Often a temporary file.
+				}
 				// An enumerated child disappeared before its stat. A fresh
 				// walk may observe a complete snapshot of the same root.
 				return failure(contract.CodeNotReady, err)
@@ -793,6 +796,24 @@ func (s *scanner) selects(logical string) (include, descend bool) {
 
 // walkFile records the regular file that the caller has just observed.
 func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
+	err := s.observeFile(parent, name, logical, physical, info, shallow)
+	if err == nil || s.ctx.Err() != nil || shallow || GoInputName(filepath.Base(logical)) ||
+		!errors.Is(err, safefs.ErrChanged) && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// A program can write a log or a database without a pause. Such a file
+	// must not make the scan fail, because no answer comes from its content.
+	current, statErr := parent.Lstat(name)
+	switch {
+	case errors.Is(statErr, os.ErrNotExist) && s.result.fileAliases.target(logical) == "":
+		return nil
+	case statErr != nil || !current.Mode().IsRegular():
+		return err
+	}
+	return s.addNotRead(parent, name, logical, physical, current)
+}
+
+func (s *scanner) observeFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
 	if _, exists := s.result.Entries[logical]; exists || s.inDeferredSubtree(logical) {
 		return nil
 	}
@@ -817,15 +838,18 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		after, err := parent.Lstat(name)
 		if err == nil && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
-			if s.journal != nil {
-				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
-					return err
-				}
+			if err := s.watchFile(parent, name, logical, physical, info, after, previous); err != nil {
+				return err
 			}
 			return s.addReusedFile(logical, previous)
 		}
 	}
 	if !shallow && irrelevantContent(filepath.Base(logical), info.Size()) {
+		if s.initial != nil {
+			if err := s.initial.reserve(0); err != nil {
+				return err
+			}
+		}
 		return s.addNotRead(parent, name, logical, physical, info)
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
@@ -879,10 +903,20 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	}); err != nil {
 		return err
 	}
-	if s.journal != nil {
-		return s.journal.watchFile(s.ctx, parent, name, physical, info, after, s.result.Entries[logical])
+	return s.watchFile(parent, name, logical, physical, info, after, s.result.Entries[logical])
+}
+
+// watchFile adds an observed file to the journal. If the file has changed
+// again, the journal gives up. The scan goes on unless it is a Go input.
+func (s *scanner) watchFile(parent *os.Root, name, logical, physical string, observed, expected fs.FileInfo, file Fingerprint) error {
+	if s.journal == nil {
+		return nil
 	}
-	return nil
+	err := s.journal.watchFile(s.ctx, parent, name, physical, observed, expected, file)
+	if err != nil && s.ctx.Err() == nil && !GoInputName(filepath.Base(logical)) {
+		return nil
+	}
+	return err
 }
 
 // Bind the digest to the generation observed before hashing. A same-inode

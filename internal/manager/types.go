@@ -114,8 +114,10 @@ type SnapshotObserver interface {
 
 type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error
 
-// SnapshotInputEquivalence proves that a complete observation preserves a
-// published indexed generation's inputs even when unrelated files changed.
+// SnapshotInputEquivalence proves that a complete observation preserves the
+// inputs of a session even when unrelated files changed. An indexed session
+// compares all of its inputs. For another session, the manager itself compares
+// the Go files, the configuration and the files that go:embed selects.
 type SnapshotInputEquivalence interface {
 	SameSnapshotInputs(before, after watch.Snapshot) bool
 }

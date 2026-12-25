@@ -249,6 +249,13 @@ func (s *engineSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 	return s.cgo.current(ctx)
 }
 
+// SameSnapshotInputs reports whether the cgo inputs of two inventories are the
+// same. SnapshotCurrent finds the changes that the inventories do not show, and
+// the manager compares the other inputs.
+func (s *engineSession) SameSnapshotInputs(before, after watch.Snapshot) bool {
+	return s.cgo == nil || !s.cgo.changed(before, after)
+}
+
 // CheckoutOnly reports that SnapshotCurrent just checks for cancellation.
 // Even without a compiler invocation a cgo session can depend on external
 // launcher or configuration inputs.
@@ -399,7 +406,7 @@ func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity 
 // ReconcileSnapshot moves a live session to a successor generation once
 // every preceding change notification has been processed.
 func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
-	if s.cgo != nil && cgoInputsChanged(previousInputs, inputs, !s.cgo.toolsUnused()) {
+	if s.cgo != nil && s.cgo.changed(previousInputs, inputs) {
 		// Generated cgo files in this session's build cache may be stale.
 		return manager.ErrReplaceSession
 	}

@@ -128,10 +128,19 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 }
 
 func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
+	ctx, client, metadata, joinCohort, finish, err := l.startOperation(parent, bytes, minSequence, usePublished, cohort, snapshot, connect)
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeCancelled && l.ctx.Err() != nil {
+		// The end of the lease has canceled the request before its work began.
+		// The caller could not tell this from its own cancellation, and would
+		// not attach again.
+		err = requestError(parent, l.Metadata().Identity, contract.CodeStaleGeneration, nil)
+	}
+	return ctx, client, metadata, joinCohort, finish, err
+}
+
+func (l *Lease) startOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
 	m, e := l.manager, l.entry
 	if l.ctx.Err() != nil {
-		// The callback below would cancel the request at some moment. The caller
-		// could not tell this from its own cancellation, and would not attach again.
 		return nil, nil, Metadata{}, nil, nil, requestError(parent, l.Metadata().Identity, contract.CodeStaleGeneration, nil)
 	}
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
@@ -259,7 +268,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if inspect == nil && healthy && settled && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
+	if inspect == nil && healthy && settled && (snapshot.Revision == previous || sameInputs(ctx, &e.spec, session, subscriptions, options, previousInputs, snapshot)) {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -409,10 +418,17 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	return nil
 }
 
-func sameIndexedInputs(session Session, options watch.Options, before, after watch.Snapshot) bool {
+// sameInputs reports whether the answers of a session do not depend on what has
+// changed between two observations, such as a log file.
+func sameInputs(ctx context.Context, spec *Spec, session Session, subscriptions *watch.Set, options watch.Options, before, after watch.Snapshot) bool {
 	proof, ok := session.(SnapshotInputEquivalence)
 	// GoCandidates contribute provider state to the revision outside Entries.
-	return ok && len(options.GoCandidates) == 0 && proof.SameSnapshotInputs(before, after)
+	if !ok || len(options.GoCandidates) != 0 || !proof.SameSnapshotInputs(before, after) {
+		return false
+	}
+	return spec.Indexed || subscriptions != nil && subscriptions.Unrelated(before, after) &&
+		configurationMatches(spec.ConfigurationFiles, before, after) &&
+		!watch.EmbeddedInputChanged(ctx, options, before, after)
 }
 
 func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup), exact bool) error {
@@ -424,12 +440,12 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	}
 	m.mu.Lock()
 	previous := e.identity
-	previousInputs := e.inventory
+	previousInputs, subscriptions := e.inventory, e.subscriptions
 	m.nextGeneration++
 	generation := m.nextGeneration
 	m.mu.Unlock()
 	var after watch.Snapshot
-	validate := func(ctx context.Context, sameInputs watch.SnapshotInputProof) error {
+	validate := func(ctx context.Context, proof watch.SnapshotInputProof) error {
 		var err error
 		if e.indexedInventory != nil {
 			// Enroll after the private build so an earlier proof cannot be
@@ -445,7 +461,13 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 			return requestError(ctx, previous, contract.CodeStaleGeneration, nil)
 		}
 		if before.Revision != after.Revision {
-			if exact || sameInputs == nil || len(e.watchOptions.GoCandidates) != 0 || !sameInputs(before, after) {
+			same := false
+			if e.spec.Indexed {
+				same = !exact && proof != nil && len(e.watchOptions.GoCandidates) == 0 && proof(before, after)
+			} else {
+				same = sameInputs(ctx, &e.spec, session, subscriptions, e.watchOptions, before, after)
+			}
+			if !same {
 				return requestError(ctx, previous, contract.CodeNotReady, nil)
 			}
 			// The index and its source maps are bound to the build inventory.
@@ -542,7 +564,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	m.mu.Lock()
-	session := e.session
+	session, subscriptions := e.session, e.subscriptions
 	before, options := e.inventory, e.watchOptions
 	err = l.checkObservationLocked(ctx, session, metadata, retry)
 	m.mu.Unlock()
@@ -578,10 +600,14 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		}
 	}
 	matches := snapshot.Revision == metadata.Revision
-	if !matches && retry != nil && err == nil {
-		retry.exact = retry.policy != nil && retry.policy.NeedsExactInputs(retry.params)
-		if !retry.exact && current && before.Revision == metadata.Revision {
-			matches = sameIndexedInputs(session, options, before, snapshot)
+	if !matches && err == nil {
+		exact := false
+		if retry != nil {
+			retry.exact = retry.policy != nil && retry.policy.NeedsExactInputs(retry.params)
+			exact = retry.exact
+		}
+		if !exact && current && before.Revision == metadata.Revision {
+			matches = sameInputs(ctx, &e.spec, session, subscriptions, options, before, snapshot)
 		}
 	}
 	m.mu.Lock()

@@ -212,6 +212,13 @@ func TestAnyLoaded(t *testing.T) {
 	}
 }
 
+func TestLoadedState(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(loadedState(manager.ContextStatus{State: "degraded", Registrations: 1}), qt.Equals, "ready")
+	c.Assert(loadedState(manager.ContextStatus{State: "degraded"}), qt.Equals, "degraded") // The session has ended.
+	c.Assert(loadedState(manager.ContextStatus{State: "loading", Registrations: 1}), qt.Equals, "loading")
+}
+
 func TestCanHaveClients(t *testing.T) {
 	c := qt.New(t)
 	for _, test := range []struct {
