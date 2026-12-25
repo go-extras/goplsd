@@ -32,10 +32,31 @@ type lookup struct {
 	dir     string // the absolute path of a place in which the command searches
 }
 
+// goPlaces returns the places of the Go files that the commands of a shell line
+// name, also by a pattern such as store/*.go.
+func goPlaces(commands []command) (places []string) {
+	for _, command := range commands {
+		for _, argument := range command.words[1:] {
+			text := argument.text
+			if argument.open || !strings.HasSuffix(text, ".go") {
+				continue
+			}
+			if glob := strings.IndexAny(text, "*?[{"); glob >= 0 {
+				text = text[:strings.LastIndexByte(text[:glob], '/')+1]
+			}
+			if strings.HasPrefix(text, "-") { // such as --include=*.go
+				text = ""
+			}
+			places = append(places, resolve(command.dir, filepath.FromSlash(text)))
+		}
+	}
+	return places
+}
+
 // find returns the look-ups of a shell line in the order of its commands.
-func find(ctx context.Context, line string, started shell) []lookup {
+func find(ctx context.Context, commands []command) []lookup {
 	var found []lookup
-	for _, command := range parseShell(line, started) {
+	for _, command := range commands {
 		if command.input {
 			continue // It filters the output of another command.
 		}

@@ -244,3 +244,68 @@ func TestNavigateSavedPreservesBackendFailureAndCancellation(t *testing.T) {
 	c.Assert(calls, qt.Equals, 2)
 	c.Assert(factory.snapshot().connects, qt.Equals, 0)
 }
+
+// A load that no client asked for costs no other context its place.
+func TestAcquireAheadLeavesOthersAlone(t *testing.T) {
+	c := qt.New(t)
+	factory := &fakeFactory{}
+	m := newTestManager(t, factory, func(o *Options) { o.MaxContexts = 2 })
+	a, b := fixture(t, "a"), fixture(t, "b")
+	for _, spec := range []Spec{a, b} {
+		lease, err := m.AcquireAhead(t.Context(), spec, "ahead")
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Release(), qt.IsNil)
+	}
+	_, err := m.AcquireAhead(t.Context(), fixture(t, "d"), "ahead")
+	code(t, err, contract.CodeOverloaded)
+	// The context that is there needs no room.
+	lease, err := m.AcquireAhead(t.Context(), a, "ahead")
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	c.Assert(factory.snapshot().opens, qt.Equals, 2)
+	c.Assert(factory.snapshot().closes, qt.Equals, 0)
+	c.Assert(acquire(t, m, fixture(t, "e"), "client").Release(), qt.IsNil)
+	c.Assert(factory.snapshot().closes, qt.Equals, 1)
+}
+
+// A client that joins such a load keeps it when the load is canceled.
+func TestClientKeepsALoadAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		started, finish := make(chan struct{}), make(chan struct{})
+		factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+			close(started)
+			select {
+			case <-finish:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+		m := newTestManager(t, factory, nil)
+		spec := fixture(t, "joined")
+		ahead, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		left := make(chan error, 1)
+		go func() {
+			_, err := m.AcquireAhead(ahead, spec, "ahead")
+			left <- err
+		}()
+		<-started
+		joined := make(chan error, 1)
+		go func() {
+			lease, err := m.Acquire(t.Context(), spec, "client", 0)
+			if lease != nil {
+				err = errors.Join(err, lease.Release())
+			}
+			joined <- err
+		}()
+		synctest.Wait()
+		cancel()
+		c.Assert(<-left, qt.ErrorIs, context.Canceled)
+		synctest.Wait()
+		close(finish)
+		c.Assert(<-joined, qt.IsNil)
+		c.Assert(factory.snapshot().opens, qt.Equals, 1)
+	})
+}

@@ -179,25 +179,39 @@ func copySpec(spec Spec) (Spec, error) {
 // Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
 // complete supplied key; registry discovery alone never calls this method.
 func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, false)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.RequestTimeout})
 }
 
 // AcquireInitialization gives a connection's initial attachment the same
 // budget as the keeper build it is waiting for. Ordinary requests continue to
 // use Acquire and the shorter request budget.
 func (m *Manager) AcquireInitialization(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.InitializationTimeout, false)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.InitializationTimeout})
 }
 
 // AcquireForRequest shares keeper creation but cancels newly started work
 // when all of its waiters leave. Ordinary initialize retains its independent
 // budget so a first connection can retry without discarding useful work.
 func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, true)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.RequestTimeout, cancels: true})
 }
 
-func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, timeout time.Duration, requestStartup bool) (*Lease, error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
+// AcquireAhead loads a context before a client asks for it. It fails if that
+// needs the place of another context, even of an idle one. The build ends with
+// the caller unless a client has joined it.
+func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string) (*Lease, error) {
+	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, cancels: true, spare: true})
+}
+
+// demand is what a caller of acquire may spend.
+type demand struct {
+	timeout time.Duration
+	cancels bool // A build that this caller starts ends with its last waiter.
+	spare   bool // No other context makes room.
+}
+
+func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, demand demand) (*Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, demand.timeout)
 	defer cancel()
 	permit, err := m.admit(ctx, clientID, queuedBytes)
 	if err != nil {
@@ -232,7 +246,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		}
 		if e == nil {
 			if len(m.entries)+m.closing >= m.options.MaxContexts {
-				victim := m.victimLocked()
+				var victim *entry
+				if !demand.spare {
+					victim = m.victimLocked()
+				}
 				if victim == nil {
 					m.mu.Unlock()
 					return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
@@ -249,7 +266,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
-			if requestStartup {
+			if demand.cancels {
 				startup, e.startupCancel = context.WithCancel(lifetime)
 			}
 			m.workers.Go(func() { m.initialize(startup, e) })

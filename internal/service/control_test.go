@@ -51,8 +51,13 @@ func testServiceWith(t *testing.T, base string, persister *semanticindex.Persist
 // test configuration before the service starts.
 func testServiceConfigured(t *testing.T, base string, configure func(*Config)) (*Service, *coldFactory) {
 	t.Helper()
-	c := qt.New(t)
 	factory := &coldFactory{}
+	return testServiceOf(t, base, factory, configure), factory
+}
+
+func testServiceOf(t *testing.T, base string, factory manager.Factory, configure func(*Config)) *Service {
+	t.Helper()
+	c := qt.New(t)
 	environment := append([]string{}, os.Environ()...)
 	environment = append(environment, "GOPATH="+filepath.Join(base, "go-path"), "GOMODCACHE="+filepath.Join(base, "module-cache"), "GOCACHE="+filepath.Join(base, "build-cache"))
 	config := Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
@@ -64,7 +69,7 @@ func testServiceConfigured(t *testing.T, base string, configure func(*Config)) (
 		defer cancel()
 		c.Check(s.Close(ctx), qt.IsNil)
 	})
-	return s, factory
+	return s
 }
 
 func TestControlColdRegistryAndRedaction(t *testing.T) {

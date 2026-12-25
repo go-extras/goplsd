@@ -1,7 +1,9 @@
 package reminder_test
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -350,6 +352,50 @@ func TestSearchTool(t *testing.T) {
 		})
 	}
 	c.Assert(run(c, c.TempDir(), "session", app, "Read", toolInput{"command": "grep -rn 'func NewLease' ."}, time.Now()), qt.Equals, "")
+}
+
+// The project loads while the agent still works with other tools.
+func TestModulesToLoad(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir := project(c)
+	app, other := filepath.Join(dir, "app"), filepath.Join(dir, "other")
+	third := filepath.Join(dir, "third")
+	c.Assert(os.MkdirAll(third, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(third, "go.mod"), []byte("module example.com/third\n"), 0o600), qt.IsNil)
+	for _, test := range []struct {
+		name  string
+		tool  string
+		input toolInput
+		want  []string
+	}{
+		{"look-up", "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, []string{app}},
+		{"text in Go files", "Bash", toolInput{"command": "grep -rn --include=*.go 'lease expired' ."}, []string{app}},
+		{"whole file", "Bash", toolInput{"command": "cat lease/lease.go | head -400"}, []string{app}},
+		{"pattern", "Bash", toolInput{"command": "wc -l lease/*.go"}, []string{app}},
+		{"absolute pattern", "Bash", toolInput{"command": "wc -l '" + filepath.ToSlash(other) + "/*.go'"}, []string{other}},
+		{"another directory", "Bash", toolInput{"command": "cd ../other && cat a.go"}, []string{other}},
+		{"two of three modules", "Bash", toolInput{"command": "cat a.go ../other/a.go ../third/a.go"}, []string{app, other}},
+		{"other files", "Bash", toolInput{"command": "cat README.md; ls; git status"}, nil},
+		{"unknown directory", "Bash", toolInput{"command": "cat $UNKNOWN/a.go"}, nil},
+		{"no module", "Bash", toolInput{"command": "cat ../a.go"}, nil},
+		{"search tool", "Grep", toolInput{"pattern": `func NewLease`, "path": other, "type": "go"}, []string{other}},
+		{"no search", "Read", toolInput{"command": "cat a.go"}, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			data, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "one", "cwd": app, "tool_name": test.tool, "tool_input": test.input})
+			c.Assert(err, qt.IsNil)
+			marks := c.TempDir()
+			for range 2 { // The pause between two reminders does not matter.
+				var loaded []string
+				c.Assert(reminder.Run(c.Context(), strings.NewReader(string(data)), io.Discard, reminder.Session{Project: app, Marks: marks, Now: time.Now(),
+					Load: func(_ context.Context, module string) { loaded = append(loaded, module) }}), qt.IsNil)
+				c.Assert(loaded, qt.DeepEquals, test.want)
+			}
+		})
+	}
 }
 
 // The shell of an agent is often in a worktree, and goplsd answers about the

@@ -29,17 +29,26 @@ import (
 func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
 
 func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
-	return s.attach(ctx, selection, clientID, false)
+	return s.attach(ctx, selection, clientID, attachForRequest)
 }
 
 // AttachInitialization applies the initialization budget while a new MCP
 // connection waits for its first keeper. Tool-time routing uses Attach and the
 // ordinary request budget.
 func (s *Service) AttachInitialization(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
-	return s.attach(ctx, selection, clientID, true)
+	return s.attach(ctx, selection, clientID, attachInitially)
 }
 
-func (s *Service) attach(ctx context.Context, selection bridge.Selection, clientID string, initializing bool) (bridge.Binding, error) {
+// attachPurpose selects the budget of an attachment.
+type attachPurpose int
+
+const (
+	attachForRequest attachPurpose = iota
+	attachInitially
+	attachAhead // for no client
+)
+
+func (s *Service) attach(ctx context.Context, selection bridge.Selection, clientID string, purpose attachPurpose) (bridge.Binding, error) {
 	finish, err := s.admitOperation(ctx)
 	if err != nil {
 		return nil, err
@@ -115,15 +124,18 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	// tool call. This profile has no indexed route, so initialize its
 	// embedded keeper under the connection's startup deadline.
 	nativeOnly := hybrid != nil && !spec.Indexed
-	warmCgo := initializing && s.embedded && resolved.Profile.CGO == "1" &&
+	warmCgo := purpose == attachInitially && s.embedded && resolved.Profile.CGO == "1" &&
 		(runtime.GOOS == "linux" || runtime.GOOS == "darwin")
 	if nativeOnly && !warmCgo {
 		return hybrid, nil
 	}
 	var lease *manager.Lease
-	if initializing {
+	switch purpose {
+	case attachInitially:
 		lease, err = s.manager.AcquireInitialization(ctx, spec, clientID, 0)
-	} else {
+	case attachAhead:
+		lease, err = s.manager.AcquireAhead(ctx, spec, clientID)
+	default:
 		lease, err = s.manager.Acquire(ctx, spec, clientID, 0)
 	}
 	if err != nil {
