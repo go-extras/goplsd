@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/sourceview"
+	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 // goAnswer is the answer of one Go tool on a resilient connection, with what
@@ -103,6 +105,7 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	if serving, params, answer.leave, err = c.projectOf(ctx, asked); err != nil {
 		return answer, err
 	}
+	params = serving.withPackage(params)
 	if params, answer.result, err = serving.withFiles(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
@@ -149,6 +152,66 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	return answer, nil
 }
 
+// packageTools take the directory of a package in place of a file.
+var packageTools = []string{outlineTool, usesTool, callsTool}
+
+// withPackage replaces such a directory by its import path before each name.
+// The engine takes only a file there.
+func (c *connection) withPackage(params *mcp.CallToolParamsRaw) *mcp.CallToolParamsRaw {
+	if !slices.Contains(packageTools, params.Name) || asksForOutline(params) {
+		return params
+	}
+	var named place
+	arguments := make(map[string]any)
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" {
+		return params // The engine explains wrong arguments.
+	}
+	directory := absolutePath(named.File)
+	if directory == "" {
+		c.mu.Lock()
+		root := c.target.Root
+		c.mu.Unlock()
+		if root == "" {
+			return params
+		}
+		directory = filepath.Join(root, filepath.FromSlash(named.File))
+	}
+	if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+		return params
+	}
+	importPath := workspace.ImportPath(directory)
+	if importPath == "" {
+		return params
+	}
+	inPackage := func(name string) string {
+		if name = strings.TrimSpace(name); name == "" || isPosition(name) {
+			return name
+		}
+		return importPath + "." + strings.TrimPrefix(name, path.Base(importPath)+".")
+	}
+	if len(named.Symbols) != 0 {
+		for i, name := range named.Symbols {
+			named.Symbols[i] = inPackage(name)
+		}
+		arguments["symbols"] = named.Symbols
+	}
+	if named.Symbol != "" {
+		names := strings.Split(named.Symbol, "|")
+		for i, name := range names {
+			names[i] = inPackage(name)
+		}
+		arguments["symbol"] = strings.Join(names, "|")
+	}
+	delete(arguments, "file")
+	data, err := json.Marshal(arguments)
+	if err != nil {
+		return params
+	}
+	replaced := *params
+	replaced.Arguments = data
+	return &replaced
+}
+
 // withFiles replaces a file name without its directory, such as cli.go, by the
 // path of the only file with this name. Tests and compilers print such names,
 // and the engine does not find them. The result tells what is wrong with one.
@@ -184,20 +247,20 @@ func (c *connection) withFiles(ctx context.Context, params *mcp.CallToolParamsRa
 		return name, nil, nil
 	}
 	for argument, name := range map[string]string{"file": named.File, "from_file": named.FromFile} {
-		path, wrong, err := whole(name)
+		found, wrong, err := whole(name)
 		if wrong != nil || err != nil {
 			return nil, wrong, err
 		}
-		if path != name {
-			arguments[argument] = path
+		if found != name {
+			arguments[argument] = found
 		}
 	}
 	for i, name := range named.Files {
-		path, wrong, err := whole(name)
+		found, wrong, err := whole(name)
 		if wrong != nil || err != nil {
 			return nil, wrong, err
 		}
-		named.Files[i] = path
+		named.Files[i] = found
 	}
 	if !replaced {
 		return params, nil, nil

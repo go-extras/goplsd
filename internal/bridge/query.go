@@ -54,7 +54,7 @@ const (
 
 Each query names one thing:
 - symbol: a function, method, type, field, variable or constant, such as Foo, T.Method or lib.Foo, or several, such as Foo|T.Method. It can also be a place from an error message, such as internal/cli/cli.go:133 or cli.go:120-160. By default you get its source. show selects source, references (all uses, also through interfaces), callers and callees.
-- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects source and diagnostics (compiler errors) of a file. Together with symbol, it is the file in which the symbol means that.
+- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects source and diagnostics (compiler errors) of a file. Together with symbol, it is the file or the package in which the symbol means that.
 - package: an import path, also of a dependency or the standard library. You get its API.
 - search: a part of a name, if you do not know it exactly.
 
@@ -380,6 +380,11 @@ func (q asked) clear() asked {
 	case q.File == "" && filepath.Ext(q.Symbol) == ".go":
 		next.Symbol, next.File = "", q.Symbol
 		return next
+	case q.File == "":
+		if place, name, ok := SymbolIn(q.Symbol); ok {
+			next.File, next.Symbol = place, name
+		}
+		return next
 	}
 	return q
 }
@@ -418,6 +423,18 @@ func (q asked) parts() []queryPart {
 
 func wrongQuestion(text string) []queryPart {
 	return []queryPart{{title: "not answered", failed: true, texts: []string{text}}}
+}
+
+// symbolIn is a name after a file or the directory of a package.
+var symbolIn = regexp.MustCompile(`^([^|]+):([\pL_].*)$`)
+
+// SymbolIn splits a name such as store.go:Open or internal/store:Open.
+func SymbolIn(symbol string) (place, name string, ok bool) {
+	match := symbolIn.FindStringSubmatch(symbol)
+	if match == nil || filepath.Ext(match[1]) != ".go" && !strings.ContainsAny(match[1], "/"+string(filepath.Separator)) && match[1] != "." {
+		return "", "", false
+	}
+	return match[1], match[2], true
 }
 
 func (q asked) aboutSymbol(show []string) []queryPart {

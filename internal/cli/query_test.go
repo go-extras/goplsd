@@ -37,6 +37,9 @@ func TestQueryQuestions(t *testing.T) {
 		{"internal/store/store.go", []queryQuestion{{File: in("internal/store/store.go")}}},
 		{"store.go", []queryQuestion{{File: "store.go"}}}, // The service knows where it is.
 		{"internal/store/store.go:Store.Open", []queryQuestion{{Symbol: "Store.Open", File: in("internal/store/store.go")}}},
+		{"internal/store:Store.Open|Close", []queryQuestion{{Symbol: "Store.Open|Close", File: in("internal/store")}}},
+		{"./lease:Open --refs", []queryQuestion{{Symbol: "Open", File: in("lease"), Show: refs}}},
+		{"other/store:Open", []queryQuestion{{Symbol: "Open", File: "other/store"}}},
 		{"store.go:Open|Close", []queryQuestion{{Symbol: "Open|Close", File: "store.go"}}},
 		{"internal/store/store.go:120", []queryQuestion{{Symbol: in("internal/store/store.go") + ":120"}}},
 		{"store.go:120-160", []queryQuestion{{Symbol: "store.go:120-160"}}},

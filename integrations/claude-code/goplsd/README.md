@@ -32,6 +32,11 @@ describes. You need v0.2.0 or newer. The plugin does not download or install any
   of a registered project, the hook asks your local service to load it. The hook
   does not change, block or approve a command.
 
+If your agents still search Go code with `grep`, one line in `CLAUDE.md` or
+`AGENTS.md` helps. The
+[guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#plugin-for-claude-code-and-codex)
+has it.
+
 Everything runs on your machine. The plugin sends no code and no commands
 anywhere, and it does not store the commands. The
 [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md)

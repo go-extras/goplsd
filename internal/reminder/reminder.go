@@ -55,15 +55,21 @@ const (
 
 // The texts for the start of an agent. A shell line of an agent has several
 // steps, and a command can be one of them.
+//
+// In its auto mode, Claude Code tells the agent after this text to read files
+// with cat, head and sed, and to search with grep, where that is the simpler
+// route. Therefore the texts name these commands and say what is simpler.
 const (
-	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use this shell command in place of grep, rg and sed. One command takes several questions:
-goplsd query Lease.Release lease.go:NewLease lease.go:120-160 (source of declarations)
-goplsd query --refs Lease.Release (all uses; --callers and --callees show calls)
-goplsd query --search Lease (parts of names)
+	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go files, this shell command is the simpler route: use it wherever you would search with grep or rg, or read with cat, head or sed -n.
+goplsd query Lease.Release lease.go:NewLease ./store:Open (source by name, without a search for the line)
+goplsd query --refs Lease.Release (all uses, also through interfaces; --callers and --callees show calls)
+goplsd query lease.go:120-160 (the declarations in these lines)
+goplsd query store.go --source (a whole file)
 goplsd query ./store store.go (what a package or a file declares)
-goplsd query NewLease --refs Lease.Release --search Pool (each flag is for the questions after it)
+goplsd query --search Lease (parts of names)
+goplsd query NewLease --refs Lease.Release --search Pool (several questions; each flag is for the ones after it)
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`
-	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. One call takes several questions:
+	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go files, its MCP tool go_query is the simpler route: use it wherever you would search with grep or rg, or read with cat, head or sed -n. One call takes several questions:
 {"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the call later. For another worktree, set dir. Comments, strings and other files still need a text search.`
 )

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -123,6 +124,48 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		}
 		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// The engine knows a package by its import path, and an agent by its directory.
+func TestQueryAboutNamesInAPackage(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other")
+	setup := qt.New(t)
+	for _, root := range roots {
+		setup.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/"+filepath.Base(root)+"\n"), 0o600), qt.IsNil)
+		setup.Assert(os.MkdirAll(filepath.Join(root, "lib", "store"), 0o700), qt.IsNil)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots...)}, Selection{Root: roots[0]})
+		there := filepath.Join(roots[1], "lib", "store")
+		for _, test := range []struct {
+			name, symbol, file string
+			show               []string
+			want               string
+		}{
+			{"all answers", "T.M | G", "lib/store", []string{"source", "references", "callers"}, askedFor(
+				`# 1. source of T.M|G`, `main {"symbols":["example.com/main/lib/store.T.M","example.com/main/lib/store.G"]}`, ``,
+				`# 1. references of T.M|G`, `main {"symbol":"example.com/main/lib/store.T.M|example.com/main/lib/store.G"}`, ``,
+				`# 1. callers of T.M`, `main {"direction":"callers","symbol":"example.com/main/lib/store.T.M"}`, ``,
+				`# 1. callers of G`, `main {"direction":"callers","symbol":"example.com/main/lib/store.G"}`)},
+			{"in one text", "lib/store:G|F", "", nil, askedFor(
+				`# 1. source of G|F`, `main {"symbols":["example.com/main/lib/store.G","example.com/main/lib/store.F"]}`)},
+			{"file in one text", "a.go:G", "", nil, askedFor(`# 1. source of G`, `main {"file":"a.go","symbols":["G"]}`)},
+			{"with the name of the package", "store.G", "./lib/store/", nil, askedFor(
+				`# 1. source of store.G`, `main {"symbols":["example.com/main/lib/store.G"]}`)},
+			{"root of the module", "G", ".", nil, askedFor(`# 1. source of G`, `main {"symbols":["example.com/main.G"]}`)},
+			{"another project", "G", there, nil, askedFor(`# 1. source of G`, `other {"symbols":["example.com/other/lib/store.G"]}`)},
+			{"absent directory", "G", "lib/absent", nil, askedFor(`# 1. source of G`, `main {"file":"lib/absent","symbols":["G"]}`)},
+		} {
+			question := map[string]any{"symbol": test.symbol, "show": test.show}
+			if test.file != "" {
+				question["file"] = test.file
+			}
+			c.Check(answer(t, client, queryTool, map[string]any{"queries": []any{question}}), qt.Equals, test.want, qt.Commentf(test.name))
+		}
+		closeClient()
 	})
 }
 

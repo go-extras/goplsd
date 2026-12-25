@@ -5,14 +5,20 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/go-extras/goplsd/internal/project"
 )
 
-// maxModuleWalk bounds the directories that a search for modules reads.
-const maxModuleWalk = 20_000
+const (
+	// maxModuleWalk bounds the directories that a search for modules reads.
+	maxModuleWalk = 20_000
+	maxGoMod      = 1 << 20
+)
 
 // CheckoutOf returns the root of the innermost checkout around a canonical
 // path, or "" if there is none. A checkout that contains the home directory,
@@ -42,10 +48,11 @@ func homeDirectory() string {
 	return home
 }
 
-// ModuleOf returns the innermost directory around a path, up to the root of its
-// checkout, that has a go.mod or a go.work file, or "" if there is none.
-func ModuleOf(path string) string {
-	for dir := path; ; dir = filepath.Dir(dir) {
+// ModuleOf returns the innermost directory around a file or directory, up to
+// the root of its checkout, that has a go.mod or a go.work file, or "" if there
+// is none.
+func ModuleOf(name string) string {
+	for dir := name; ; dir = filepath.Dir(dir) {
 		for _, marker := range []string{"go.mod", "go.work", ".git"} {
 			if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
 				if marker == ".git" {
@@ -53,6 +60,42 @@ func ModuleOf(path string) string {
 				}
 				return dir
 			}
+		}
+		if dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
+}
+
+// ModulePath returns the module path that the go.mod file of a directory
+// declares, or "" if there is none.
+func ModulePath(directory string) string {
+	name := filepath.Join(directory, "go.mod")
+	// Reading something else than a file, such as a pipe, could block.
+	if info, err := os.Stat(name); err != nil || !info.Mode().IsRegular() || info.Size() > maxGoMod {
+		return ""
+	}
+	data, err := os.ReadFile(name) // #nosec G304 -- Only the module path is used.
+	if err != nil {
+		return ""
+	}
+	return modfile.ModulePath(data)
+}
+
+// ImportPath returns the path that imports the package of a directory, or "" if
+// the directory belongs to no module.
+func ImportPath(directory string) string {
+	for dir := directory; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, "go.mod")); err == nil {
+			module := ModulePath(dir)
+			below, err := filepath.Rel(dir, directory)
+			if err != nil || module == "" {
+				return ""
+			}
+			if below = filepath.ToSlash(below); module == "std" && below != "." {
+				return below
+			}
+			return path.Join(module, below)
 		}
 		if dir == filepath.Dir(dir) {
 			return ""
