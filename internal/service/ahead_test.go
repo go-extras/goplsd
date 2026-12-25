@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,11 +52,16 @@ func aheadFiles(t *testing.T) func(string) string {
 		"unknown/a.go":   "package unknown\n",
 		"text/notes.txt": "text",
 	})
-	gitRun(t, t.Context(), in("app"), "init", "-q")
-	gitRun(t, t.Context(), in("app"), "add", ".")
-	gitRun(t, t.Context(), in("app"), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
-	gitRun(t, t.Context(), in("app"), "worktree", "add", "-q", "--detach", in("app-fix"))
+	commitWithWorktree(t, in("app"), in("app-fix"))
 	return in
+}
+
+func commitWithWorktree(t *testing.T, root, worktree string) {
+	t.Helper()
+	gitRun(t, t.Context(), root, "init", "-q")
+	gitRun(t, t.Context(), root, "add", ".")
+	gitRun(t, t.Context(), root, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
+	gitRun(t, t.Context(), root, "worktree", "add", "-q", "--detach", worktree)
 }
 
 func addProjects(t *testing.T, s *Service, roots ...string) {
@@ -80,6 +87,7 @@ func TestLoadAheadOfTheFirstQuestion(t *testing.T) {
 	c.Assert(s.LoadAhead(ctx, in("text")), qt.IsNil)
 	c.Assert(s.LoadAhead(ctx, in("absent")), qt.IsNil)
 	c.Assert(s.LoadAhead(ctx, "app"), qt.IsNil)
+	c.Assert(s.LoadAhead(ctx, in("app/pkg")), qt.IsNil) // A part of a module has no turn of its own.
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 	projects, err := s.registry.List(ctx)
 	c.Assert(err, qt.IsNil)
@@ -117,20 +125,91 @@ func TestLoadsAheadLeaveRoom(t *testing.T) {
 	c.Assert(s.LoadAhead(t.Context(), in("other")), qt.IsNil)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(1))
 
-	// A shutdown does not wait for a load that no client needs.
+	// An upgrade does not wait for a load that no client needs, and none begins
+	// before the end of the upgrade.
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	resume, err := s.pauseAdmission(ctx)
 	c.Assert(err, qt.IsNil)
-	c.Assert(<-factory.stopped, qt.ErrorIs, context.Canceled)
 	c.Assert(<-loaded, qt.IsNotNil)
+	c.Assert(s.LoadAhead(t.Context(), in("other")), qt.IsNil)
 	resume()
+	c.Assert(factory.opens.Load(), qt.Equals, int32(1))
 
-	// It was not a refusal for the time after that.
 	go func() { loaded <- s.LoadAhead(t.Context(), in("other")) }()
 	<-factory.started
-	s.ahead.cancel()
+	s.ahead.pause()
 	c.Assert(<-loaded, qt.IsNotNil)
+}
+
+func TestLoadsAheadLimit(t *testing.T) {
+	c := qt.New(t)
+	for builds, want := range []int{0, 0, 1, 1, 1, 1, 2, 2, 2, 3} {
+		c.Assert(loadsAheadLimit(builds), qt.Equals, want, qt.Commentf("%d builds", builds))
+	}
+}
+
+// A changed go.mod file gives the project a new context. The clients of the old
+// one keep it until they ask again.
+func TestLoadAheadKeepsAnOlderContext(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	in := aheadFiles(t)
+	s, factory := testService(t)
+	addProjects(t, s, in("app"))
+	old, err := s.resolve(t.Context(), bridge.Selection{Root: in("app")})
+	c.Assert(err, qt.IsNil)
+	release, err := s.holdResolution(*old)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(in("app/go.mod"), []byte("module example.com/changed\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	c.Assert(s.LoadAhead(t.Context(), in("app")), qt.IsNil)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+	c.Assert(s.contexts[old.ID].Pins, qt.Equals, 1)
+
+	release()
+	clear(s.ahead.asked)
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
+	_, known := s.contexts[old.ID]
+	c.Assert(known, qt.IsFalse)
+
+	// A failed context has no clients.
+	c.Assert(os.WriteFile(in("app/go.mod"), []byte("module example.com/again\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	clear(s.ahead.asked)
+	opens := factory.opens.Load()
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
+	c.Assert(factory.opens.Load() > opens, qt.IsTrue)
+}
+
+// A registered repository can have a module that nobody has registered. A
+// question of a client adds it, but a search in its files does not.
+func TestLoadAheadAddsNoNewProject(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	in := enrollFiles(t, map[string]string{
+		"all/known/go.mod": "module example.com/known\n\ngo 1.26.11\n",
+		"all/other/go.mod": "module example.com/other\n\ngo 1.26.11\n",
+	})
+	commitWithWorktree(t, in("all"), in("fix"))
+	s, factory := testService(t)
+	config := project.Config{Root: in("all/known"), Discovery: "none"}
+	c.Assert(s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+	roots := func() (roots []string) {
+		projects, err := s.registry.List(t.Context())
+		c.Assert(err, qt.IsNil)
+		for _, p := range projects {
+			roots = append(roots, p.Root)
+		}
+		slices.Sort(roots)
+		return roots
+	}
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("fix/other"))), qt.Equals, contract.CodeUnknownContext)
+	c.Assert(roots(), qt.DeepEquals, []string{in("all/known")})
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("fix/known"))), qt.Equals, contract.CodeBackendFailure)
+	c.Assert(roots(), qt.DeepEquals, []string{in("all/known"), in("fix/known")})
+	_, err := s.Choices(t.Context(), in("fix/other"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(roots(), qt.DeepEquals, []string{in("all/known"), in("fix/known"), in("fix/other")})
 }
 
 func TestLoadAheadPause(t *testing.T) {
@@ -196,10 +275,10 @@ func TestLoadRequestDoesNotWait(t *testing.T) {
 	_, err = reader.ReadByte()
 	c.Assert(err, qt.ErrorIs, io.EOF)
 
-	// The load goes on without the connection, but not without the service.
+	// The load goes on without the connection, but does not hold up the end of
+	// the service.
 	<-factory.started
 	cancel()
-	c.Assert(<-factory.stopped, qt.ErrorIs, context.Canceled)
 	select {
 	case err := <-served:
 		c.Assert(err, qt.IsNil)

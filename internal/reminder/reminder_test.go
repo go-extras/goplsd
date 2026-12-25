@@ -152,6 +152,8 @@ func TestShellCommands(t *testing.T) {
 		{"tests of a file", `grep -n '^func Test' lease/lease_test.go | head`, ask + `{"file":` + quoted("app/lease/lease_test.go") + `}]}`},
 		{"tests and benchmarks of a file", `grep -n 'func Test\|func Benchmark' lease/lease_test.go`, ask + `{"file":` + quoted("app/lease/lease_test.go") + `}]}`},
 		{"tests of all files", `grep -rn '^func Test' lease`, ""},
+		{"function Example", `grep -rnF 'func Example(' --include='*.go' lease`, ask + `{"symbol":"Example"}]}`},
+		{"function Example as a word", `grep -rn 'func Example\b' lease`, ask + `{"symbol":"Example"}]}`},
 		{"one test", `grep -rn '^func TestLease' lease`, ask + `{"symbol":"TestLease"}]}`},
 		{"declarations and a use", `grep -n '^func \|NewLease(' lease/lease.go`, ""},
 		{"declarations of all files", `grep -rn '^func ' --include='*.go' .`, ""},
@@ -375,6 +377,15 @@ func TestModulesToLoad(t *testing.T) {
 	}{
 		{"look-up", "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, []string{app}},
 		{"text in Go files", "Bash", toolInput{"command": "grep -rn --include=*.go 'lease expired' ."}, []string{app}},
+		{"text in Go files elsewhere", "Bash", toolInput{"command": "grep -rn --include=*.go 'lease expired' ../other"}, []string{other}},
+		{"text in files of a type", "Bash", toolInput{"command": "rg -t go 'lease expired' ../other ../third"}, []string{other, third}},
+		{"files of a type", "Bash", toolInput{"command": "rg --files -g '*.go' ../other"}, []string{other}},
+		{"text in one Go file", "Bash", toolInput{"command": "grep -n 'lease expired' ../other/a.go"}, []string{other}},
+		{"text in the directory of git", "Bash", toolInput{"command": "git -C ../other grep -n 'lease expired' -- a.go"}, []string{other}},
+		{"file in the directory of git", "Bash", toolInput{"command": "git -C ../other log -3 -- a.go"}, []string{other}},
+		{"text in all files", "Bash", toolInput{"command": "grep -rn 'lease expired' ../other"}, nil},
+		{"no Go files", "Bash", toolInput{"command": "rg -g '!*.go' 'lease expired' ../other"}, nil},
+		{"filter of an output", "Bash", toolInput{"command": "ls | grep --include=*.go lease"}, nil},
 		{"whole file", "Bash", toolInput{"command": "cat lease/lease.go | head -400"}, []string{app}},
 		{"pattern", "Bash", toolInput{"command": "wc -l lease/*.go"}, []string{app}},
 		{"absolute pattern", "Bash", toolInput{"command": "wc -l '" + filepath.ToSlash(other) + "/*.go'"}, []string{other}},
@@ -384,6 +395,8 @@ func TestModulesToLoad(t *testing.T) {
 		{"unknown directory", "Bash", toolInput{"command": "cat $UNKNOWN/a.go"}, nil},
 		{"no module", "Bash", toolInput{"command": "cat ../a.go"}, nil},
 		{"search tool", "Grep", toolInput{"pattern": `func NewLease`, "path": other, "type": "go"}, []string{other}},
+		{"text with the search tool", "Grep", toolInput{"pattern": "lease expired", "path": other, "glob": "*.go"}, []string{other}},
+		{"text in all files with the search tool", "Grep", toolInput{"pattern": "lease expired", "path": other}, nil},
 		{"no search", "Read", toolInput{"command": "cat a.go"}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {

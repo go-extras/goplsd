@@ -261,7 +261,7 @@ func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
 	projects, err := s.registry.List(ctx)
 	c.Assert(err, qt.IsNil)
 	add(s, project.Config{Root: in("app-fix/go"), Profiles: map[string]project.Profile{"default": {Tags: []string{"other"}}}})
-	added, err := s.addWorktree(ctx, projects, in("app-fix/go"))
+	added, err := s.addWorktree(ctx, projects, in("app-fix/go"), true)
 	c.Assert(err, qt.IsNil)
 	c.Assert(added, qt.IsTrue)
 	c.Assert(registered(s)[in("app-fix/go")].Profiles["default"].Tags, qt.DeepEquals, []string{"other"})
@@ -273,7 +273,7 @@ func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	_, err = s.registry.Update(ctx, projects[0].ID, projects[0].Revision, project.Config{Root: in("app/go"), Discovery: "none", DirectoryFilters: []string{"-pkg"}})
 	c.Assert(err, qt.IsNil)
-	_, err = s.addWorktree(ctx, projects, in("app-fix/go"))
+	_, err = s.addWorktree(ctx, projects, in("app-fix/go"), true)
 	c.Assert(failureData(err).Code, qt.Equals, contract.CodeStaleGeneration)
 	c.Assert(registered(s), qt.HasLen, 1)
 	c.Assert(rootOf(s, in("app-fix/go")), qt.Equals, in("app-fix/go"))
@@ -332,7 +332,7 @@ func TestChoicesAddAWorktreeBesideAProject(t *testing.T) {
 
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
-	_, err = s.addWorktree(ended, projects, in("app-fix/go"))
+	_, err = s.addWorktree(ended, projects, in("app-fix/go"), true)
 	c.Assert(failureData(err).Code, qt.Equals, contract.CodeCancelled)
 }
 

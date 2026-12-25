@@ -1,6 +1,7 @@
 package sourceview_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -145,6 +146,27 @@ main.main: calls in 5 lines of cmd/main.go:11.
 	}
 }
 
+// The engine shows two levels by default.
+func TestMissingLevelsOfCalls(t *testing.T) {
+	c := qt.New(t)
+	view, _ := usesView(t)
+	const others = "symbols of dependencies and the standard library"
+	for _, test := range []struct {
+		arguments map[string]any
+		want      string
+	}{
+		{map[string]any{"symbol": "Store.Close"}, others + ", and the callers of the callers"},
+		{map[string]any{"symbol": "Store.Close", "direction": "callees", "depth": 3}, others + ", and the calls of the called functions"},
+		{map[string]any{"symbol": "Store.Close", "depth": 1}, others},
+	} {
+		arguments, err := json.Marshal(test.arguments)
+		c.Assert(err, qt.IsNil)
+		answer, err := view.Call(t.Context(), "go_call_hierarchy", arguments)
+		c.Assert(err, qt.IsNil)
+		c.Assert(answer.CanMiss, qt.Equals, test.want)
+	}
+}
+
 // The text of a common name must not fill the answer.
 func TestManyReferences(t *testing.T) {
 	c := qt.New(t)
@@ -162,4 +184,13 @@ func TestManyReferences(t *testing.T) {
 	c.Assert(text, qt.Contains, "\na/b23.go: 4, 5, 6, ")
 	c.Assert(text, qt.Contains, "\na/b24.go: 20 lines\n")
 	c.Assert(len(text) < 8<<10, qt.IsTrue)
+
+	for i := range 250 {
+		files[fmt.Sprintf("a/c%03d.go", i)] = files["a/b00.go"]
+	}
+	view, _ = newView(t, files)
+	text, err = ask(t, view, "go_symbol_references", map[string]any{"symbol": "F"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "F: 5602 lines in 281 Go files, with the declaration.\n")
+	c.Assert(strings.HasSuffix(text, "\na/c193.go: 20 lines\n... and 56 Go files\n"), qt.IsTrue, qt.Commentf(text[len(text)-200:]))
 }

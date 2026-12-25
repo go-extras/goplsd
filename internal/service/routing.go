@@ -113,6 +113,9 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 			}
 		}()
 	}
+	if purpose == attachAhead && s.replacesContext(*resolved) {
+		return nil, nil // Its clients have not asked for the new one.
+	}
 	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
 		return nil, err
 	}
@@ -171,13 +174,7 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		return err
 	}
 	s.mu.Lock()
-	var ids []string
-	for id, record := range s.contexts {
-		old := record.Context
-		if id != resolved.ID && old.ProjectID == resolved.ProjectID && old.Root == resolved.Root && old.Profile.Name == resolved.Profile.Name {
-			ids = append(ids, id)
-		}
-	}
+	ids := s.supersededLocked(resolved)
 	s.mu.Unlock()
 	if beforeClose != nil {
 		beforeClose(ids)
@@ -191,6 +188,30 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// supersededLocked returns the other contexts of the same project, root and
+// profile. They are from an older configuration.
+func (s *Service) supersededLocked(resolved workspace.Context) (ids []string) {
+	for id, record := range s.contexts {
+		old := record.Context
+		if id != resolved.ID && old.ProjectID == resolved.ProjectID && old.Root == resolved.Root && old.Profile.Name == resolved.Profile.Name {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// replacesContext reports whether an attach would close a context that can have
+// clients.
+func (s *Service) replacesContext(resolved workspace.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	superseded := s.supersededLocked(resolved)
+	return slices.ContainsFunc(superseded, func(id string) bool { return s.contexts[id].Pins > 0 }) ||
+		slices.ContainsFunc(s.manager.Status().Contexts, func(status manager.ContextStatus) bool {
+			return status.State != "failed" && slices.Contains(superseded, status.ContextID)
+		})
 }
 
 func resolutionScope(projectID, root, profile string) string {

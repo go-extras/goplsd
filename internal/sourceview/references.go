@@ -22,6 +22,7 @@ import (
 const (
 	maxUseLines   = 100 // with their text
 	maxUseNumbers = 400 // of more lines
+	maxUseFiles   = 200 // of still more lines, only with their number
 	maxLineLength = 160
 )
 
@@ -38,8 +39,8 @@ type using struct {
 	*sourceFile
 	importPath string
 	imports    imports
-	declared   []symbol
-	uses       map[string][]use // for the last part of each name
+	declared   map[token.Pos]bool // the names in declarations
+	uses       map[string][]use   // for the last part of each name
 }
 
 // references lists the uses of symbols by their names.
@@ -118,7 +119,15 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 	if len(absent) != 0 {
 		fmt.Fprintf(&text, notInSources+"%s.\n", strings.Join(absent, ", "))
 	}
-	return Answer{Text: text.String(), CanMiss: tree.canMiss("symbols of dependencies and the standard library")}, nil
+	missing := "symbols of dependencies and the standard library"
+	switch {
+	case show == showReferences || params.Depth == 1:
+	case show == showCallees:
+		missing += ", and the calls of the called functions"
+	default:
+		missing += ", and the callers of the callers"
+	}
+	return Answer{Text: text.String(), CanMiss: tree.canMiss(missing)}, nil
 }
 
 // usesOf returns the files that have the names, tests last, and what the
@@ -143,7 +152,10 @@ func (v *View) usesOf(ctx context.Context, tree *sources, meanings map[string][]
 		if parsed == nil {
 			return
 		}
-		next := &using{sourceFile: parsed, importPath: importPath, imports: importsOf(parsed), declared: symbols(parsed.syntax), uses: usesIn(parsed.syntax, wanted)}
+		next := &using{sourceFile: parsed, importPath: importPath, imports: importsOf(parsed), declared: make(map[token.Pos]bool), uses: usesIn(parsed.syntax, wanted)}
+		for _, s := range symbols(parsed.syntax) {
+			next.declared[s.at] = true
+		}
 		places := parsed.places(importPath, meanings)
 		mu.Lock()
 		defer mu.Unlock()
@@ -190,7 +202,7 @@ func usesIn(file *ast.File, wanted map[string]bool) map[string][]use {
 
 // means reports whether a use can mean a declaration.
 func (f *using) means(u use, p place) bool {
-	if declared := slices.IndexFunc(f.declared, func(s symbol) bool { return s.at == u.at }); declared >= 0 {
+	if f.declared[u.at] {
 		return f.path == p.path && u.at == p.at
 	}
 	imported := ""
@@ -229,24 +241,24 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 	type group struct {
 		*using
 		lines []int
-		where map[int]string
+		first map[int]token.Pos // the first use in each line
 	}
 	var groups []group
 	total := 0
 	for _, file := range files {
-		next := group{using: file, where: make(map[int]string)}
+		next := group{using: file, first: make(map[int]token.Pos)}
 		for _, u := range file.uses[lastName(name)] {
 			declares := u.at == p.at && file.path == p.path
 			if !file.means(u, p) || declares && show == showCallers {
 				continue
 			}
 			line := file.line(u.at)
-			if _, known := next.where[line]; !known {
+			if _, known := next.first[line]; !known {
 				next.lines = append(next.lines, line)
-				next.where[line] = file.function(u.at)
+				next.first[line] = u.at
 			}
 			if declares {
-				next.where[line] = "declaration"
+				next.first[line] = u.at
 			}
 		}
 		if len(next.lines) != 0 {
@@ -264,15 +276,18 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 		with = ""
 	}
 	fmt.Fprintf(text, "%s: %s in %s%s.\n", name, countLines(total), countFiles(len(groups)), with)
-	left, numbers := maxUseLines/names, maxUseNumbers/names
-	for _, next := range groups {
+	left, numbers, summaries := maxUseLines/names, maxUseNumbers/names, maxUseFiles/names
+	for i, next := range groups {
 		file := v.short(next.path)
 		if len(next.lines) <= left {
 			left -= len(next.lines)
 			text.WriteString(file + "\n")
 			lines := bytes.Split(next.content, []byte("\n"))
 			for _, line := range next.lines {
-				where := next.where[line]
+				where := next.function(next.first[line])
+				if next.path == p.path && next.first[line] == p.at {
+					where = "declaration"
+				}
 				if where != "" {
 					where = " " + where
 				}
@@ -283,6 +298,11 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 		left = 0
 		if len(next.lines) > numbers {
 			numbers = 0
+			if summaries == 0 {
+				fmt.Fprintf(text, "... and %s\n", countFiles(len(groups)-i))
+				break
+			}
+			summaries--
 			fmt.Fprintf(text, "%s: %s\n", file, countLines(len(next.lines)))
 			continue
 		}

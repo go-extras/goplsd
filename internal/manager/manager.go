@@ -197,10 +197,11 @@ func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID 
 }
 
 // AcquireAhead loads a context before a client asks for it. It fails if that
-// needs the place of another context, even of an idle one. The build ends with
-// the caller unless a client has joined it.
+// needs the place of another context, even of an idle one. Like after
+// AcquireInitialization, the build goes on without the caller, because a client
+// can already wait for it.
 func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, cancels: true, spare: true})
+	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, spare: true})
 }
 
 // demand is what a caller of acquire may spend.

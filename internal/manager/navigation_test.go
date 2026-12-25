@@ -268,8 +268,9 @@ func TestAcquireAheadLeavesOthersAlone(t *testing.T) {
 	c.Assert(factory.snapshot().closes, qt.Equals, 1)
 }
 
-// A client that joins such a load keeps it when the load is canceled.
-func TestClientKeepsALoadAhead(t *testing.T) {
+// A client can already wait for the load when its caller leaves, at a place that
+// the manager does not see.
+func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		started, finish := make(chan struct{}), make(chan struct{})
@@ -283,7 +284,7 @@ func TestClientKeepsALoadAhead(t *testing.T) {
 			}
 		}}
 		m := newTestManager(t, factory, nil)
-		spec := fixture(t, "joined")
+		spec := fixture(t, "ahead")
 		ahead, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		left := make(chan error, 1)
@@ -292,20 +293,11 @@ func TestClientKeepsALoadAhead(t *testing.T) {
 			left <- err
 		}()
 		<-started
-		joined := make(chan error, 1)
-		go func() {
-			lease, err := m.Acquire(t.Context(), spec, "client", 0)
-			if lease != nil {
-				err = errors.Join(err, lease.Release())
-			}
-			joined <- err
-		}()
-		synctest.Wait()
 		cancel()
 		c.Assert(<-left, qt.ErrorIs, context.Canceled)
 		synctest.Wait()
 		close(finish)
-		c.Assert(<-joined, qt.IsNil)
+		c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
 		c.Assert(factory.snapshot().opens, qt.Equals, 1)
 	})
 }

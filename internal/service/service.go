@@ -210,8 +210,13 @@ func (s *Service) pauseAdmission(ctx context.Context) (func(), error) {
 	done := s.operationsDone
 	idle := s.operations == 0
 	s.mu.Unlock()
-	s.ahead.cancel() // No client waits for these.
-	resume := func() { s.mu.Lock(); s.upgrading = false; s.mu.Unlock() }
+	s.ahead.pause() // No client waits for these.
+	resume := func() {
+		s.mu.Lock()
+		s.upgrading = false
+		s.mu.Unlock()
+		s.ahead.resume()
+	}
 	if idle {
 		return resume, nil
 	}

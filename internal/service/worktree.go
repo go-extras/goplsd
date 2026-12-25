@@ -23,7 +23,10 @@ import (
 // registrations cover only one checkout, but agents create worktrees beside it
 // all the time. The path can come from a tool call, so the directory itself
 // cannot claim that it belongs to the repository.
-func (s *Service) addWorktree(ctx context.Context, projects []project.Project, directory string) (added bool, err error) {
+//
+// The checkout can also have a module without a registration in the other ones.
+// It becomes a new project only with newProjects.
+func (s *Service) addWorktree(ctx context.Context, projects []project.Project, directory string, newProjects bool) (added bool, err error) {
 	checkout := workspace.CheckoutOf(directory)
 	if checkout == "" {
 		return false, nil // The projects need no Git process.
@@ -44,6 +47,8 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 		if err != nil || current.Revision != original.project.Revision {
 			return false, failure(contract.CodeStaleGeneration, err)
 		}
+	case !newProjects:
+		return false, nil
 	default:
 		// No registration is for this directory, so its module is a new project.
 		if config.Root = workspace.ModuleOf(directory); config.Root == "" || !workspace.Contains(checkout, config.Root) {

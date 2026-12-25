@@ -149,6 +149,7 @@ type callArguments struct {
 	From         string   `json:"from"`
 	FromFile     string   `json:"from_file"`
 	IncludeTests bool     `json:"include_tests"`
+	Depth        int      `json:"depth"`
 }
 
 // resolve makes the paths absolute. Relative ones belong to the root of the

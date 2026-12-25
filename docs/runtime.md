@@ -781,13 +781,15 @@ agent before that. If one names or searches Go files, the hook sends the module
 to the service and does not wait. The service then loads the project without a
 client. This is only a guess, so it has limits:
 
-- It loads only registered projects and their worktrees.
-- It never closes another project to make room, and leaves most of the
-  simultaneous loads (`--max-initializing`) to clients.
-- It loads each module at most once a minute. This also keeps a project open while
-  the agent works there without goplsd. Later the project closes after the usual
-  `--idle-ttl`.
-- A stop or an upgrade of the service cancels the load.
+- It loads only registered projects and their worktrees. Another module of a
+  registered repository has to wait for a call.
+- It never closes another project to make room, also not the same project with an
+  older configuration.
+- It uses at most a third of the simultaneous loads (`--max-initializing`), or
+  one of two or three. With a limit of one there is no such load.
+- It loads each module at most once a minute. With an `--idle-ttl` of more than a
+  minute, this also keeps a project open while the agent works there without
+  goplsd.
 
 ### Work with a project that has missing dependencies
 

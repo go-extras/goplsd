@@ -34,13 +34,19 @@ type choiceTarget struct {
 // only those of the project that contains it, and also its profiles that fail,
 // so the caller does not take another build for the one that it wants.
 func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, error) {
+	return s.choices(ctx, path, true)
+}
+
+// choices adds a new project for a module of a registered repository only with
+// newProjects. It always adds the worktree of a registered project.
+func (s *Service) choices(ctx context.Context, path string, newProjects bool) ([]bridge.Choice, error) {
 	projects, err := s.registry.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var targets []choiceTarget
 	if path != "" {
-		targets, err = s.targetsAt(ctx, projects, path)
+		targets, err = s.targetsAt(ctx, projects, path, newProjects)
 	} else {
 		targets, err = s.allTargets(ctx, projects)
 	}
@@ -159,7 +165,7 @@ func isDirectory(path string) bool {
 
 // targetsAt finds the project with a file or directory. It adds the worktree of
 // a registered project if that is missing.
-func (s *Service) targetsAt(ctx context.Context, projects []project.Project, path string) ([]choiceTarget, error) {
+func (s *Service) targetsAt(ctx context.Context, projects []project.Project, path string, newProjects bool) ([]choiceTarget, error) {
 	if strings.HasPrefix(path, "file://") {
 		var err error
 		if path, err = watch.URIPath(path); err != nil {
@@ -177,7 +183,7 @@ func (s *Service) targetsAt(ctx context.Context, projects []project.Project, pat
 	if codeOf(unknown) != contract.CodeUnknownContext {
 		return targets, unknown
 	}
-	added, err := s.addWorktree(ctx, projects, directory)
+	added, err := s.addWorktree(ctx, projects, directory, newProjects)
 	if err != nil {
 		return nil, err
 	}

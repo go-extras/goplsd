@@ -217,7 +217,11 @@ func (c call) search(ctx context.Context, environment func(string) (string, bool
 		commands := parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment})
 		lookups, places = find(ctx, commands), goPlaces(commands)
 	case "Grep":
-		lookups = grepTool(c)
+		arguments := c.searchArguments()
+		if l, ok := grepLookup("rg", arguments, c.Dir); ok {
+			lookups = []lookup{l}
+		}
+		places = parseSearch("rg", arguments).goPlaces(c.Dir)
 	}
 	for _, l := range lookups {
 		places = append(places, cmp.Or(l.file, l.place, l.dir))
@@ -242,9 +246,9 @@ func remind(lookups []lookup, started string) string {
 	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
 }
 
-// grepTool handles the search tool of Claude Code. It uses ripgrep.
-func grepTool(c call) []lookup {
-	var arguments []word
+// searchArguments returns the arguments of ripgrep for a call of the search tool
+// of Claude Code.
+func (c call) searchArguments() (arguments []word) {
 	if c.Input.Glob != "" {
 		arguments = append(arguments, word{text: "--glob"}, word{text: c.Input.Glob})
 	}
@@ -255,10 +259,7 @@ func grepTool(c call) []lookup {
 	if c.Input.Path != "" {
 		arguments = append(arguments, word{text: "--"}, word{text: c.Input.Path})
 	}
-	if l, ok := grepLookup("rg", arguments, c.Dir); ok {
-		return []lookup{l}
-	}
-	return nil
+	return arguments
 }
 
 // question is one part of a call of go_query.
