@@ -191,15 +191,19 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 func (s *snapshotObservationState) walkAgain(ctx context.Context, reuse snapshotReuse) (bool, error) {
 	started := time.Now()
 	snapshot, err := scan(ctx, s.options, s.previous, nil, reuse)
-	if err != nil || snapshot.Revision != s.previous.Revision {
+	if err != nil {
 		s.options.checkoutCursors.clear()
 		return false, err
 	}
-	s.journal.platform.walkedSince(started)
-	s.previous = snapshot
 	if s.onScan != nil {
 		s.onScan(snapshot)
 	}
+	if snapshot.Revision != s.previous.Revision {
+		s.options.checkoutCursors.clear()
+		return false, nil
+	}
+	s.journal.platform.walkedSince(started)
+	s.previous = snapshot
 	return true, nil
 }
 

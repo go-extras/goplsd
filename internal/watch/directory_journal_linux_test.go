@@ -169,7 +169,8 @@ func TestWalksFindWhatDirectoryWatchesMiss(t *testing.T) {
 			for range 3 {
 				c.Assert(o.check().Revision, qt.Equals, expected.Revision)
 			}
-			c.Assert(o.walks, qt.Equals, 2)
+			// The comparison found the write, and the new journal needs a scan.
+			c.Assert(o.walks, qt.Equals, 3)
 		})
 	}
 }

@@ -99,7 +99,12 @@ func (s *Service) isDependency(module string) bool {
 		}
 	}
 	declares := func(directory, path string) bool {
-		data, err := os.ReadFile(filepath.Join(directory, "go.mod")) // #nosec G304 -- Only the module path is used.
+		name := filepath.Join(directory, "go.mod")
+		// Reading something else than a file, such as a pipe, could block.
+		if info, err := os.Stat(name); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		data, err := os.ReadFile(name) // #nosec G304 -- Only the module path is used.
 		return err == nil && modfile.ModulePath(data) == path
 	}
 	// The SDK has more modules below std and cmd, for example as test data, and

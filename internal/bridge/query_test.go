@@ -327,6 +327,20 @@ func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
 	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_source \\{\"symbols\":\\[\"F\"\\]\\}\n")
 }
 
+// Code can have the sentence about the paths, too.
+func TestQueryAnswerKeepsTheCode(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root, other := absolute(t, "/a"), absolute(t, "/b")
+	code := "```go\nconst text = `\nPaths are relative to " + other + "\nPaths are relative to " + root + "`\n\nPaths are relative to " + root + "\n```"
+	uses := "  a.go:3 // Paths are relative to " + root
+	text := writeParts([]queryPart{
+		{title: "1. first", texts: []string{code + "\nIt uses these declarations. Paths are relative to " + root + "\n" + uses}},
+		{title: "2. second", texts: []string{"2 references, relative to " + root + "\n" + uses}},
+	})
+	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. first", code, "It uses these declarations.", uses, "", "# 2. second", "2 references", uses))
+}
+
 // absolute returns the path on the volume of the test, with slashes.
 func absolute(t *testing.T, path string) string {
 	t.Helper()
