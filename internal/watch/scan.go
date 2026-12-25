@@ -74,7 +74,25 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	return untilUndisturbed(ctx, func() (Snapshot, error) {
+		return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	})
+}
+
+// maxDisturbedScans is the number of scans in a row that other programs can
+// disturb.
+const maxDisturbedScans = 5
+
+// untilUndisturbed repeats a scan that has met a Go file at the moment when
+// another program saved it. The next scan reads the new content.
+func untilUndisturbed(ctx context.Context, scan func() (Snapshot, error)) (Snapshot, error) {
+	for disturbed := 1; ; disturbed++ {
+		snapshot, err := scan()
+		refusal, ok := errors.AsType[*contract.Error](err)
+		if !ok || refusal.Data().Code != contract.CodeNotReady || ctx.Err() != nil || disturbed == maxDisturbedScans {
+			return snapshot, err
+		}
+	}
 }
 
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed

@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -41,4 +43,24 @@ func TestConfigurationMatchesFilesAndTrees(t *testing.T) {
 	current.Entries[goMod] = previous.Entries[goMod]
 	current.Entries[filepath.Join(vendor, "new.go")] = watch.Fingerprint{Mode: 0o600, Digest: digest("new")}
 	c.Assert(configurationMatches([]string{goMod, vendor}, previous, current), qt.IsFalse)
+}
+
+// A configuration file that a scan did not read has changed if its time has.
+func TestConfigurationWithoutItsContent(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	file := filepath.Join(root, "env.conf")
+	size := 2 << 20
+	saved := time.Now().Add(-time.Hour).Truncate(time.Second)
+	save := func(content string, at time.Time) watch.Snapshot {
+		c.Assert(os.WriteFile(file, []byte(strings.Repeat(content, size)), 0o600), qt.IsNil)
+		c.Assert(os.Chtimes(file, at, at), qt.IsNil)
+		snapshot, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 10, MaxBytes: 1 << 20, MaxRegistrations: 1})
+		c.Assert(err, qt.IsNil)
+		c.Assert(snapshot.Entries[file].NotRead(), qt.IsTrue)
+		return snapshot
+	}
+	first := save("a", saved)
+	c.Assert(configurationMatches([]string{file}, first, save("a", saved)), qt.IsTrue)
+	c.Assert(configurationMatches([]string{file}, first, save("b", saved.Add(time.Minute))), qt.IsFalse)
 }

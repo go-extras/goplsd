@@ -40,6 +40,7 @@ type testRouter struct {
 	onList       func(minimum uint64) error
 	bindingCheck func(context.Context) error
 	pinError     error
+	onPin        func() error
 	inactive     bool
 	attachError  error
 	otherBuilds  func(ctx context.Context, tool string, result *mcp.CallToolResult) (OtherBuilds, error)
@@ -102,6 +103,9 @@ func (b *testBinding) OtherBuilds(ctx context.Context, _ manager.Metadata, tool 
 }
 
 func (b *testBinding) PinDelivery(ctx context.Context, _ manager.Metadata) (context.Context, func(), error) {
+	if b.router.onPin != nil {
+		return ctx, func() {}, b.router.onPin()
+	}
 	return ctx, func() {}, b.router.pinError
 }
 

@@ -295,18 +295,8 @@ func (c *connection) tryPart(ctx context.Context, part *queryPart, call *mcp.Cal
 	started := time.Now()
 	answer, err := c.callGo(ctx, call, minimum, short)
 	if err == nil {
-		// The project can have changed during the call. The check is the same
-		// as for the answer of a single tool.
-		if source := answer.source(); source != nil && answer.meta.Identity.ContextID != "" {
-			var release func()
-			if _, release, err = source.PinDelivery(ctx, answer.meta); err == nil {
-				release()
-			}
-		}
-		if err == nil {
-			part.take(answer.result)
-			part.forget, answer.forget = answer.forget, nil
-		}
+		part.take(answer.result)
+		part.forget, answer.forget = answer.forget, nil
 		c.endAnswer(answer, false)
 	}
 	if c.observer != nil {

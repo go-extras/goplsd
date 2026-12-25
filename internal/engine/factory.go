@@ -442,6 +442,9 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 	}
 	if gapsTouched(gaps, previousInputs, inputs) {
 		updated, err := s.inspect(ctx, previous)
+		if ctx.Err() != nil {
+			return contract.NewError(contract.CodeCancelled, previous, ctx.Err())
+		}
 		if err != nil {
 			return manager.ErrReplaceSession
 		}
@@ -468,7 +471,7 @@ func gapsTouched(gaps *supervisor.Gaps, previous, current watch.Snapshot) bool {
 		return false
 	}
 	for path, before := range previous.Entries {
-		if after, ok := current.Entries[path]; gaps.Mentions(path) && (!ok || after.Digest != before.Digest) {
+		if after, ok := current.Entries[path]; gaps.Mentions(path) && (!ok || !after.SameContent(before)) {
 			return true
 		}
 	}

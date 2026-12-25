@@ -17,7 +17,8 @@ import (
 // plainFactory opens keeper sessions that do not depend on unrelated files.
 type plainFactory struct {
 	keeperFactory
-	during func() error // runs while a session is reconciled
+	during   func() error                // runs while a session is reconciled
+	onNotify func(context.Context) error // answers the events of changed files
 }
 
 func (f *plainFactory) Open(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set) (Session, error) {
@@ -35,6 +36,13 @@ func (f *plainFactory) Open(ctx context.Context, spec Spec, generation uint64, s
 type plainSession struct {
 	*keeperSession
 	plain *plainFactory
+}
+
+func (s *plainSession) NotifyChanges(ctx context.Context, events []watch.Event) error {
+	if s.plain.onNotify != nil && len(events) != 0 {
+		return s.plain.onNotify(ctx)
+	}
+	return nil
 }
 
 func (*plainSession) SameSnapshotInputs(watch.Snapshot, watch.Snapshot) bool { return true }

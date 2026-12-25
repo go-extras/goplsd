@@ -58,6 +58,12 @@ func (f Fingerprint) NotRead() bool {
 	return f.Mode.IsRegular() && bytes.Equal(f.Digest[:sha256.Size-8], contentNotRead[:sha256.Size-8])
 }
 
+// SameContent reports whether two observations of a path found the same content.
+// For a file that the scan did not read, the time has to be the same, too.
+func (f Fingerprint) SameContent(other Fingerprint) bool {
+	return f.Digest == other.Digest && (!f.NotRead() || f.Modified.Equal(other.Modified))
+}
+
 // MatchesContent reports whether data can be the content of the observed file.
 // The size is the only evidence for a file that the scan did not read.
 func (f Fingerprint) MatchesContent(data []byte) bool {

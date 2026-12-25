@@ -333,16 +333,17 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	m.mu.Unlock()
 	if session != nil && subscriptions != nil {
 		// Deliver negotiated watch events even though the conservative freshness
-		// policy reconstructs the keeper rather than inventing a flush RPC.
-		var err error
-		if e.spec.Indexed {
-			// The before-snapshot already covers the pinned indexed scope.
-			err = subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges)
-		} else {
-			err = subscriptions.Poll(ctx, session.NotifyChanges)
-		}
-		if err != nil {
+		// policy reconstructs the keeper rather than inventing a flush RPC. The
+		// snapshot covers the pinned scope, and later changes fail the validation.
+		if err := subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges); err != nil {
 			m.countWatchFailure()
+			if ctx.Err() != nil {
+				// The caller has given up. The next request delivers the same
+				// events, so the session does not need a new load.
+				err = requestError(ctx, m.entryIdentity(e), contract.CodeCancelled, ctx.Err())
+				m.markDegraded(e, err)
+				return err
+			}
 			healthy = false
 		}
 	}

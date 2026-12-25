@@ -225,15 +225,10 @@ func (s *Set) Unregister(id string) error {
 	return nil
 }
 
-// Poll advances observations only after the owner successfully delivers all
-// notifications. Failure preserves the old baseline for reconciliation.
-func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
-	return s.poll(ctx, nil, notify)
-}
-
 // PollSnapshot delivers changes from a complete snapshot of the set's pinned
 // scope. The caller owns the freshness proof; the set still advances each
-// registration only after all matching notifications are delivered.
+// registration only after all matching notifications are delivered. After a
+// failure the next call delivers the same changes again.
 func (s *Set) PollSnapshot(ctx context.Context, snapshot Snapshot, notify func(context.Context, []Event) error) error {
 	return s.poll(ctx, func(context.Context) (Snapshot, error) { return snapshot, nil }, notify)
 }
@@ -278,19 +273,9 @@ func (s *Set) poll(ctx context.Context, observe func(context.Context) (Snapshot,
 		}
 	}
 	s.mu.Unlock()
-	if len(registrations) == 0 && observe == nil {
-		return nil
-	}
-	var now Snapshot
-	var err error
-	if observe == nil {
-		now, err = ScanReuse(ctx, s.options, newestBaseline(registrations))
-	} else {
-		now, err = observe(ctx)
-	}
+	now, err := observe(ctx)
 	if err != nil {
-		s.MarkDegraded()
-		return err
+		return err // Nothing is lost: the baselines are the same as before.
 	}
 	if len(registrations) == 0 {
 		return nil
@@ -318,7 +303,9 @@ func (s *Set) poll(ctx context.Context, observe func(context.Context) (Snapshot,
 	slices.SortFunc(events, func(a, b Event) int { return strings.Compare(a.URI, b.URI) })
 	if len(events) > 0 {
 		if err := notify(ctx, events); err != nil {
-			s.MarkDegraded()
+			if ctx.Err() == nil {
+				s.markDegraded() // The backend refuses the events.
+			}
 			return err
 		}
 	}
@@ -403,7 +390,7 @@ func (s *Set) Status() (registrations, physical int, degraded bool) {
 	defer s.mu.Unlock()
 	return len(s.registrations), 0, s.degraded || s.registrationFailed
 }
-func (s *Set) MarkDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
+func (s *Set) markDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
 func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; clear(s.registrations) }
 
 // newestBaseline returns the baseline of the most recently started ready

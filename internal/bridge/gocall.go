@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/sourceview"
 )
@@ -46,9 +48,50 @@ func (c *connection) endAnswer(a goAnswer, sent bool) {
 	}
 }
 
+// maxOutdatedAnswers is the number of answers in a row that a change of the
+// project can spoil.
+const maxOutdatedAnswers = 3
+
 // callGo calls a Go tool in the project that the arguments name. The caller
-// ends the answer after the client has it. With an error there is none.
-func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (answer goAnswer, err error) {
+// ends the answer after the client has it. With an error there is none. Another
+// question can meet a saved file and update the project while this answer is
+// being completed. Then callGo asks again.
+func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (goAnswer, error) {
+	for outdated := 1; ; outdated++ {
+		answer, err := c.callGoOnce(ctx, asked, minimum, short)
+		if err != nil {
+			return answer, err
+		}
+		if err = answer.outdated(ctx); err == nil {
+			return answer, nil
+		}
+		c.endAnswer(answer, false)
+		failure, ok := errors.AsType[*contract.Error](err)
+		if !ok || failure.Data().Code != contract.CodeNotReady || ctx.Err() != nil || outdated == maxOutdatedAnswers {
+			return goAnswer{}, err
+		}
+	}
+}
+
+// outdated returns an error if the project has changed since the answer. The
+// delivery of a single answer makes the same check.
+func (a goAnswer) outdated(ctx context.Context) error {
+	source := a.source()
+	if source == nil || a.meta.Identity.ContextID == "" {
+		return nil
+	}
+	_, release, err := source.PinDelivery(ctx, a.meta)
+	if err == nil {
+		release()
+		return nil
+	}
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeOverloaded {
+		return nil // Other answers are on their way, which says nothing about this one.
+	}
+	return err
+}
+
+func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (answer goAnswer, err error) {
 	defer func() {
 		if err != nil {
 			c.endAnswer(answer, false)

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,11 +20,22 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/safefs"
 )
 
 func testOptions(root string) Options {
 	return Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
 }
+
+// Poll observes the scope itself, as the owner of a set does before it
+// delivers the changes.
+func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
+	s.mu.Lock()
+	seed := newestBaseline(s.registrations)
+	s.mu.Unlock()
+	return s.poll(ctx, func(ctx context.Context) (Snapshot, error) { return ScanReuse(ctx, s.options, seed) }, notify)
+}
+
 func write(t *testing.T, path, value string) {
 	t.Helper()
 	qt.New(t).Assert(os.WriteFile(path, []byte(value), 0o600), qt.IsNil)
@@ -138,6 +151,48 @@ func TestScansBesideAWriter(t *testing.T) {
 	last, err := ScanReuse(t.Context(), options, last)
 	c.Assert(err, qt.IsNil)
 	c.Assert(last.Entries[file].NotRead(), qt.IsFalse)
+}
+
+// A scan can meet a Go file just when an editor saves it.
+func TestDisturbedScans(t *testing.T) {
+	disturbed := failure(contract.CodeNotReady, safefs.ErrChanged)
+	for _, test := range []struct {
+		name     string
+		failures []error
+		canceled bool
+		scans    int
+		want     error
+	}{
+		{name: "undisturbed", scans: 1},
+		{name: "disturbed", failures: []error{disturbed, disturbed, disturbed, disturbed}, scans: 5},
+		{name: "always disturbed", failures: slices.Repeat([]error{disturbed}, 9), scans: 5, want: disturbed},
+		{name: "canceled", failures: []error{disturbed}, canceled: true, scans: 1, want: disturbed},
+		{name: "unreadable", failures: []error{failure(contract.CodeUnavailableRoot, fs.ErrPermission)}, scans: 1, want: fs.ErrPermission},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if test.canceled {
+				cancel()
+			}
+			scans := 0
+			snapshot, err := untilUndisturbed(ctx, func() (Snapshot, error) {
+				scans++
+				if scans <= len(test.failures) {
+					return Snapshot{}, test.failures[scans-1]
+				}
+				return Snapshot{Revision: "current"}, nil
+			})
+			c.Assert(scans, qt.Equals, test.scans)
+			if test.want != nil {
+				c.Assert(err, qt.ErrorIs, test.want)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Assert(snapshot.Revision, qt.Equals, "current")
+		})
+	}
 }
 
 // Only a Go input that cannot be read makes a project unusable.

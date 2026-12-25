@@ -708,10 +708,17 @@ them, and the first request checks the result. Another load is only
 necessary after a change of a module file, of the vendored packages, of a
 `go:embed` file or of a cgo input.
 
-A file that has nothing to do with Go never delays an answer, for example a log
+A file that has nothing to do with Go does not delay an answer, for example a log
 or a database that changes all the time. The files that count are the Go files,
 the module files, the C sources and headers, the files that `go:embed` selects,
-the files that a cgo tool has read, and all directories.
+the files that a cgo tool has read, and all directories. In some projects with
+cgo, each file counts, see
+[the exceptions](cgo.md#embedded-engine-cache-and-invalidation).
+
+A failed check of the files does not end the session, for example if another
+program saves a Go file just then or if the client cancels its request. The next
+check finds the same changes. The project loads again only if gopls has ended or
+refuses the changes.
 
 A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The
