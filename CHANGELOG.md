@@ -10,9 +10,11 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 ## Unreleased
 
-- In a container that denies fanotify, which is Docker's default, goplsd no longer
-  compares all files of a checkout for each request. It relies on the inotify
-  watches of the directories and compares the files at most every five seconds.
+- goplsd loads a registered project or a new worktree of it when an agent with the
+  plugin first reads its Go files. The first question then rarely waits for the
+  load.
+- While a project loads, the agent also gets references, callers and callees, found
+  by name in the source files.
 
 ## v0.2.0 - 2026-12-25
 
@@ -52,6 +54,9 @@ commands.
   copy added 57 MiB of heap, and 210 MiB without sharing.
 - A saved edit no longer rebuilds the gopls session. In v0.1.0 the first query
   after an edit waited for a workspace load.
+- In a container that denies fanotify, which is Docker's default, goplsd no longer
+  compares all files of a checkout for each request. It relies on the inotify
+  watches of the directories and compares the files at most every five seconds.
 - `goplsd dashboard --open` shows projects, clients and limits in the browser.
 - One broken package or another checkout inside the project no longer prevents a
   project from loading. Refusals name the reason.

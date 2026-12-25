@@ -121,20 +121,17 @@ func missingIn(tool string, params callArguments, answer Outcome) missing {
 		return missing{packages: slices.DeleteFunc(slices.Clone(params.PackagePaths), func(importPath string) bool {
 			return !says(noPackage + " " + strconv.Quote(importPath) + ".")
 		})}
-	case "go_symbol_source":
-		var absent []string
-		for _, text := range answer.Texts {
-			if _, rest, found := strings.Cut(text, notInSources); found {
-				line, _, _ := strings.Cut(rest, ".\n")
-				absent = append(absent, strings.Split(line, ", ")...)
-			}
-		}
-		return missing{names: slices.DeleteFunc(plainNames(params.Symbols), func(name string) bool {
-			return !answer.missing(name) && !slices.Contains(absent, name)
-		})}
 	}
-	return missing{names: slices.DeleteFunc(plainNames(append([]string{params.Symbol, params.From}, params.Symbols...)), func(name string) bool {
-		return !says("no symbol "+name+" in the workspace") && !says("no function or method "+name+" in the workspace")
+	var absent []string // from a partial answer
+	for _, text := range answer.Texts {
+		if _, rest, found := strings.Cut(text, notInSources); found {
+			line, _, _ := strings.Cut(rest, ".\n")
+			absent = append(absent, strings.Split(line, ", ")...)
+		}
+	}
+	names := append(severalSymbols(params.Symbol), params.From)
+	return missing{names: slices.DeleteFunc(plainNames(append(names, params.Symbols...)), func(name string) bool {
+		return !answer.missing(name) && !slices.Contains(absent, name) && !says("no function or method "+name+" in the workspace")
 	})}
 }
 

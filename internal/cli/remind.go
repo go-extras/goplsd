@@ -47,8 +47,7 @@ func runRemind(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			ctx, cancel := context.WithTimeout(ctx, loadRequestTimeout)
 			defer cancel()
 			request := service.Request{Version: service.ProtocolVersion, Operation: "project.load", Selection: bridge.Selection{Root: module}}
-			// Without a service, there is nothing to load, and an older one does
-			// not know the request. The agent can do nothing about either.
+			//nolint:errcheck // Without a service, there is nothing to load, and an older one does not know the request.
 			_, _ = control(ctx, filepath.Join(cache, "goplsd", "run"), request)
 		},
 	}); err != nil {

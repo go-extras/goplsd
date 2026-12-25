@@ -32,17 +32,15 @@ type lookup struct {
 	dir     string // the absolute path of a place in which the command searches
 }
 
-// goPlaces returns the places of the Go files that the commands of a shell line
-// name, also by a pattern such as store/*.go.
+// goPlaces returns the paths of the Go files that the commands of a shell line
+// name. They need not exist: a pattern such as store/*.go is in the module of
+// store, too.
 func goPlaces(commands []command) (places []string) {
 	for _, command := range commands {
 		for _, argument := range command.words[1:] {
 			text := argument.text
 			if argument.open || !strings.HasSuffix(text, ".go") {
 				continue
-			}
-			if glob := strings.IndexAny(text, "*?[{"); glob >= 0 {
-				text = text[:strings.LastIndexByte(text[:glob], '/')+1]
 			}
 			if strings.HasPrefix(text, "-") { // such as --include=*.go
 				text = ""

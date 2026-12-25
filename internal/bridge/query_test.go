@@ -21,11 +21,12 @@ import (
 	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
-// queryRouter has an answer from the source files for the tools that have one
-// in the service, too. A position is about the function F of its file.
+// queryRouter has an answer from the source files for some tools. The others,
+// such as go_symbol_references, have to wait for the project here. A position
+// is about the function F of its file.
 type queryRouter struct{ *checkoutRouter }
 
-func (queryRouter) SourceTools() []string { return sourceview.Tools() }
+func (queryRouter) SourceTools() []string { return []string{"go_search", "go_symbol_source"} }
 
 func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error) {
 	var named place

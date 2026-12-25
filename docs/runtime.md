@@ -711,8 +711,9 @@ the name of the session's profile, the call uses it, and otherwise its default
 profile. Up to eight other checkouts stay attached at a time. One that has no
 call for five minutes is released.
 
-`go_workspace`, `go_search`, `go_symbol_source`, `go_package_api` and
-`go_file_context` do not wait that long. Five seconds after the start of the load they answer from the source
+`go_workspace`, `go_search`, `go_symbol_source`, `go_package_api`,
+`go_file_context`, `go_symbol_references` and `go_call_hierarchy` do not wait
+that long. Five seconds after the start of the load they answer from the source
 files. Such an answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
@@ -733,18 +734,23 @@ the build tags of the profile. It does not cover dependencies or the standard
 library. `go_search` finds names that contain the query, but not those that
 match only roughly. `go_symbol_source` does not find methods that a type has
 from an embedded type. `go_file_context` shows package-level declarations, but not
-the methods and fields that the file uses. If the source files do not answer a
-question, for example one about a package of a dependency, the call waits for
-the project as before.
+the methods and fields that the file uses. `go_symbol_references` and
+`go_call_hierarchy` compare names, as a text search does, but they know imports,
+declarations and the files of the build. For a function of a package this is
+nearly always the complete list. For a method or a field, the list can also have
+those of another type with the same name, and the answer says so. The callers have
+one level, and a path between two functions needs the loaded project. If the
+source files do not answer a question, for example one about a package of a
+dependency, the call waits for the project as before.
 
 If the service cannot read the project or a Go cache, for example because macOS
 [waits for the user](install.md#cache-access-at-login), the load cannot end. The
 tools then name the directory and what the user has to do, after 5 seconds
 instead of 20. After the repair, the same connection loads the project.
 
-References, diagnostics, vulnerabilities and renames never come from source
-files alone: an incomplete list would look like a complete one. Their
-`not_ready` error names the tools that already answer.
+Diagnostics, vulnerabilities and renames never come from source files alone: an
+incomplete list would look like a complete one. Their `not_ready` error names the
+tools that already answer.
 
 The service gives one load attempt two minutes. After a timeout or an
 overload the connection starts the next attempt by itself, up to five in a
@@ -752,7 +758,7 @@ row. Each one continues from the caches that the previous one filled. Other
 failures, such as a missing workspace checksum or an inventory limit, end the
 load. A missing dependency [ends it only](#work-with-a-project-that-has-missing-dependencies)
 if no package is complete. The Go tools then return the reason and the
-next step. The four tools above still answer from the source files if goplsd
+next step. The tools above still answer from the source files if goplsd
 can read the build configuration, and add the reason. After a repair, the next
 Go tool call repeats the load, at most once in 10 seconds. The client does not
 have to reconnect.
@@ -765,6 +771,23 @@ The tool list before the first load is the default list of the pinned
 engine. If the project turns out to offer other tools, for example because
 its profile sets `mcpTools`, the connection sends
 `notifications/tools/list_changed`.
+
+### Load a project before the first question
+
+An agent often makes a new worktree for each task, and its first question would
+meet a project that is still loading. The [reminder of the
+plugin](ai-clients.md#a-reminder-during-long-sessions) sees the commands of the
+agent before that. If one names or searches Go files, the hook sends the module
+to the service and does not wait. The service then loads the project without a
+client. This is only a guess, so it has limits:
+
+- It loads only registered projects and their worktrees.
+- It never closes another project to make room, and leaves most of the
+  simultaneous loads (`--max-initializing`) to clients.
+- It loads each module at most once a minute. This also keeps a project open while
+  the agent works there without goplsd. Later the project closes after the usual
+  `--idle-ttl`.
+- A stop or an upgrade of the service cancels the load.
 
 ### Work with a project that has missing dependencies
 
