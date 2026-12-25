@@ -34,6 +34,7 @@ const (
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
 	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
+	maxQueryRoot    = 4 << 10         // the longest path on Linux
 	maxQueryTitle   = 300             // with the names or the path of a question
 	maxQueryCall    = 160             // in the note about a part that is cut
 	queryCutNote    = 300             // with the call
@@ -459,7 +460,9 @@ func writeParts(parts []queryPart) string {
 	root, reason := "", ""
 	for _, part := range parts {
 		for _, text := range part.texts {
-			if match := relativeRoot.FindStringSubmatch(text); match != nil && root == "" {
+			// The text of a question can look like the sentence, too.
+			if match := relativeRoot.FindStringSubmatch(text); match != nil && root == "" &&
+				len(match[1]) <= maxQueryRoot && filepath.IsAbs(filepath.FromSlash(match[1])) {
 				root = match[1]
 			}
 		}

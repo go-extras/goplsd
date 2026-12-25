@@ -98,11 +98,14 @@ func (s *Service) isDependency(module string) bool {
 			return true
 		}
 	}
-	// The SDK has more modules below these two, for example as test data.
+	// The SDK has more modules below these two, for example as test data, and
+	// one in the directory misc beside src.
 	for directory := module; ; directory = filepath.Dir(directory) {
-		data, err := os.ReadFile(filepath.Join(directory, "go.mod")) // #nosec G304 -- Only the module path is used.
-		if name := modfile.ModulePath(data); err == nil && (name == "std" || name == "cmd") {
-			return true
+		for _, name := range []string{"go.mod", filepath.Join("src", "go.mod")} {
+			data, err := os.ReadFile(filepath.Join(directory, name)) // #nosec G304 -- Only the module path is used.
+			if path := modfile.ModulePath(data); err == nil && (path == "std" || path == "cmd") {
+				return true
+			}
 		}
 		if directory == filepath.Dir(directory) {
 			return false

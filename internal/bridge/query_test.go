@@ -338,10 +338,12 @@ func TestQueryAnswerHasALimit(t *testing.T) {
 			texts: []string{"Paths are relative to /a", "```go\n" + strings.Repeat("a line\n", 5000) + "```"}, failed: i%2 == 0,
 		}
 	}
+	parts[0].texts[0] = "No symbols match x, relative to /" + name
 	text := writeParts(parts)
 	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(strings.HasPrefix(text, "Paths are relative to /a\n\n# 1. "), qt.IsTrue, qt.Commentf(text[:100]))
 	c.Assert(utf8.ValidString(text), qt.IsTrue)
-	c.Assert(strings.Count(text, "é (failed)\n```go\na line\n"), qt.Equals, maxQueryParts/2)
+	c.Assert(strings.Count(text, "é (failed)\n```go\na line\n"), qt.Equals, maxQueryParts/2-1)
 	c.Assert(strings.Count(text, "more lines are in the answer of go_symbol_source\n"), qt.Equals, maxQueryParts)
 }
 

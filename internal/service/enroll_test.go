@@ -46,6 +46,7 @@ func TestEnrollModule(t *testing.T) {
 		"sdk/src/go.mod":          "module std" + version,
 		"sdk/src/cmd/go.mod":      "module cmd" + version,
 		"sdk/src/cmd/x/y/go.mod":  "module cmd/x/y" + version,
+		"sdk/misc/go.mod":         "module misc" + version,
 		"registered/go.mod":       "module example.com/registered" + version,
 		"registered/sub/x/go.mod": "module example.com/x" + version,
 	})
@@ -70,6 +71,7 @@ func TestEnrollModule(t *testing.T) {
 		{"sdk/src", ""},
 		{"sdk/src/cmd", ""},
 		{"sdk/src/cmd/x/y", ""},
+		{"sdk/misc", ""},
 	} {
 		note := qt.Commentf(test.path)
 		added, err := s.Enroll(ctx, in(test.path))
