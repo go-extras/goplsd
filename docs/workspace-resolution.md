@@ -63,13 +63,23 @@ Resolution checks the Git membership of the selected checkout. Of a nested
 checkout it uses only the path, so locked worktrees and records of deleted ones
 need no further check.
 
-An editor or native MCP client with explicit `gowork: "off"` and `cgo: "0"`
-can use these checks during attachment. Routing still considers all containing
+An editor or native MCP client uses these checks during attachment and before
+each call. Routing still considers all containing
 checkouts. Resolution selects the deepest one and excludes nested checkouts.
-For a regular root `go.mod` and a verified direct SDK, the resolver can reuse
-the Go environment while the executable, SDK defaults, target and profile
-inputs match. It still reads the current module declarations, checks local
-replacements and selects the vendor mode on each validation.
+For a verified direct SDK, the resolver also reuses the answers of `go env` while
+their inputs are the same:
+
+- the executable, the SDK defaults, the target and the other settings of the
+  profile
+- the closest `go.work` file above the root, if the profile does not select one
+- the C compiler in `PATH`, if the profile leaves the choice of cgo to Go. For the
+  platform of the host, Go uses cgo if it finds its default compiler.
+
+The root needs its own `go.mod` file or has to be the root of the workspace. If Go
+decided about `go.work` or cgo in another way than goplsd expects, or if a flag
+such as `-asan` makes it check the compiler, the resolver asks Go again each time.
+It always reads the current module declarations, checks local replacements and
+selects the vendor mode.
 
 The common Git directory is a repository grouping key. A checkout ID additionally
 depends on physical directory and Git metadata identities. Linux uses device,

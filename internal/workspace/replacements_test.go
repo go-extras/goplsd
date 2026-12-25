@@ -164,7 +164,7 @@ func TestRepeatedDeclarationReadKeepsTheFirstProof(t *testing.T) {
 	root := canonical(t, t.TempDir())
 	singleModule(t, root, "example.com/main")
 	r := testResolver(t)
-	build, err := r.resolveProfile(t.Context(), root, "default", "backend", project.Profile{}, false)
+	build, err := r.resolveProfile(t.Context(), root, "default", "backend", project.Profile{}, freshInputs)
 	c.Assert(err, qt.IsNil)
 	path := filepath.Join(root, "go.mod")
 	arguments := []string{"mod", "edit", "-json", path}

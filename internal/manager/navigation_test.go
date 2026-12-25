@@ -321,6 +321,82 @@ func TestRemovedLoadAheadKeepsItsPlace(t *testing.T) {
 	})
 }
 
+// A connection for one question lists the tools first. This must not cost another
+// look at all files.
+func TestCatalogLooksAtNoFiles(t *testing.T) {
+	c := qt.New(t)
+	factory := &fakeFactory{register: true}
+	m := newTestManager(t, factory, nil)
+	spec := fixture(t, "one")
+	lease, err := m.Acquire(t.Context(), spec, "client", 0)
+	c.Assert(err, qt.IsNil)
+	initial := lease.Metadata()
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("updated"), 0o600), qt.IsNil)
+	tools, metadata, err := lease.Catalog(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(tools, qt.HasLen, 1)
+	c.Assert(metadata.Identity, qt.Equals, initial.Identity)
+	c.Assert(metadata.Fresh, qt.IsFalse)
+	c.Assert(factory.snapshot().opens, qt.Equals, 1)
+
+	// The question itself does look.
+	result, after, err := search(t, lease)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultText(t, result), qt.Equals, "updated")
+	c.Assert(after.Identity.Generation > initial.Identity.Generation, qt.IsTrue)
+
+	c.Assert(lease.Release(), qt.IsNil)
+	_, _, err = lease.Catalog(t.Context())
+	code(t, err, contract.CodeStaleGeneration)
+}
+
+func TestCatalogChecksItsAnswer(t *testing.T) {
+	c := qt.New(t)
+	factory := &fakeFactory{onList: func(s *fakeSession) { s.crash() }}
+	lease := acquire(t, newTestManager(t, factory, nil), fixture(t, "crash"), "client")
+	_, _, err := lease.Catalog(t.Context())
+	code(t, err, contract.CodeBackendFailure)
+
+	small := newTestManager(t, &fakeFactory{}, func(o *Options) { o.MaxResultBytes = 8 })
+	_, _, err = acquire(t, small, fixture(t, "small"), "client").Catalog(t.Context())
+	code(t, err, contract.CodeResourceExhausted)
+	c.Assert(factory.snapshot().opens, qt.Equals, 1)
+}
+
+// A separate gopls process ends if a file changes. This must not happen while
+// it still answers another client.
+func TestCatalogKeepsItsSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		listing, finish := make(chan struct{}), make(chan struct{})
+		factory := &fakeFactory{register: true, onList: func(*fakeSession) {
+			close(listing)
+			<-finish
+		}}
+		m := newTestManager(t, factory, nil)
+		spec := fixture(t, "one")
+		lease, other := acquire(t, m, spec, "client"), acquire(t, m, spec, "other")
+		listed := make(chan error, 1)
+		go func() {
+			_, _, err := lease.Catalog(t.Context())
+			listed <- err
+		}()
+		<-listing
+		c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("updated"), 0o600), qt.IsNil)
+		answered := make(chan error, 1)
+		go func() {
+			_, _, err := other.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_search"}, 0)
+			answered <- err
+		}()
+		synctest.Wait()
+		c.Assert(factory.snapshot().opens, qt.Equals, 1)
+		close(finish)
+		c.Assert(<-listed, qt.IsNil)
+		c.Assert(<-answered, qt.IsNil)
+		c.Assert(factory.snapshot().opens, qt.Equals, 2)
+	})
+}
+
 // A client can already wait for the load when its caller leaves, at a place that
 // the manager does not see.
 func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {

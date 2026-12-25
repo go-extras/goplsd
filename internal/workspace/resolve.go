@@ -56,8 +56,8 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveFresh)
 }
 
-// ResolveSession can reuse verified Git inputs, and Go command inputs for a
-// build without cgo and go.work, during admission and in later checks. Each
+// ResolveSession can reuse verified inputs of Git and of the Go command during
+// admission and in later checks. Each
 // check still resolves the module graph and reads the current declarations.
 func (r *Resolver) ResolveSession(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
 	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveSession)
@@ -94,8 +94,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		profileName = config.DefaultProfile
 	}
 	configured, ok := config.Profiles[profileName]
-	retainEvidence := strategy == resolveIndexed
-	sessionInputs := strategy == resolveSession && configured.CGO == "0" && configured.GOWORK == "off"
+	use := freshInputs
+	switch strategy {
+	case resolveIndexed:
+		use = indexedInputs
+	case resolveSession:
+		use = sessionInputs
+	}
 	var checkouts []Checkout
 	reuseGit := strategy != resolveFresh && p.Discovery == "git"
 	if reuseGit {
@@ -118,7 +123,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, retainEvidence || sessionInputs)
+	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, use)
 	if err != nil {
 		return Context{}, err
 	}
@@ -126,7 +131,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
 		registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
 	resolved.session = strategy == resolveSession
-	if sessionInputs {
+	if use == sessionInputs {
 		// Native sessions have no index manager to observe declarations.
 		// Never give them the indexed binding's revalidation shortcut.
 		sdk = nil
@@ -345,7 +350,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			resolved.ExternalRoots = append(resolved.ExternalRoots, path)
 		}
 	}
-	if retainEvidence && resolved.WorkspaceFile != "" {
+	if use == indexedInputs && resolved.WorkspaceFile != "" {
 		resolved.indexedWorkspace = true
 		if p.Discovery == "git" && (len(resolved.ExternalRoots) != 0 || !Contains(selected.Root, resolved.WorkspaceFile)) {
 			roster, err := r.Discover(ctx, p)

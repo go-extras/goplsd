@@ -256,22 +256,27 @@ func (c *connection) loadWorkspace(target Selection) (b Binding, contextID strin
 	if err == nil {
 		// Asking once keeps tools/list independent of the load of the host.
 		// A profile can change the set of tools, but not during a lease.
-		var listed *mcp.ListToolsResult
-		if listed, _, err = b.ListTools(ctx, &mcp.ListToolsParams{}, 0); err == nil {
-			catalog = listed.Tools
-		}
-	}
-	if err == nil {
-		result, meta, initErr := b.InitializeResult(ctx)
-		if err = initErr; err == nil && result != nil {
-			contextID = meta.Identity.ContextID
-		}
+		catalog, contextID, err = catalogOf(ctx, b)
 	}
 	if err != nil && b != nil {
 		c.releaseTemporary(b)
 		b = nil
 	}
 	return b, contextID, catalog, err
+}
+
+// catalogOf returns the tools and the context of a binding.
+func catalogOf(ctx context.Context, b Binding) ([]*mcp.Tool, string, error) {
+	if b, ok := b.(catalogBinding); ok {
+		tools, meta, err := b.Catalog(ctx)
+		return tools, meta.Identity.ContextID, err
+	}
+	listed, _, err := b.ListTools(ctx, &mcp.ListToolsParams{}, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	_, meta, err := b.InitializeResult(ctx)
+	return listed.Tools, meta.Identity.ContextID, err
 }
 
 func safeFailure(err error) contract.Failure {

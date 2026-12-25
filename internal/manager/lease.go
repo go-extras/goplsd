@@ -202,7 +202,7 @@ func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence 
 			return nil, nil, Metadata{}, nil, nil, err
 		}
 	}
-	if usePublished {
+	if usePublished && e.spec.Indexed {
 		// Add before releasing the lane. Retirement owns that lane before
 		// joining readers and no new reader can start after removal.
 		e.indexedReaders.Add(1)
@@ -687,21 +687,7 @@ func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult,
 		// Indexed instructions describe protocol capabilities only. The bridge
 		// sends their text without workspace metadata. Each tool call still
 		// proves its published generation against the complete input scope.
-		oversized, err := l.resultTooLarge(ctx, metadata, result)
-		if err == nil && oversized {
-			err = requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
-		}
-		if err != nil {
-			return nil, metadata, err
-		}
-		m := l.manager
-		m.mu.Lock()
-		err = l.checkObservationLocked(ctx, l.entry.session, metadata, nil)
-		if err == nil {
-			err = l.checkSessionAliveLocked(ctx)
-		}
-		m.mu.Unlock()
-		if err != nil {
+		if err := l.acceptCapabilities(ctx, metadata, result); err != nil {
 			return nil, metadata, err
 		}
 		metadata.Fresh = false // Capability text does not attest to current disk contents.
@@ -711,6 +697,45 @@ func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult,
 		return nil, metadata, err
 	}
 	return result, metadata, nil
+}
+
+// acceptCapabilities checks a result that does not depend on the files of the
+// checkout. So it does not look at them.
+func (l *Lease) acceptCapabilities(ctx context.Context, metadata Metadata, result any) error {
+	oversized, err := l.resultTooLarge(ctx, metadata, result)
+	if err != nil {
+		return err
+	}
+	if oversized {
+		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
+	}
+	m := l.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := l.checkObservationLocked(ctx, l.entry.session, metadata, nil); err != nil {
+		return err
+	}
+	return l.checkSessionAliveLocked(ctx)
+}
+
+// Catalog returns the tools of the lease, which are the same until its end. If
+// the context is ready, it does not look for changed files. Each call of a
+// tool does.
+func (l *Lease) Catalog(parent context.Context) ([]*mcp.Tool, Metadata, error) {
+	ctx, client, metadata, _, finish, err := l.begin(parent, 0, 0, true, false, "")
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	defer finish()
+	result, err := client.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		return nil, metadata, err
+	}
+	if err := l.acceptCapabilities(ctx, metadata, result); err != nil {
+		return nil, metadata, err
+	}
+	metadata.Fresh = false
+	return result.Tools, metadata, nil
 }
 
 func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, minSequence uint64) (*mcp.ListToolsResult, Metadata, error) {

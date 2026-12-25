@@ -30,6 +30,7 @@ type fakeFactory struct {
 	onClose                                              func(context.Context, *fakeSession) error
 	onBarrier                                            func(context.Context, *fakeSession) error
 	onCall                                               func(context.Context, *fakeSession, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	onList                                               func(*fakeSession)
 	register                                             bool
 }
 
@@ -139,6 +140,9 @@ func (c *fakeClient) InitializeResult() *mcp.InitializeResult {
 	return &mcp.InitializeResult{ProtocolVersion: "2025-11-25"}
 }
 func (c *fakeClient) ListTools(context.Context, *mcp.ListToolsParams) (*mcp.ListToolsResult, error) {
+	if onList := c.session.factory.onList; onList != nil {
+		onList(c.session)
+	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "go_search"}}}, nil
 }
 func (c *fakeClient) CallTool(ctx context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
