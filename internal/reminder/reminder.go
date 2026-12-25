@@ -157,10 +157,9 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
-	if text := c.remind(lookups, s.Project); text != "" {
-		err = writeIfDue(stdout, text, "", c, s)
-	} else {
-		err = writeIfDue(stdout, c.remindOfChange(s.Environment), "diff", c, s)
+	written, err := writeIfDue(stdout, c.remind(lookups, s.Project), "", c, s)
+	if !written && err == nil {
+		_, err = writeIfDue(stdout, c.remindOfChange(s.Environment), "diff", c, s)
 	}
 	if s.Load != nil {
 		for _, module := range modules {
@@ -170,10 +169,11 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	return err
 }
 
-// writeIfDue writes a reminder. Each topic has a pause of its own.
-func writeIfDue(stdout io.Writer, text, topic string, c call, s Session) error {
+// writeIfDue writes a reminder, if there is one. Each topic has a pause of its
+// own.
+func writeIfDue(stdout io.Writer, text, topic string, c call, s Session) (written bool, err error) {
 	if text == "" {
-		return nil
+		return false, nil
 	}
 	session := c.Session + "\x00" + c.Agent
 	if topic != "" {
@@ -181,9 +181,9 @@ func writeIfDue(stdout io.Writer, text, topic string, c call, s Session) error {
 	}
 	due, err := mark(s.Marks, session, s.Now)
 	if err != nil || !due {
-		return err
+		return false, err
 	}
-	return write(stdout, c.Event, text)
+	return true, write(stdout, c.Event, text)
 }
 
 // introduction tells an agent about goplsd before its first question. A
@@ -350,7 +350,7 @@ func (c call) remindOfChange(environment func(string) (string, bool)) string {
 	if c.Tool != "Bash" {
 		return ""
 	}
-	query := changedQuery(parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment}), c.Dir)
+	query, revision := changedQuery(parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment}), c.Dir)
 	if query == "" {
 		return ""
 	}
@@ -358,7 +358,7 @@ func (c call) remindOfChange(environment func(string) (string, bool)) string {
 	if c.Turn == "" {
 		more += ", or --refs for all their uses"
 	}
-	return "This shell command lists the Go declarations that the diff changes: `" + query + "`." + more + "."
+	return "This shell command lists the Go declarations that have changed " + changedSince(revision) + ": `" + query + "`." + more + "."
 }
 
 // searchArguments returns the arguments of ripgrep for a call of the search tool

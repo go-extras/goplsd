@@ -30,12 +30,13 @@ const (
 
 	maxChangedFiles  = 3000
 	maxChangedFile   = 16 << 20
-	maxChangedText   = 28 << 10 // Claude Code shows 30,000 characters.
-	maxChangedList   = 9 << 10  // if other answers come after the list
-	maxChangedNames  = 200      // bytes for the files without a declaration that changed
-	maxChangedAsked  = 20       // queries of go_query
-	maxChangedCalls  = 40       // answers of go_query
-	maxChangedUses   = 10       // symbols in one question about their uses
+	maxChangedAll    = 128 << 20 // bytes of all files in one version
+	maxChangedText   = 28 << 10  // Claude Code shows 30,000 characters.
+	maxChangedList   = 9 << 10   // if other answers come after the list
+	maxChangedNames  = 200       // bytes for the files without a declaration that changed
+	maxChangedAsked  = 20        // queries of go_query
+	maxChangedCalls  = 40        // answers of go_query
+	maxChangedUses   = 10        // symbols in one question about their uses
 	changedSourceCut = "Left out, because the answer is long: the source of %d more declarations. Add a path to the command.\n"
 )
 
@@ -47,6 +48,8 @@ type changedSet struct {
 	end      string // the commit, or "" for the files on the disk
 	packages []sourceview.PackageChange
 	others   []string // files that Go does not build
+	skipped  []string // Go files that are too large or not regular
+	after    []sourceview.FileVersion
 }
 
 // runChanged answers "query --changed". Git runs in this process, as in the
@@ -85,6 +88,7 @@ func runChanged(ctx context.Context, opt queryOptions, stdout, stderr io.Writer,
 			}
 			return fail(stderr, withoutService(err), exitFailure)
 		}
+		left += set.editedSince(ctx)
 		answer, shortened := cutLines(answer, room-len(left))
 		text += "\n" + answer + "\n" + left
 		cut = cut || cutAnswer || shortened
@@ -197,47 +201,88 @@ func changesSince(ctx context.Context, dir, revisions string, paths []string) (s
 	in := func(one func(versions) bool) []string {
 		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !one(files[name]) })
 	}
-	before, err := git.contents(ctx, set.base, in(func(v versions) bool { return v.before }))
+	before, skipped, err := git.contents(ctx, set.base, in(func(v versions) bool { return v.before }))
 	if err != nil {
 		return set, err
 	}
 	names = in(func(v versions) bool { return v.after })
-	var after []sourceview.FileVersion
+	var more []string
 	if set.end != "" {
-		after, err = git.contents(ctx, set.end, names)
+		set.after, more, err = git.contents(ctx, set.end, names)
 	} else {
-		after, err = readVersions(ctx, set.root, names)
+		set.after, more, err = readVersions(ctx, set.root, names)
 	}
 	if err != nil {
 		return set, err
 	}
-	for _, name := range names {
-		if !slices.ContainsFunc(after, func(file sourceview.FileVersion) bool { return file.Path == name }) {
-			set.others = append(set.others, name) // a link, for example
-		}
+	// With one version only, all of the file would look new or removed.
+	skipped = append(skipped, more...)
+	slices.Sort(skipped)
+	set.skipped = slices.Compact(skipped)
+	unknown := func(file sourceview.FileVersion) bool {
+		_, found := slices.BinarySearch(set.skipped, file.Path)
+		return found
 	}
-	set.packages = sourceview.Compare(before, after)
+	set.after = slices.DeleteFunc(set.after, unknown)
+	set.packages = sourceview.Compare(slices.DeleteFunc(before, unknown), set.after)
 	return set, nil
 }
 
-// readVersions reads files on the disk, except those that are not regular or too
-// large.
-func readVersions(ctx context.Context, directory string, names []string) (files []sourceview.FileVersion, err error) {
+// editedSince returns a note if a file on the disk is not what the list is
+// about. The service answers about the present files.
+func (s changedSet) editedSince(ctx context.Context) string {
+	if s.end != "" {
+		return ""
+	}
+	names := make([]string, len(s.after))
+	content := make(map[string][]byte, len(s.after))
+	for i, file := range s.after {
+		names[i], content[file.Path] = file.Path, file.Content
+	}
+	now, _, err := readVersions(ctx, s.root, names)
+	if err != nil {
+		return ""
+	}
+	for _, file := range now {
+		if bytes.Equal(content[file.Path], file.Content) {
+			delete(content, file.Path)
+		}
+	}
+	if len(content) == 0 {
+		return ""
+	}
+	return "\nThese files have changed while the command ran, so the list can be about an older version than the other answers: " + someNames(slices.Sorted(maps.Keys(content)), false) + ". Repeat the command.\n"
+}
+
+func tooMuch() error {
+	return fmt.Errorf("the changed Go files have more than %d MB; add a path", maxChangedAll>>20)
+}
+
+// readVersions reads files on the disk. It skips those that it cannot read, such
+// as links and large files. A file that is gone is in neither list.
+func readVersions(ctx context.Context, directory string, names []string) (files []sourceview.FileVersion, skipped []string, err error) {
 	root, err := safefs.OpenRoot(directory)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
+	size := 0
 	for _, name := range names {
 		content, _, err := safefs.ReadFile(ctx, root, filepath.FromSlash(name), maxChangedFile)
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if err == nil {
+		switch {
+		case err == nil:
 			files = append(files, sourceview.FileVersion{Path: name, Content: content})
+		case !errors.Is(err, os.ErrNotExist):
+			skipped = append(skipped, name)
+		}
+		if size += len(content); size > maxChangedAll {
+			return nil, nil, tooMuch()
 		}
 	}
-	return files, nil
+	return files, skipped, nil
 }
 
 func shortCommit(commit string) string { return commit[:min(12, len(commit))] }
@@ -297,41 +342,55 @@ func (dir gitDir) changed(ctx context.Context, base, end string, paths []string)
 	return files, nil
 }
 
-// contents returns files of a commit.
-func (dir gitDir) contents(ctx context.Context, commit string, names []string) ([]sourceview.FileVersion, error) {
+// contents returns files of a commit, except those that are too large.
+func (dir gitDir) contents(ctx context.Context, commit string, names []string) (files []sourceview.FileVersion, skipped []string, err error) {
 	if len(names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var input strings.Builder
 	for _, name := range names {
 		input.WriteString(commit + ":" + name + "\n")
 	}
-	output, err := dir.run(ctx, strings.NewReader(input.String()), "cat-file", "--batch")
+	// The sizes come first, because Git writes all files at once.
+	output, err := dir.run(ctx, strings.NewReader(input.String()), "cat-file", "--batch-check")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var files []sourceview.FileVersion
+	input.Reset()
+	sizes, all := make([]int, 0, len(names)), 0
 	reader := bufio.NewReader(bytes.NewReader(output))
 	for _, name := range names {
 		// It is "<hash> blob <size>", or "<name> missing".
 		header, err := reader.ReadString('\n')
 		if err != nil {
-			return nil, fmt.Errorf("git cat-file has no answer for %s: %w", name, err)
+			return nil, nil, fmt.Errorf("git cat-file has no answer for %s: %w", name, err)
 		}
 		fields := strings.Fields(header)
 		size, err := strconv.Atoi(fields[len(fields)-1])
-		if err != nil {
+		switch {
+		case err != nil:
+			continue
+		case len(fields) != 3 || fields[1] != "blob" || size > maxChangedFile:
+			skipped = append(skipped, name)
 			continue
 		}
-		content := make([]byte, size+1) // with a line end
-		if _, err := io.ReadFull(reader, content); err != nil {
-			return nil, err
+		if all += size; all > maxChangedAll {
+			return nil, nil, tooMuch()
 		}
-		if len(fields) == 3 && fields[1] == "blob" {
-			files = append(files, sourceview.FileVersion{Path: name, Content: content[:size]})
-		}
+		input.WriteString(fields[0] + "\n")
+		files, sizes = append(files, sourceview.FileVersion{Path: name}), append(sizes, size)
 	}
-	return files, nil
+	if output, err = dir.run(ctx, strings.NewReader(input.String()), "cat-file", "--batch"); err != nil {
+		return nil, nil, err
+	}
+	for i, size := range sizes {
+		start := bytes.IndexByte(output, '\n') + 1 // after the same line as above
+		if start == 0 || start+size >= len(output) {
+			return nil, nil, fmt.Errorf("git cat-file has no content for %s", files[i].Path)
+		}
+		files[i].Content, output = output[start:start+size], output[start+size+1:]
+	}
+	return files, skipped, nil
 }
 
 var changeWords = map[sourceview.ChangeKind]string{
@@ -359,7 +418,7 @@ func (s changedSet) list(opt queryOptions, room int) (string, bool) {
 	if s.end != "" {
 		since, until = since+", up to "+named(end, s.end), ""
 	}
-	if len(s.packages)+len(s.others) == 0 {
+	if len(s.packages)+len(s.others)+len(s.skipped) == 0 {
 		return fmt.Sprintf("No file has changed since %s%s.\n", since, where), false
 	}
 	var text strings.Builder
@@ -396,23 +455,27 @@ func (s changedSet) list(opt queryOptions, room int) (string, bool) {
 	if len(s.others) != 0 {
 		text.WriteString("\nOther files: " + someNames(s.others, false) + "\n")
 	}
+	if len(s.skipped) != 0 {
+		fmt.Fprintf(&text, "\nNot compared, because they are not regular files or larger than %d MB: %s\n", maxChangedFile>>20, someNames(s.skipped, false))
+	}
 	return text.String(), cut || hidden != 0
 }
 
 // joined puts new constants and variables that follow each other into one line.
-func joined(changes []sourceview.Change) []sourceview.Change {
-	var all []sourceview.Change
+// It also returns how many changes each line stands for.
+func joined(changes []sourceview.Change) (all []sourceview.Change, counts []int) {
 	for _, change := range changes {
 		if change.Kind == sourceview.Added && (change.Token == token.CONST || change.Token == token.VAR) && len(all) != 0 {
 			if last := &all[len(all)-1]; last.Kind == change.Kind && last.Token == change.Token && last.File == change.File && change.First == last.Last+1 {
 				last.Names = slices.Concat(last.Names, change.Names)
 				last.Last, last.Head = change.Last, change.Token.String()+" "+someNames(last.Names, false)
+				counts[len(counts)-1]++
 				continue
 			}
 		}
-		all = append(all, change)
+		all, counts = append(all, change), append(counts, 1)
 	}
-	return all
+	return all, counts
 }
 
 func packageTitle(pkg sourceview.PackageChange) string {
@@ -433,8 +496,11 @@ func packageChanges(pkg sourceview.PackageChange, room int) (list string, comple
 	room -= len(end) + noteAboutRest
 	var text strings.Builder
 	text.WriteString(packageTitle(pkg) + "\n")
-	changes := joined(pkg.Changes)
-	complete = true
+	changes, counts := joined(pkg.Changes)
+	if len(changes) == 0 && text.Len() > room {
+		return "", false
+	}
+	shown := 0 // of pkg.Changes
 	for i, change := range changes {
 		line := "\t" + changeWords[change.Kind] + " " + path.Base(change.File)
 		if change.Kind != sourceview.Removed {
@@ -448,13 +514,13 @@ func packageChanges(pkg sourceview.PackageChange, room int) (list string, comple
 			if i == 0 {
 				return "", false
 			}
-			fmt.Fprintf(&text, "\t... and %s\n", counted(changes[i:]))
-			complete = false
-			break
+			fmt.Fprintf(&text, "\t... and %s\n", counted(pkg.Changes[shown:]))
+			return text.String() + end, false
 		}
 		text.WriteString(line)
+		shown += counts[i]
 	}
-	return text.String() + end, complete
+	return text.String() + end, true
 }
 
 func lineRange(change sourceview.Change) string {
@@ -558,7 +624,9 @@ func (s changedSet) queries(shows []string) (all []queryQuestion, left string) {
 				}
 			default:
 				for _, name := range functions {
-					add(pkg.Directory, name, "", show)
+					if name != "main" || pkg.Name != "main" || show == "callees" {
+						add(pkg.Directory, name, "", show)
+					}
 				}
 			}
 		}
@@ -571,7 +639,8 @@ func (s changedSet) queries(shows []string) (all []queryQuestion, left string) {
 
 // askable returns what the other answers are about: the names of the new and the
 // changed declarations, and all files on the disk that differ. Nothing uses a
-// test, so names of test files are left out.
+// test, so names of test files are left out. The main function is only in the
+// functions.
 func askable(pkg sourceview.PackageChange) (symbols, functions, files []string) {
 	files = slices.Concat(pkg.Rest, pkg.Broken)
 	for _, change := range pkg.Changes {
@@ -583,12 +652,15 @@ func askable(pkg sourceview.PackageChange) (symbols, functions, files []string) 
 			continue
 		}
 		for _, name := range change.Names {
-			if change.Token == token.FUNC && (name == "init" || name == "main") || slices.Contains(symbols, name) {
+			function := change.Token == token.FUNC
+			if function && name == "init" || slices.Contains(symbols, name) || slices.Contains(functions, name) {
 				continue
 			}
-			symbols = append(symbols, name)
-			if change.Token == token.FUNC {
+			if function {
 				functions = append(functions, name)
+			}
+			if !function || name != "main" || pkg.Name != "main" {
+				symbols = append(symbols, name)
 			}
 		}
 	}

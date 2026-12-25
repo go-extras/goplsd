@@ -3,6 +3,7 @@ package reminder_test
 import (
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,15 @@ func TestReminderOfAChange(t *testing.T) {
 		{"cd .. && git diff main -- app/lease", "goplsd query -C " + filepath.ToSlash(parent) + " --changed main app/lease"},
 		{"git diff --stat main; git diff main", "goplsd query --changed main"},
 
+		{"git diff --src-prefix old/ --anchored text main -- lease", "goplsd query --changed main lease"},
+		{"git diff --relative main", "goplsd query --changed main ."},
+		{"git -C lease diff --relative", "goplsd query -C " + filepath.ToSlash(filepath.Join(app, "lease")) + " --changed HEAD ."},
+		{"git diff --relative --no-relative main", "goplsd query --changed main"},
+
+		{"git diff --relative main -- lease", ""},
+		{"git diff --relative=lease main", ""},
+		{"git diff --diff-filter=A main", ""},
+		{"git diff -R main", ""},
 		{"git diff --stat main", ""},
 		{"git diff --name-only main", ""},
 		{"git diff --cached", ""},
@@ -69,7 +79,27 @@ func TestReminderOfAChange(t *testing.T) {
 				c.Assert(text, qt.Equals, "")
 				return
 			}
-			c.Assert(text, qt.Equals, "This shell command lists the Go declarations that the diff changes: `"+test.want+"`. Add --source for their complete source, or --refs for all their uses.")
+			c.Assert(text, qt.Matches, "This shell command lists the Go declarations that have changed .*: `"+regexp.QuoteMeta(test.want)+"`. Add --source for their complete source, or --refs for all their uses.")
+		})
+	}
+}
+
+// The command can compare more than the diff, and the reminder says so.
+func TestReminderOfAChangeNamesWhatItCompares(t *testing.T) {
+	t.Parallel()
+	app := filepath.Join(project(qt.New(t)), "app")
+	for command, want := range map[string]string{
+		"git diff":               "since HEAD, with all that is not committed",
+		"git diff HEAD":          "since HEAD, with all that is not committed",
+		"git diff HEAD~1 HEAD":   "since the last commit in common with HEAD~1, with all that is not committed",
+		"git diff main":          "since the last commit in common with main, with all that is not committed",
+		"git diff main...HEAD":   "since the last commit in common with main, with all that is not committed",
+		"git diff v1 v2":         "up to v2 since the last commit in common with v1",
+		"git diff ..origin/main": "up to origin/main since HEAD",
+	} {
+		t.Run(command, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(contextFor(c, t.TempDir(), app, "", command, time.Now()), qt.Contains, " have changed "+want+": `goplsd query --changed ")
 		})
 	}
 }
@@ -86,6 +116,8 @@ func TestReminderOfAChangeHasItsOwnPause(t *testing.T) {
 	c.Assert(text("", "git diff main", time.Minute), qt.Equals, "")
 	c.Assert(text("", "grep -rn 'func NewLease' .", time.Minute), qt.Contains, "goplsd query NewLease")
 	c.Assert(text("", "git diff main; grep -rn 'func NewLease' .", 12*time.Minute), qt.Contains, "goplsd query NewLease")
+	c.Assert(text("", "git diff main; grep -rn 'func NewLease' .", 13*time.Minute), qt.Contains, "--changed main")
+	c.Assert(text("", "git diff main; grep -rn 'func NewLease' .", 14*time.Minute), qt.Equals, "")
 	// The sandbox of Codex keeps its shell away from the service.
-	c.Assert(text("one", "git diff main", 12*time.Minute), qt.Matches, ".*`goplsd query --changed main`. Add --source for their complete source.")
+	c.Assert(text("one", "git diff main", 25*time.Minute), qt.Matches, ".*`goplsd query --changed main`. Add --source for their complete source.")
 }

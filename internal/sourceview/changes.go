@@ -232,23 +232,19 @@ func codeOf(source string) string {
 	var tokens scanner.Scanner
 	tokens.Init(set.AddFile("", set.Base(), len(source)), []byte(source), nil, 0)
 	var code strings.Builder
-	for comma := false; ; {
+	for separator := ""; ; {
 		_, kind, literal := tokens.Scan()
 		switch kind {
 		case token.EOF:
 			return code.String()
-		case token.SEMICOLON:
-			continue
-		case token.COMMA:
-			comma = true
+		case token.SEMICOLON, token.COMMA: // A line end is a semicolon, too.
+			separator = kind.String() + " "
 			continue
 		case token.RPAREN, token.RBRACK, token.RBRACE:
 		default:
-			if comma {
-				code.WriteString(", ")
-			}
+			code.WriteString(separator)
 		}
-		comma = false
+		separator = ""
 		code.WriteString(cmp.Or(literal, kind.String()) + " ")
 	}
 }

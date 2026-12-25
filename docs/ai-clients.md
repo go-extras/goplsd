@@ -218,7 +218,9 @@ of a directory, get no reminder.
 
 After a `git diff`, an agent usually reads the changed functions again, one by one.
 In a Go module, it gets the command that [lists them](#ask-about-a-change), such as
-`goplsd query --changed origin/main`. This reminder has a pause of its own.
+`goplsd query --changed origin/main`. The command starts at the last common commit
+and includes everything that is not committed, so it can show more than the diff.
+This reminder has a pause of its own.
 
 In Claude Code the plugin also looks at the calls of goplsd. They are about the directory in
 which the session started, unless they name another one. If the shell of the
@@ -552,7 +554,8 @@ declared in test files. `--errors` adds the compiler errors in the changed files
 a long list, one command answers only a part, and says for what a path is needed.
 
 The list and `--source` come from Git and need no service, so they also work in a
-sandbox. The other answers are about the files on the disk.
+sandbox. The other answers are about the files on the disk. If one of them changes
+while the command runs, a note says so. Files of more than 16 MB are not compared.
 
 ### Limits
 

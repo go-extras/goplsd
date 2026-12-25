@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,6 +46,7 @@ func TestQuestionsAboutChanges(t *testing.T) {
 			change(sourceview.Added, token.FUNC, "store/a_test.go", "TestOpen"), change(sourceview.Removed, token.FUNC, "store/gone.go", "Gone"),
 		}},
 		{Directory: ".", Name: "main", Changes: []sourceview.Change{change(sourceview.Changed, token.FUNC, "main.go", "main")}},
+		{Directory: "tool", Name: "tool", Changes: []sourceview.Change{change(sourceview.Changed, token.FUNC, "tool/a.go", "main")}},
 	}}
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	queries, left := set.queries([]string{"references", "callers", "callees"})
@@ -53,6 +55,10 @@ func TestQuestionsAboutChanges(t *testing.T) {
 		{Symbol: "Open|T.Close|x|y", File: in("store"), Show: []string{"references"}},
 		{Symbol: "Open|T.Close", File: in("store"), Show: []string{"callers"}},
 		{Symbol: "Open|T.Close", File: in("store"), Show: []string{"callees"}},
+		{Symbol: "main", File: root, Show: []string{"callees"}}, // Nothing calls it.
+		{Symbol: "main", File: in("tool"), Show: []string{"references"}},
+		{Symbol: "main", File: in("tool"), Show: []string{"callers"}},
+		{Symbol: "main", File: in("tool"), Show: []string{"callees"}},
 	})
 	queries, left = set.queries([]string{"diagnostics"})
 	c.Assert(left, qt.Equals, "")
@@ -60,7 +66,7 @@ func TestQuestionsAboutChanges(t *testing.T) {
 	for _, query := range queries {
 		files = append(files, query.File)
 	}
-	c.Assert(files, qt.DeepEquals, []string{in("store/a.go"), in("store/a_test.go"), in("store/a_windows.go"), in("store/b.go"), in("store/doc.go"), in("main.go")})
+	c.Assert(files, qt.DeepEquals, []string{in("store/a.go"), in("store/a_test.go"), in("store/a_windows.go"), in("store/b.go"), in("store/doc.go"), in("main.go"), in("tool/a.go")})
 
 	var many []sourceview.Change
 	for i := range 45 {
@@ -78,4 +84,50 @@ func TestQuestionsAboutChanges(t *testing.T) {
 	queries, left = set.queries([]string{"diagnostics"})
 	c.Assert(queries, qt.HasLen, maxChangedAsked)
 	c.Assert(left, qt.Contains, " and ")
+}
+
+func TestPackageChangesCountsDeclarations(t *testing.T) {
+	c := qt.New(t)
+	pkg := sourceview.PackageChange{Directory: "a", Name: "a", Changes: []sourceview.Change{
+		{Kind: sourceview.Changed, Token: token.FUNC, File: "a/a.go", First: 1, Last: 2, Head: "func F()"},
+	}}
+	for i := range 3 {
+		pkg.Changes = append(pkg.Changes, sourceview.Change{Token: token.CONST, File: "a/a.go", First: 4 + i, Last: 4 + i, Names: []string{fmt.Sprintf("Name%d", i)}})
+	}
+	list, complete := packageChanges(pkg, 1000)
+	c.Assert(complete, qt.IsTrue)
+	c.Assert(list, qt.Equals, "a (package a)\n\tchanged a.go:1-2 func F()\n\tnew a.go:4-6 const Name0, Name1, Name2\n")
+	list, complete = packageChanges(pkg, 110)
+	c.Assert(complete, qt.IsFalse)
+	c.Assert(list, qt.Equals, "a (package a)\n\tchanged a.go:1-2 func F()\n\t... and 3 new\n")
+}
+
+func TestListWithOnlyImportsIsShort(t *testing.T) {
+	c := qt.New(t)
+	var set changedSet
+	for i := range 1000 {
+		directory := fmt.Sprintf("some/directory%d", i)
+		set.packages = append(set.packages, sourceview.PackageChange{Directory: directory, Name: "p", Rest: []string{directory + "/file.go"}})
+	}
+	text, cut := set.list(queryOptions{changed: "HEAD"}, maxChangedText)
+	c.Assert(cut, qt.IsTrue)
+	c.Assert(len(text) < maxChangedText+100, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(text, qt.Matches, `(?s).*\nPackages left out, because the answer is long: \d+\n`)
+}
+
+func TestEditDuringTheCommand(t *testing.T) {
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	set := changedSet{root: root}
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		c.Assert(os.WriteFile(filepath.Join(root, name), []byte("package a\n"), 0o600), qt.IsNil)
+		set.after = append(set.after, sourceview.FileVersion{Path: name, Content: []byte("package a\n")})
+	}
+	c.Assert(set.editedSince(c.Context()), qt.Equals, "")
+	c.Assert(os.WriteFile(filepath.Join(root, "b.go"), []byte("package b\n"), 0o600), qt.IsNil)
+	c.Assert(os.Remove(filepath.Join(root, "c.go")), qt.IsNil)
+	c.Assert(set.editedSince(c.Context()), qt.Contains, "than the other answers: b.go, c.go. Repeat the command.")
+	set.end = "a commit"
+	c.Assert(set.editedSince(c.Context()), qt.Equals, "")
 }

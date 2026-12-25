@@ -219,3 +219,23 @@ func TestQueryChangedFails(t *testing.T) {
 		c.Check(stderr, qt.Contains, test.want)
 	}
 }
+
+// A file that cannot be compared has not lost its declarations.
+func TestQueryChangedSkipsLargeFiles(t *testing.T) {
+	c := qt.New(t)
+	fixture := newGitFixture(t)
+	large := "package a\n\nfunc F() {}\n" + strings.Repeat("//"+strings.Repeat("x", 1021)+"\n", 16<<10)
+	fixture.write(map[string]string{"a.go": "package a\n\nfunc F() {}\n", "b.go": large, "c.go": "package a\n"})
+	fixture.git("add", ".")
+	fixture.git("commit", "-q", "-m", "one")
+	fixture.write(map[string]string{"a.go": large, "b.go": "package a\n\nfunc F() {}\n", "c.go": "package a\n\nfunc G() {}\n"})
+	code, stdout, stderr := fixture.query("--changed", "HEAD")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	const want = "\n\n. (package a)\n\tnew c.go:3 func G()\n\nNot compared, because they are not regular files or larger than 16 MB: a.go, b.go\n"
+	c.Assert(strings.HasSuffix(stdout, want), qt.IsTrue, qt.Commentf(stdout))
+	fixture.git("commit", "-q", "-a", "-m", "two")
+	fixture.git("checkout", "-q", "HEAD~1")
+	code, stdout, stderr = fixture.query("--changed", "main~1..main")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(strings.HasSuffix(stdout, want), qt.IsTrue, qt.Commentf(stdout))
+}
