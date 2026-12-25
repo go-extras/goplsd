@@ -68,6 +68,7 @@ goplsd query store.go --source (the source of all declarations in a file)
 goplsd query ./store store.go (what a package or a file declares)
 goplsd query --search Lease (parts of names)
 goplsd query NewLease --refs Lease.Release --search Pool (several questions; each flag is for the ones after it)
+goplsd query --changed origin/main --refs (the declarations that a branch changes, and all their uses; --source shows them as a whole)
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`
 	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go files, its MCP tool go_query is the simpler route: use it wherever you would search with grep or rg, or read with cat, head or sed -n. One call takes several questions:
 {"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"internal/store"},{"file":"store.go","show":["source"]}]}
@@ -156,7 +157,11 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
-	err = writeIfDue(stdout, c.remind(lookups, s.Project), c, s)
+	if text := c.remind(lookups, s.Project); text != "" {
+		err = writeIfDue(stdout, text, "", c, s)
+	} else {
+		err = writeIfDue(stdout, c.remindOfChange(s.Environment), "diff", c, s)
+	}
 	if s.Load != nil {
 		for _, module := range modules {
 			s.Load(ctx, module)
@@ -165,11 +170,16 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	return err
 }
 
-func writeIfDue(stdout io.Writer, text string, c call, s Session) error {
+// writeIfDue writes a reminder. Each topic has a pause of its own.
+func writeIfDue(stdout io.Writer, text, topic string, c call, s Session) error {
 	if text == "" {
 		return nil
 	}
-	due, err := mark(s.Marks, c.Session+"\x00"+c.Agent, s.Now)
+	session := c.Session + "\x00" + c.Agent
+	if topic != "" {
+		session += "\x00" + topic
+	}
+	due, err := mark(s.Marks, session, s.Now)
 	if err != nil || !due {
 		return err
 	}
@@ -332,6 +342,23 @@ func (c call) remind(lookups []lookup, started string) string {
 		return "goplsd finds declarations by a part of their name: go_query " + call + "."
 	}
 	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
+}
+
+// remindOfChange names the shell command for a git diff. It lists the changed
+// declarations without the service, so it also works in the sandbox of Codex.
+func (c call) remindOfChange(environment func(string) (string, bool)) string {
+	if c.Tool != "Bash" {
+		return ""
+	}
+	query := changedQuery(parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment}), c.Dir)
+	if query == "" {
+		return ""
+	}
+	more := " Add --source for their complete source"
+	if c.Turn == "" {
+		more += ", or --refs for all their uses"
+	}
+	return "This shell command lists the Go declarations that the diff changes: `" + query + "`." + more + "."
 }
 
 // searchArguments returns the arguments of ripgrep for a call of the search tool

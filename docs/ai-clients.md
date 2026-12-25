@@ -216,6 +216,10 @@ usual forms of `grep`, `rg`, `git grep` and `sed -n`, also with variables that t
 command itself sets. Other searches, such as one for a text or for all functions
 of a directory, get no reminder.
 
+After a `git diff`, an agent usually reads the changed functions again, one by one.
+In a Go module, it gets the command that [lists them](#ask-about-a-change), such as
+`goplsd query --changed origin/main`. This reminder has a pause of its own.
+
 In Claude Code the plugin also looks at the calls of goplsd. They are about the directory in
 which the session started, unless they name another one. If the shell of the
 agent is in another worktree, the agent gets a line with the `dir` to add.
@@ -510,6 +514,47 @@ package. Such a flag is for the questions after it, up to the next one. The thir
 line above shows the source of `NewLease`, the uses of `Lease.Release` and the names
 with `Pool`. A flag at the end of the line is for the questions before it.
 `goplsd query --help` lists all flags.
+
+### Ask about a change
+
+A review usually starts with `git diff`, which shows lines and not the functions
+around them. `--changed` lists the declarations that a branch changes, package by
+package:
+
+```sh
+goplsd query --changed origin/main
+goplsd query --changed origin/main --refs internal/store
+```
+
+```text
+Go declarations that have changed since 03554f85b2d4, the last commit in common with origin/main, in internal/store, with the changes that are not committed
+Paths are relative to /home/me/project
+
+internal/store (package store)
+	new lease.go:10-12 func (l *Lease) Release()
+	changed store.go:3-9 func Open(name string, wait bool) error
+		before: func Open(name string) error
+	comments store.go:11-14 func Close()
+	removed gone.go func Gone()
+```
+
+The list compares the files on the disk with the last common commit, and new
+files count before `git add`. A range such as `v1.0..v1.1` compares two commits.
+With paths, the answer is only about these files or directories. A declaration
+that has moved to another file of its package has not changed. `comments` means
+that only a comment or the format is different. The comparison knows no types: a
+constant that gets another value only through `iota` or another constant is not
+in the list.
+
+`--source` adds the source of the new and the changed declarations. `--refs`,
+`--callers` and `--callees` add their uses and calls, without those that are
+declared in test files. `--errors` adds the compiler errors in the changed files. For
+a long list, one command answers only a part, and says for what a path is needed.
+
+The list and `--source` come from Git and need no service, so they also work in a
+sandbox. The other answers are about the files on the disk.
+
+### Limits
 
 An agent sees only the start of a long command output. The answer therefore
 ends after 28 KB. The parts that are cut say so, and there is a note on the

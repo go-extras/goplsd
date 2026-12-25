@@ -51,6 +51,17 @@ For example, this shows the source of Open and all uses of Close and Lease:
 
   goplsd query Open --refs Close Lease
 
+Instead of questions, one flag asks about a change. Then the arguments are
+files or directories that limit it:
+
+  --changed REV  the declarations that are new, changed or removed since the
+                 last common commit with a revision such as origin/main, also if
+                 they are not committed; a range such as v1.0..v1.1 works, too.
+                 --source, --refs, --callers, --callees and --errors add these
+                 answers about the new and the changed ones
+
+  goplsd query --changed origin/main --refs
+
 These flags are about all questions:
 
   --tests        --search looks in _test.go files, too
@@ -70,6 +81,10 @@ type queryOptions struct {
 	dir        string
 	tests      bool
 	questions  []queryArgument
+
+	changed string   // a revision or a range, or "" without --changed
+	paths   []string // the limits for it
+	shows   []string // the answers about its declarations
 }
 
 // queryArgument is a question of the command line with the flags for it.
@@ -105,7 +120,14 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
-	text, answered, cut, err := ask(ctx, opt, build)
+	if opt.changed != "" {
+		return runChanged(ctx, opt, stdout, stderr, build)
+	}
+	queries := make([]queryQuestion, len(opt.questions))
+	for i, argument := range opt.questions {
+		queries[i] = opt.question(argument)
+	}
+	text, answered, cut, err := ask(ctx, opt, queries, build)
 	if err != nil {
 		return fail(stderr, withoutService(err), exitFailure)
 	}
@@ -143,6 +165,7 @@ func parseQuery(args []string) (queryOptions, error) {
 	fs.StringVar(&opt.runtimeDir, "runtime-dir", filepath.Join(cache, "goplsd", "run"), "")
 	fs.StringVar(&opt.dir, "C", ".", "")
 	fs.BoolVar(&opt.tests, "tests", false, "")
+	fs.StringVar(&opt.changed, changedFlag, "", "")
 	var flags, next []string // for the questions so far, and since the last one
 	choose := func(name string) {
 		fs.BoolFunc(name, "", func(value string) error {
@@ -177,26 +200,18 @@ func parseQuery(args []string) (queryOptions, error) {
 			}
 		}
 	}
-	if len(opt.questions) == 0 {
-		return opt, errors.New("query needs a name, a place or a file; run goplsd query --help")
+	about := false
+	fs.Visit(func(set *flag.Flag) { about = about || set.Name == changedFlag })
+	switch {
+	case about:
+		err = opt.aboutChange(next)
+	case len(opt.questions) == 0:
+		err = errors.New("query needs a name, a place or a file; run goplsd query --help")
+	default:
+		err = opt.endFlags(first, flags, next)
 	}
-	for _, name := range next { // Flags at the end have no question after them.
-		if !slices.Contains(flags, name) {
-			flags = append(slices.Clip(flags), name)
-		}
-	}
-	for i := range opt.questions[first:] {
-		opt.questions[first+i].flags = flags
-	}
-	searches := false
-	for _, question := range opt.questions {
-		searches = searches || slices.Contains(question.flags, searchFlag)
-		if len(question.flags) > 1 && (slices.Contains(question.flags, searchFlag) || slices.Contains(question.flags, packageFlag)) {
-			return opt, errors.New("--search and --package cannot be combined with each other or with another answer")
-		}
-	}
-	if opt.tests && !searches {
-		return opt, errors.New("--tests requires --search; the other answers include the test files")
+	if err != nil {
+		return opt, err
 	}
 	for _, path := range []*string{&opt.runtimeDir, &opt.dir} {
 		if *path, err = filepath.Abs(*path); err != nil {
@@ -208,6 +223,52 @@ func parseQuery(args []string) (queryOptions, error) {
 		opt.dir = canonical
 	}
 	return opt, nil
+}
+
+// endFlags gives the flags after the last question to those from first on, which
+// have the same flags already. It also checks all of them.
+func (opt *queryOptions) endFlags(first int, flags, last []string) error {
+	for _, name := range last {
+		if !slices.Contains(flags, name) {
+			flags = append(slices.Clip(flags), name)
+		}
+	}
+	for i := range opt.questions[first:] {
+		opt.questions[first+i].flags = flags
+	}
+	searches := false
+	for _, question := range opt.questions {
+		searches = searches || slices.Contains(question.flags, searchFlag)
+		if len(question.flags) > 1 && (slices.Contains(question.flags, searchFlag) || slices.Contains(question.flags, packageFlag)) {
+			return errors.New("--search and --package cannot be combined with each other or with another answer")
+		}
+	}
+	if opt.tests && !searches {
+		return errors.New("--tests requires --search; the other answers include the test files")
+	}
+	return nil
+}
+
+// aboutChange takes the arguments as the limits of --changed. The place of the
+// other flags has no meaning with it.
+func (opt *queryOptions) aboutChange(flags []string) error {
+	if from, _ := revisionsOf(opt.changed); from == "" {
+		return errors.New("--changed needs a revision such as origin/main or HEAD")
+	}
+	for _, argument := range opt.questions {
+		opt.paths = append(opt.paths, argument.text)
+		flags = append(flags, argument.flags...)
+	}
+	opt.questions = nil
+	if opt.tests || slices.Contains(flags, searchFlag) || slices.Contains(flags, packageFlag) {
+		return errors.New("--changed cannot be combined with --search, --package or --tests")
+	}
+	for _, s := range queryShows {
+		if slices.Contains(flags, s.flag) {
+			opt.shows = append(opt.shows, s.show)
+		}
+	}
+	return nil
 }
 
 // question returns the query for one argument. Paths are relative to dir, as in
@@ -269,11 +330,7 @@ func projectDir(ctx context.Context, dir string) string {
 
 // ask sends the questions to the service as an MCP client. The project of the
 // directory loads or stays loaded as for any other client.
-func ask(ctx context.Context, opt queryOptions, build version.Info) (text string, answered, cut bool, resultErr error) {
-	queries := make([]queryQuestion, len(opt.questions))
-	for i, argument := range opt.questions {
-		queries[i] = opt.question(argument)
-	}
+func ask(ctx context.Context, opt queryOptions, queries []queryQuestion, build version.Info) (text string, answered, cut bool, resultErr error) {
 	// With a look-up, the service can register the project. The look-up itself
 	// finds none, because each call names its directory.
 	request := service.Request{Version: service.ProtocolVersion, Operation: "mcp", Lookup: rand.Text(),
