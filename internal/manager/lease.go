@@ -128,6 +128,11 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 
 func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
 	m, e := l.manager, l.entry
+	if l.ctx.Err() != nil {
+		// The callback below would cancel the request at some moment. The caller
+		// could not tell this from its own cancellation, and would not attach again.
+		return nil, nil, Metadata{}, nil, nil, requestError(parent, l.Metadata().Identity, contract.CodeStaleGeneration, nil)
+	}
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
 	cleanup := func() { stop(); cancel() }

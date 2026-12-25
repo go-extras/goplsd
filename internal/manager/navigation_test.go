@@ -350,6 +350,24 @@ func TestCatalogLooksAtNoFiles(t *testing.T) {
 	code(t, err, contract.CodeStaleGeneration)
 }
 
+// A connection attaches again if its lease is stale, but not if a request was
+// canceled. The end of the lease must not look like the latter.
+func TestRequestAfterTheLeaseIsStale(t *testing.T) {
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{register: true}, nil)
+	lease, err := m.Acquire(t.Context(), fixture(t, "one"), "client", 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	for range 1000 { // The wrong answer needed a certain order of goroutines.
+		_, _, err = lease.Catalog(t.Context())
+		code(t, err, contract.CodeStaleGeneration)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err = lease.Catalog(canceled)
+	code(t, err, contract.CodeCancelled)
+}
+
 func TestCatalogChecksItsAnswer(t *testing.T) {
 	c := qt.New(t)
 	factory := &fakeFactory{onList: func(s *fakeSession) { s.crash() }}
