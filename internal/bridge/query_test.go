@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,16 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 	var named place
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return SourceAnswer{}, err
+	}
+	if tool == sourceview.PackageFile {
+		if strings.HasSuffix(named.File, "absent") {
+			return SourceAnswer{Text: "`absent` does not exist.\n", Failed: true}, nil
+		}
+		var found SourceAnswer
+		for _, name := range named.Symbols {
+			found.Declared = append(found.Declared, sourceview.Declared{File: "found.go", Name: "its." + name})
+		}
+		return found, nil
 	}
 	answer := SourceAnswer{Text: "Paths are relative to " + selection.Root + "\n\nfiles " + tool + " " + string(arguments) + "\n"}
 	positions := sourceview.Positions(named.Symbols)
@@ -123,6 +134,67 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		}
 		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// The engine takes a file, and an agent often knows only the directory.
+func TestQueryAboutNamesInAPackage(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots...)}, Selection{Root: roots[0]})
+		for _, test := range []struct {
+			name, symbol, file string
+			show               []string
+			want               string
+		}{
+			{"all answers", "T.M | G", "lib/store", []string{"source", "references", "callers"}, askedFor(
+				`# 1. source of T.M|G`, `main {"file":"found.go","symbols":["its.T.M","its.G"]}`, ``,
+				`# 1. references of T.M|G`, `main {"file":"found.go","symbol":"its.T.M|its.G"}`, ``,
+				`# 1. callers of T.M`, `main {"direction":"callers","file":"found.go","symbol":"its.T.M"}`, ``,
+				`# 1. callers of G`, `main {"direction":"callers","file":"found.go","symbol":"its.G"}`)},
+			{"in one text", "lib/store:G|F", "", nil, askedFor(`# 1. source of G|F`, `main {"file":"found.go","symbols":["its.G","its.F"]}`)},
+			{"directory above", "..:G", "", nil, askedFor(`# 1. source of G`, `main {"file":"found.go","symbols":["its.G"]}`)},
+			{"file in one text", "a.go:G", "", nil, askedFor(`# 1. source of G`, `main {"file":"a.go","symbols":["G"]}`)},
+			{"another project", "G", roots[1], nil, askedFor(`# 1. source of G`, `other {"file":"found.go","symbols":["its.G"]}`)},
+			{"absent directory", "G", "lib/absent", nil, askedFor(`# 1. source of G (failed)`, "`absent` does not exist.")},
+		} {
+			question := map[string]any{"symbol": test.symbol, "show": test.show}
+			if test.file != "" {
+				question["file"] = test.file
+			}
+			c.Check(answer(t, client, queryTool, map[string]any{"queries": []any{question}}), qt.Equals, test.want, qt.Commentf(test.name))
+		}
+		closeClient()
+	})
+}
+
+// The engine refuses a directory, so it must not get one while nobody knows the
+// project that can resolve it.
+func TestPackageOfAnUnknownProject(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		waiting := &connection{router: queryRouter{newCheckoutRouter()}, located: make(chan struct{})}
+		call := &mcp.CallToolParamsRaw{Name: usesTool, Arguments: json.RawMessage(`{"file":"lib/store","symbol":"Open"}`)}
+		_, result, err := waiting.withPackage(t.Context(), call)
+		c.Assert(result, qt.IsNil)
+		failure, ok := errors.AsType[*contract.Error](err)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+
+		close(waiting.located) // without a project
+		same, result, err := waiting.withPackage(t.Context(), call)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result, qt.IsNil)
+		c.Assert(same, qt.Equals, call)
+
+		// The launcher can also select it right after the look-up.
+		waiting.target = Selection{Root: t.TempDir()}
+		c.Assert(waiting.expectsSource(), qt.IsTrue)
+		waiting.err = errors.New("closed")
+		c.Assert(waiting.expectsSource(), qt.IsFalse)
 	})
 }
 

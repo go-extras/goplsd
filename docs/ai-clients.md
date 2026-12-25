@@ -189,6 +189,16 @@ They show the [shell command](#ask-in-a-shell-line) with the usual questions, or
 module, or to a checkout with one, and if the service runs. It also asks the service to
 [load the project](runtime.md#load-a-project-before-the-first-question).
 
+Some clients give their own advice about searching. In its auto mode, Claude Code
+suggests to read files with `cat` and `sed` and to search with `grep`. An agent
+follows its instruction file more closely than the text at the start. If your
+agents still search Go code as text, add this line to `CLAUDE.md` or `AGENTS.md`
+of the project, or to `~/.claude/CLAUDE.md` for all projects:
+
+```markdown
+To find and read Go declarations and their uses, use `goplsd query`, or the MCP tool `go_query`, in place of `grep`, `rg`, `cat`, `head` and `sed -n`. `goplsd query --help` shows the forms. For comments, strings, other patterns and the exact text of a whole file, search and read the text.
+```
+
 #### A reminder during long sessions
 
 An agent reads the instructions of the MCP server at the start. After some
@@ -490,6 +500,7 @@ goplsd query NewLease --refs Lease.Release --search Pool
 | --- | --- |
 | `Lease.Release`, `lib.Foo` | The source of the declaration. |
 | `store.go:Open` | The same for the name as this file means it. |
+| `./store:Open` | The same for the package in this directory. |
 | `store.go:120`, `store.go:120-160` | The declaration at a line, or those in a range. |
 | `store.go`, `./store` | What a file or the package in a directory declares. |
 
@@ -544,6 +555,10 @@ lines. A field shows its struct, and a constant its group if that has fewer
 than 60 lines. If two or three declarations have the name, the answer shows all
 of them. If there are more, it lists them. A declaration with more than 400
 lines is cut, and an answer has at most 60 KB. Both cases are marked.
+
+If several packages have the name, set `file` to a Go file that uses the right one,
+or to the directory of its package. `go_symbol_references` and
+`go_call_hierarchy` take such a directory, too.
 
 The tool also finds declarations in imported packages, such as
 `http.Client.Do`. It answers while the project is still loading, and for files

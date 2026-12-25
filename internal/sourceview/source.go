@@ -57,7 +57,8 @@ func plainName(name string) string {
 
 func fitName(name, pkg, importPath, declared string) fit {
 	if qualifier, ok := strings.CutSuffix(name, "."+declared); ok &&
-		(qualifier == pkg || qualifier == importPath || strings.HasSuffix(importPath, "/"+qualifier)) {
+		(qualifier == pkg || qualifier == importPath || strings.HasSuffix(importPath, "/"+qualifier) ||
+			strings.HasSuffix(pkg, "_test") && qualifier == importPath+"_test") {
 		return fitQualified
 	}
 	switch {

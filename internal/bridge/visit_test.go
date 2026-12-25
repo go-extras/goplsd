@@ -692,7 +692,9 @@ func TestFileThatIsNoGoFileIsRefusedAtOnce(t *testing.T) {
 	defer closeAll()
 	for _, tool := range fileTools {
 		c.Assert(answer(t, client, tool, map[string]any{"file": filepath.Join(roots[1], "go.mod")}), qt.Contains, "is not one")
-		c.Assert(answer(t, client, tool, map[string]any{"file": roots[1], "symbols": []string{"F"}}), qt.Contains, "is a directory")
+		if !slices.Contains(packageTools, tool) {
+			c.Assert(answer(t, client, tool, map[string]any{"file": roots[1], "symbols": []string{"F"}}), qt.Contains, "is a directory")
+		}
 	}
 	c.Assert(router.loads, qt.HasLen, 0)
 	c.Assert(router.lookups, qt.HasLen, 0)

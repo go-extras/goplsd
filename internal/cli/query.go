@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +30,8 @@ search the text. A question is one of
 
   Lease.Release       a function, method, type, field, variable or constant;
                       also lib.Foo of an imported package, or Foo|T.Method
-  store.go:Open       the name as this file means it
+  store.go:Open       the name as this file means it; ./store:Open is the one of
+                      a package
   store.go:120        the declaration at a line, also store.go:120-160
   store.go  ./store   a file, or the directory of a package: its declarations
 
@@ -64,9 +64,6 @@ is 1 if no question has an answer.
 
 // queryTool is the MCP tool that answers.
 const queryTool = "go_query"
-
-// symbolInFile is a name together with the file in which it has a meaning.
-var symbolInFile = regexp.MustCompile(`^(.+\.go):([\pL_].*)$`)
 
 type queryOptions struct {
 	runtimeDir string
@@ -236,8 +233,8 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 		}
 		return path
 	}
-	if match := symbolInFile.FindStringSubmatch(argument); match != nil {
-		return queryQuestion{Symbol: match[2], File: existing(match[1]), Show: show}
+	if place, name, ok := bridge.SymbolIn(argument); ok {
+		return queryQuestion{Symbol: name, File: existing(place), Show: show}
 	}
 	if file, lines, ok := strings.Cut(argument, ".go:"); ok {
 		return queryQuestion{Symbol: existing(file+".go") + ":" + lines, Show: show}

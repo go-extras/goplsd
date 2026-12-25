@@ -94,6 +94,9 @@ func Tools() []string {
 
 // Call answers one tool call.
 func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage) (Answer, error) {
+	if tool == PackageFile {
+		return v.fileOfPackage(ctx, arguments)
+	}
 	ask := questions[tool]
 	if ask == nil {
 		return Answer{}, ErrNoAnswer

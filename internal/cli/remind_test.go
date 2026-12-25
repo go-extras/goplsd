@@ -162,7 +162,7 @@ func TestCommandsForTheStartOfAnAgent(t *testing.T) {
 	}
 
 	commands := regexp.MustCompile(`(?m)^goplsd (query [^(\n]*?) \(`).FindAllStringSubmatch(introduction(project), -1)
-	c.Assert(commands, qt.HasLen, 5)
+	c.Assert(commands, qt.HasLen, 7)
 	for _, command := range commands {
 		var out, problems strings.Builder
 		args := append([]string{"query", "--runtime-dir", filepath.Join(project, "none"), "-C", project}, strings.Fields(command[1])[1:]...)
@@ -181,7 +181,7 @@ func TestCommandsForTheStartOfAnAgent(t *testing.T) {
 		}
 	}
 	c.Assert(decoder.Decode(&query), qt.IsNil)
-	c.Assert(query.Queries, qt.HasLen, 5)
+	c.Assert(query.Queries, qt.HasLen, 6)
 }
 
 func readPlugin(c *qt.C, elements ...string) []byte {

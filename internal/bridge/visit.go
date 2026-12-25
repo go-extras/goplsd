@@ -83,7 +83,7 @@ func placesOf(params *mcp.CallToolParamsRaw) (places, *mcp.CallToolParamsRaw, er
 		if info, err := os.Stat(absolutePath(named.File)); err == nil {
 			wrong := filepath.Ext(named.File) != ".go"
 			if info.IsDir() {
-				wrong = !asksForOutline(params)
+				wrong = !slices.Contains(packageTools, params.Name)
 			}
 			if wrong {
 				return places{}, nil, contract.NewNotGoFileError(info.IsDir())
@@ -572,7 +572,7 @@ func withPath(tools []*mcp.Tool) []*mcp.Tool {
 
 // The engine does not know the outline, so its schema does not have it.
 const (
-	outlineFile = "the absolute path to a file that declares or uses the symbols. Omit it if you know only the names. " +
+	outlineFile = "the absolute path to a file that declares or uses the symbols, or to the directory of their package. Omit it if you know only the names. " +
 		"Without symbols, the file or the directory of the package to list"
 	outlineDescription = "\n\nWithout symbols, it lists what a file or a package declares, with the signatures and lines: " +
 		`{"file": "/path/to/file.go"} or {"file": "/path/to/package"}. This also works while the project is loading.` + "\n"

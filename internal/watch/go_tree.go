@@ -40,7 +40,8 @@ func ListGoFiles(ctx context.Context, options Options) (*GoTree, error) {
 }
 
 // ListPackageFiles lists those of the files from ListGoFiles that are in one
-// directory. It reads no other directories except the parents of this one.
+// directory. It reads no other directories except the parents of this one. If the
+// directory belongs to a vendored package, it lists its files, too.
 func ListPackageFiles(ctx context.Context, options Options, directory string) (*GoTree, error) {
 	return listGoFiles(ctx, options, filepath.Clean(directory))
 }
@@ -98,7 +99,7 @@ func (t *GoTree) list(ctx context.Context, options Options, filters directoryFil
 		include, descend := filters.selects(options, logical)
 		switch {
 		case entry.IsDir():
-			if !descend || name == "testdata" || name == "vendor" || slices.Contains(options.ExcludedRoots, logical) || only != "" && !Within(logical, only) {
+			if !descend || name == "testdata" || name == "vendor" && only == "" || slices.Contains(options.ExcludedRoots, logical) || only != "" && !Within(logical, only) {
 				continue
 			}
 			if err := t.list(ctx, options, filters, root, base, relative, only); err != nil {

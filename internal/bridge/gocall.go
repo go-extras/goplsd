@@ -103,6 +103,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	if serving, params, answer.leave, err = c.projectOf(ctx, asked); err != nil {
 		return answer, err
 	}
+	if params, answer.result, err = serving.withPackage(ctx, params); err != nil || answer.result != nil {
+		return answer, err
+	}
 	if params, answer.result, err = serving.withFiles(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
@@ -149,6 +152,62 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	return answer, nil
 }
 
+// packageTools take the directory of a package in place of a file.
+var packageTools = []string{outlineTool, usesTool, callsTool}
+
+// withPackage replaces such a directory by a file of the package that declares
+// the names. The engine takes only a file there. The result tells what is wrong
+// with the directory.
+func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolParamsRaw, *mcp.CallToolResult, error) {
+	if !slices.Contains(packageTools, params.Name) || asksForOutline(params) {
+		return params, nil, nil
+	}
+	var named place
+	arguments := make(map[string]any)
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" && !c.isDirectory(ctx, named.File) {
+		return params, nil, nil // The engine explains wrong arguments.
+	}
+	var names []string
+	for _, name := range append(strings.Split(named.Symbol, "|"), named.Symbols...) {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return params, nil, nil
+	}
+	question, err := json.Marshal(map[string]any{"file": named.File, "symbols": names})
+	if err != nil {
+		return nil, nil, err
+	}
+	found, err := c.sourceAnswer(ctx, &mcp.CallToolParamsRaw{Name: sourceview.PackageFile, Arguments: question})
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case found == nil && c.expectsSource():
+		return nil, nil, contract.NewError(contract.CodeNotReady, contract.Identity{}, errors.New("the project is not known yet"))
+	case found == nil:
+		return params, nil, nil // The caller explains that there is no project.
+	case found.Failed || len(found.Declared) != len(names):
+		return nil, problem(found.Text), nil
+	}
+	for i, declared := range found.Declared {
+		names[i], arguments["file"] = declared.Name, declared.File
+	}
+	if named.Symbol != "" {
+		arguments["symbol"] = strings.Join(names, "|")
+	} else {
+		arguments["symbols"] = names
+	}
+	data, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := *params
+	next.Arguments = data
+	return &next, nil, nil
+}
+
 // withFiles replaces a file name without its directory, such as cli.go, by the
 // path of the only file with this name. Tests and compilers print such names,
 // and the engine does not find them. The result tells what is wrong with one.
@@ -184,20 +243,20 @@ func (c *connection) withFiles(ctx context.Context, params *mcp.CallToolParamsRa
 		return name, nil, nil
 	}
 	for argument, name := range map[string]string{"file": named.File, "from_file": named.FromFile} {
-		path, wrong, err := whole(name)
+		found, wrong, err := whole(name)
 		if wrong != nil || err != nil {
 			return nil, wrong, err
 		}
-		if path != name {
-			arguments[argument] = path
+		if found != name {
+			arguments[argument] = found
 		}
 	}
 	for i, name := range named.Files {
-		path, wrong, err := whole(name)
+		found, wrong, err := whole(name)
 		if wrong != nil || err != nil {
 			return nil, wrong, err
 		}
-		named.Files[i] = path
+		named.Files[i] = found
 	}
 	if !replaced {
 		return params, nil, nil
@@ -216,14 +275,35 @@ func (c *connection) withFiles(ctx context.Context, params *mcp.CallToolParamsRa
 
 // hasFile reports whether a relative path names a file of the project.
 func (c *connection) hasFile(name string) bool {
-	c.mu.Lock()
-	root := c.target.Root
-	c.mu.Unlock()
-	if root == "" {
+	path := c.inProject(name)
+	if path == "" {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
+	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// isDirectory reports whether a path names a directory. Its name can end with .go.
+func (c *connection) isDirectory(ctx context.Context, name string) bool {
+	path := absolutePath(name)
+	if path == "" {
+		if c.awaitTarget(ctx) != nil {
+			return false
+		}
+		path = c.inProject(name)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// inProject returns "" as long as the project is not known.
+func (c *connection) inProject(name string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.target.Root == "" {
+		return ""
+	}
+	return filepath.Join(c.target.Root, filepath.FromSlash(name))
 }
 
 // withNames replaces a position such as cli.go:133 by the declaration there.
