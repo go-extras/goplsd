@@ -150,7 +150,8 @@ shop/a_test.go (package shop_test)
 	c.Check(answer.Text, qt.Equals, "`"+filepath.Join(root, "shop", "absent.go")+"` does not exist.\n")
 }
 
-// A long answer has the first files, and tells how much is in the others.
+// The answer for a large package has only names. If even these are too many, it
+// tells how many are in a file.
 func TestLongOutline(t *testing.T) {
 	c := qt.New(t)
 	functions := func(count int) string {
@@ -165,18 +166,20 @@ func TestLongOutline(t *testing.T) {
 	for i := range names {
 		names[i] = fmt.Sprintf("N%d", i)
 	}
+	manyNames := strings.ReplaceAll(functions(500), "func F", "func "+strings.Repeat("Long", 12))
 	// 250 lines of more than 170 bytes are too much.
 	long := strings.ReplaceAll(functions(250), "()", "("+strings.Repeat("p int, ", 23)+")")
 	files := map[string]string{
 		"go.mod":    "module example.com/app\n",
 		"big/a.go":  functions(399),
 		"big/b.go":  functions(2),
-		"big/c.go":  functions(1),
+		"big/c.go":  "package big\n\ntype T struct{}\n\nfunc (t *T) M() {}\n\nconst A, B = 1, 2\n\nfunc broken( {\n",
+		"many/a.go": functions(399),
+		"many/b.go": manyNames,
+		"many/c.go": "package big\n\nfunc One() {}\n",
 		"one/a.go":  functions(402),
 		"long/a.go": long,
 		"long/b.go": long,
-		"half/a.go": long[:len(long)*4/5],
-		"half/b.go": long[:len(long)*2/5],
 		"wide/a.go": "package wide\n\nvar " + strings.Join(names, ", ") + " int\n\nfunc Long(" + strings.Repeat("parameter int, ", 20) + ") {}\n\nvar (\n\t" + strings.Join(names, " int\n\t") + " int\n)\n",
 	}
 	for i := range 1500 {
@@ -185,17 +188,21 @@ func TestLongOutline(t *testing.T) {
 	view, _ := newView(t, files)
 	view.MaxFiles = 2000
 	answer := outline(t, view, "big")
-	c.Check(answer.Text, qt.Contains, "\t400 func F398()\n\nThe answer is long, so these files are only counted. Ask for one of them:\n"+
-		"\tbig/b.go (package big): 2 declarations\n\tbig/c.go (package big): 1 declaration\n")
+	c.Check(answer.Text, qt.Contains, "\n\nThe package is large, so these are only the names. The answer for one of the files has signatures and lines.\n\nbig/a.go (package big): F000, F001, ")
+	c.Check(answer.Text, qt.Contains, ", F398\nbig/b.go (package big): F000, F001\nbig/c.go (package big) with syntax errors, so declarations can be missing: T, T.M, A, B, broken\n")
+	c.Check(outline(t, view, "big/c.go").Text, qt.Contains, "\t5 func (t *T) M()\n")
+	answer = outline(t, view, "many")
+	c.Check(answer.Text, qt.Contains, ", F398\nmany/b.go (package big): 500 declarations\nmany/c.go (package big): One\n")
+	c.Check(len(answer.Text) < 27<<10, qt.IsTrue)
 	c.Check(outline(t, view, "one").Text, qt.Contains, "\t401 func F399()\n\t... and 2 more declarations from line 402 on\n")
-	answer = outline(t, view, "long")
-	c.Check(len(answer.Text) > 39<<10 && len(answer.Text) < 41<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))
-	c.Check(answer.Text, qt.Matches, `(?s).*\n\t\.\.\. and \d+ more declarations from line \d+ on\n\nThe answer is long, .*\n\tlong/b\.go \(package big\): 250 declarations\n`)
-	c.Check(outline(t, view, "long/b.go").Text, qt.Contains, "\t2 func F000(")
-	c.Check(outline(t, view, "half").Text, qt.Matches, `(?s).*\n\nThe answer is long, .*\n\thalf/b\.go \(package big\): \d+ declarations\n`)
+	c.Check(outline(t, view, "long").Text, qt.Contains, "\nlong/b.go (package big): F000, F001, ")
+	answer = outline(t, view, "long/b.go")
+	c.Check(answer.Text, qt.Contains, "\t2 func F000(")
+	c.Check(len(answer.Text) > 25<<10 && len(answer.Text) < 27<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))
+	c.Check(answer.Text, qt.Matches, `(?s).*\n\t\.\.\. and \d+ more declarations from line \d+ on\n`)
 	answer = outline(t, view, "empty")
-	c.Check(len(answer.Text) > 40<<10 && len(answer.Text) < 50<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))
-	c.Check(answer.Text, qt.Matches, `(?s).*\n\nThe answer is long, .*\n\tempty/a\d+\.go \(package empty\): 0 declarations\n\t\.\.\. and \d+ more\n`)
+	c.Check(len(answer.Text) > 15<<10 && len(answer.Text) < 27<<10, qt.IsTrue, qt.Commentf("%d", len(answer.Text)))
+	c.Check(answer.Text, qt.Matches, `(?s).*\nempty/a\d+\.go \(package empty\)\n\.\.\. and \d+ more files\n`)
 	wide := outline(t, view, "wide").Text
 	c.Check(wide, qt.Contains, "\t5 func Long(parameter int, parameter int,")
 	c.Check(wide, qt.Contains, "...\n\t7-20 var N0, N1, N2, N3, N4, N5, N6, N7, N8, N9 and 2 more\n")

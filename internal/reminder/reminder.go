@@ -61,6 +61,7 @@ goplsd query Lease.Release lease.go:NewLease lease.go:120-160 (source of declara
 goplsd query --refs Lease.Release (all uses; --callers and --callees show calls)
 goplsd query --search Lease (parts of names)
 goplsd query ./store store.go (what a package or a file declares)
+goplsd query NewLease --refs Lease.Release --search Pool (each flag is for the questions after it)
 It works in each worktree. Comments, strings and other files still need a text search.`
 	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. It is exact, and one call takes several questions:
 {"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
@@ -404,9 +405,9 @@ func toolQuery(asked []lookup, searched, started string) string {
 	return string(data)
 }
 
-// shellQuery returns a shell line with goplsd query. The questions of one
-// command have the same flags. Paths are relative to the shell, or to the module
-// if that is another one.
+// shellQuery returns a shell line with goplsd query. A flag is for the
+// questions after it. Paths are relative to the shell, or to the module if that
+// is another one.
 func shellQuery(asked []lookup, searched, dir string) string {
 	module := searched
 	if module == "" {
@@ -422,7 +423,7 @@ func shellQuery(asked []lookup, searched, dir string) string {
 		}
 		return filepath.ToSlash(file)
 	}
-	commands := []struct {
+	groups := []struct {
 		tool, flag string
 		arguments  []string
 	}{{symbolTool, "", nil}, {usesTool, " --refs", nil}, {searchTool, " --search", nil}}
@@ -442,32 +443,27 @@ func shellQuery(asked []lookup, searched, dir string) string {
 				arguments = append(arguments, symbol)
 			}
 		}
-		for i := range commands {
-			if commands[i].tool != l.tool {
+		for i := range groups {
+			if groups[i].tool != l.tool {
 				continue
 			}
 			for _, argument := range arguments {
-				if argument = quote(argument); !slices.Contains(commands[i].arguments, argument) {
-					commands[i].arguments = append(commands[i].arguments, argument)
+				if argument = quote(argument); !slices.Contains(groups[i].arguments, argument) {
+					groups[i].arguments = append(groups[i].arguments, argument)
 				}
 			}
 		}
 	}
-	var line []string
-	for _, command := range commands {
-		if len(command.arguments) != 0 {
-			line = append(line, "goplsd query"+command.flag+" "+strings.Join(command.arguments, " "))
+	line := "goplsd query"
+	if elsewhere {
+		line += " -C " + quote(filepath.ToSlash(dir))
+	}
+	for _, group := range groups {
+		if len(group.arguments) != 0 {
+			line += group.flag + " " + strings.Join(group.arguments, " ")
 		}
 	}
-	text := strings.Join(line, "; ")
-	if !elsewhere {
-		return text
-	}
-	place := quote(filepath.ToSlash(dir))
-	if len(line) == 1 {
-		return "goplsd query -C " + place + strings.TrimPrefix(text, "goplsd query")
-	}
-	return "cd " + place + " && { " + text + "; }"
+	return line
 }
 
 // quote makes one word of the shell from a path or a name.

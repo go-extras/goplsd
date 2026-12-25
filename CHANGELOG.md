@@ -19,6 +19,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#ask-in-a-shell-line).
 - The plugin tells each new session and each subagent in a Go project about
   `goplsd query`, also after a compaction. In Codex it names `go_query`.
+- For a package that is too large for one answer, `go_symbol_source` lists the
+  names in all of its files. Before, it left out the declarations of the last files.
 - If up to eight declarations have a name, `go_symbol_references` shows the
   references of each one. Before, the agent had to ask again.
 - While a project loads, the agent also gets references, callers and callees, found

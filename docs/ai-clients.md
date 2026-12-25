@@ -483,6 +483,7 @@ of [`go_query`](#ask-several-questions-in-one-call) as text:
 ```sh
 cd ../fix-lease && goplsd query Lease.Release store.go:Open internal/cli/cli.go:133
 goplsd query --refs Lease.Release | head -40
+goplsd query NewLease --refs Lease.Release --search Pool
 ```
 
 | Question | Answer |
@@ -492,9 +493,16 @@ goplsd query --refs Lease.Release | head -40
 | `store.go:120`, `store.go:120-160` | The declaration at a line, or those in a range. |
 | `store.go`, `./store` | What a file or the package in a directory declares. |
 
-`--refs`, `--callers`, `--callees`, `--source` and `--errors` select other answers
-for all questions of the command. `--search` finds parts of names, and `--package`
-shows the API of a package. `goplsd query --help` lists all flags.
+`--refs`, `--callers`, `--callees`, `--source` and `--errors` select other
+answers. `--search` finds parts of names, and `--package` shows the API of a
+package. Such a flag is for the questions after it, up to the next one. The third
+line above shows the source of `NewLease`, the uses of `Lease.Release` and the names
+with `Pool`. A flag at the end of the line is for the questions before it.
+`goplsd query --help` lists all flags.
+
+An agent sees only the start of a long command output. The answer therefore
+ends after 28 KB. The parts that are cut say so, and there is a note on the
+standard error output, which a filter such as `grep` does not hide.
 
 The project is the one of the current directory, or of `-C DIR`. A new worktree or
 clone needs no preparation: the command registers its project like an MCP client
@@ -579,8 +587,8 @@ internal/safefs/read_test.go (package safefs)
 The lines include the comment of a declaration. Tests come last. This answer
 does not wait for the project to load and is complete before that, because it
 needs no types. It covers the saved files of the project's own packages. For a
-dependency, use `go_package_api`. A long answer shows about 400 declarations and
-counts those of the other files.
+dependency, use `go_package_api`. For a package with more than 400 declarations or
+26 KB, the answer has only the names in each file.
 
 ## Follow a call chain
 

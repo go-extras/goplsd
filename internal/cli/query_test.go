@@ -16,7 +16,8 @@ import (
 
 func TestQueryQuestions(t *testing.T) {
 	c := qt.New(t)
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
 	in := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
 	c.Assert(os.MkdirAll(in("internal/store"), 0o700), qt.IsNil)
 	c.Assert(os.Mkdir(in("lease"), 0o700), qt.IsNil)
@@ -39,7 +40,15 @@ func TestQueryQuestions(t *testing.T) {
 		{"store.go:Open|Close", []queryQuestion{{Symbol: "Open|Close", File: "store.go"}}},
 		{"internal/store/store.go:120", []queryQuestion{{Symbol: in("internal/store/store.go") + ":120"}}},
 		{"store.go:120-160", []queryQuestion{{Symbol: "store.go:120-160"}}},
-		{"Open --refs Close", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}}},
+		{"Open --refs Close", []queryQuestion{{Symbol: "Open"}, {Symbol: "Close", Show: refs}}},
+		{"Open Close --refs", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}}},
+		{"--refs Open --refs Close Lease", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}, {Symbol: "Lease", Show: refs}}},
+		{"Open --refs Close --callers", []queryQuestion{{Symbol: "Open"}, {Symbol: "Close", Show: []string{"references", "callers"}}}},
+		{"--callers Open --refs --source Close", []queryQuestion{{Symbol: "Open", Show: []string{"callers"}}, {Symbol: "Close", Show: []string{"source", "references"}}}},
+		{"Open --search Lease --package net/http --refs Close", []queryQuestion{{Symbol: "Open"}, {Search: "Lease"}, {Package: "net/http"}, {Symbol: "Close", Show: refs}}},
+		{"Lease --search", []queryQuestion{{Search: "Lease"}}},
+		{"Open --search Lease --tests", []queryQuestion{{Symbol: "Open"}, {Search: "Lease", Tests: true}}},
+		{"--refs=false Open", []queryQuestion{{Symbol: "Open"}}},
 		{"--callees --callers --source Open", []queryQuestion{{Symbol: "Open", Show: []string{"source", "callers", "callees"}}}},
 		{"internal/store/store.go --errors", []queryQuestion{{File: in("internal/store/store.go"), Show: []string{"diagnostics"}}}},
 		{"--search Lease open", []queryQuestion{{Search: "Lease"}, {Search: "open"}}},
@@ -53,8 +62,8 @@ func TestQueryQuestions(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(opt.dir, qt.Equals, dir)
 			var questions []queryQuestion
-			for _, argument := range opt.questions {
-				questions = append(questions, opt.question(argument))
+			for _, asked := range opt.questions {
+				questions = append(questions, opt.question(asked))
 			}
 			c.Assert(questions, qt.DeepEquals, test.want)
 		})
@@ -70,6 +79,8 @@ func TestQueryUsage(t *testing.T) {
 		{"--search --refs Open", "--search and --package cannot be combined.*"},
 		{"--search --package Open", "--search and --package cannot be combined.*"},
 		{"--package --source net/http", "--search and --package cannot be combined.*"},
+		{"Close --search Open --refs", "--search and --package cannot be combined.*"},
+		{"--refs=maybe Open", "invalid boolean value.*"},
 		{"--tests Open", "--tests requires --search.*"},
 	} {
 		_, err := parseQuery(strings.Fields(test.arguments))
@@ -77,6 +88,16 @@ func TestQueryUsage(t *testing.T) {
 	}
 	_, err := parseQuery([]string{"Open", "--help"})
 	c.Assert(err, qt.ErrorIs, flag.ErrHelp)
+
+	// The answer has paths without links, and so have the questions.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(parent, link); err == nil {
+		opt, err := parseQuery([]string{"-C", link, "."})
+		c.Assert(err, qt.IsNil)
+		c.Assert(opt.dir, qt.Equals, parent)
+	}
 
 	var stdout, stderr strings.Builder
 	c.Assert(Run([]string{"query", "--help"}, &stdout, &stderr, version.Info{}), qt.Equals, exitOK)

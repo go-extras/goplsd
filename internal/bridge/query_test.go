@@ -317,7 +317,8 @@ func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
 		{title: "2. long", tool: usesTool, arguments: map[string]any{"symbol": "F"}, texts: []string{"note", "Paths are relative to " + a + "\n" + long(3000)}},
 		{title: "3. code", tool: outlineTool, arguments: map[string]any{"symbols": []string{"F"}}, texts: []string{"note", "Paths are relative to " + other + "\n```go\n" + long(3000) + "```"}},
 	}
-	text := writeParts(parts)
+	text, cut := writeParts(parts, false)
+	c.Assert(cut, qt.Equals, 2)
 	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
 	c.Assert(len(text) > maxQueryText-2<<10, qt.IsTrue, qt.Commentf("%d", len(text)))
 	c.Assert(strings.Count(text, "Paths are relative to "+a+"\n"), qt.Equals, 1)
@@ -326,6 +327,58 @@ func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
 	c.Assert(text, qt.Contains, "# 1. short\nshort\n")
 	c.Assert(text, qt.Matches, "(?s).*it\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_references \\{\"symbol\":\"F\"\\}\n\n# 3.*")
 	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_source \\{\"symbols\":\\[\"F\"\\]\\}\n")
+
+	text, cut = writeParts(parts, true)
+	c.Assert(cut, qt.Equals, 2)
+	c.Assert(len(text) <= maxShellText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(len(text) > maxShellText-2<<10, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines follow\\. Ask for a smaller part, .*\n")
+	c.Assert(text, qt.Not(qt.Contains), usesTool) // The shell has no tools.
+	_, cut = writeParts(parts[:1], true)
+	c.Assert(cut, qt.Equals, 0)
+}
+
+// The shell of an agent shows only the start of a long output.
+func TestQueryAnswerForAShell(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		text := strings.Repeat("a line\n", maxShellText)
+		router.onCall = func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		ask := func(meta mcp.Meta) (size int, cut any) {
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Meta: meta,
+				Arguments: map[string]any{"symbol": "F", "show": []string{"callers"}}})
+			c.Assert(err, qt.IsNil)
+			return len(answerText(c, result)), result.Meta[ShellKey]
+		}
+		size, cut := ask(mcp.Meta{ShellKey: true})
+		c.Assert(size <= maxShellText && size > maxShellText-2<<10, qt.IsTrue, qt.Commentf("%d", size))
+		c.Assert(cut, qt.Equals, 1.0)
+		size, cut = ask(nil)
+		c.Assert(size <= maxQueryText && size > maxQueryText-2<<10, qt.IsTrue, qt.Commentf("%d", size))
+		c.Assert(cut, qt.IsNil)
+		text = "a line\n"
+		_, cut = ask(mcp.Meta{ShellKey: true})
+		c.Assert(cut, qt.IsNil)
+	})
+}
+
+// A question can have the whole path of a file, and the answer has it once.
+func TestQueryTitlesAreBelowTheProject(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := absolute(t, "/a")
+	text, _ := writeParts([]queryPart{
+		{title: "1. source of " + root + "/lease/lease.go:1-20", texts: []string{"Paths are relative to " + root + "\n\ncode"}},
+		{title: "2. declarations of " + root + "else/a.go", texts: []string{"others"}},
+	}, false)
+	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. source of lease/lease.go:1-20", "code", "", "# 2. declarations of "+root+"else/a.go", "others"))
 }
 
 // Code can have the sentence about the paths, too.
@@ -335,10 +388,10 @@ func TestQueryAnswerKeepsTheCode(t *testing.T) {
 	root, other := absolute(t, "/a"), absolute(t, "/b")
 	code := "```go\nconst text = `\nPaths are relative to " + other + "\nPaths are relative to " + root + "`\n\nPaths are relative to " + root + "\n```"
 	uses := "  a.go:3 // Paths are relative to " + root
-	text := writeParts([]queryPart{
+	text, _ := writeParts([]queryPart{
 		{title: "1. first", texts: []string{code + "\nIt uses these declarations. Paths are relative to " + root + "\n" + uses}},
 		{title: "2. second", texts: []string{"2 references, relative to " + root + "\n" + uses}},
-	})
+	}, false)
 	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. first", code, "It uses these declarations.", uses, "", "# 2. second", "2 references", uses))
 }
 
@@ -362,7 +415,9 @@ func TestQueryAnswerHasALimit(t *testing.T) {
 		}
 	}
 	parts[0].texts[0] = "No symbols match x, relative to " + absolute(t, "/"+name)
-	text := writeParts(parts)
+	text, _ := writeParts(parts, true)
+	c.Assert(len(text) <= maxShellText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	text, _ = writeParts(parts, false)
 	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
 	c.Assert(strings.HasPrefix(text, "Paths are relative to "+root+"\n\n# 1. "), qt.IsTrue, qt.Commentf(text[:100]))
 	c.Assert(utf8.ValidString(text), qt.IsTrue)

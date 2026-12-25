@@ -135,6 +135,11 @@ func answer(t *testing.T, client *mcp.ClientSession, tool string, arguments map[
 	c := qt.New(t)
 	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments})
 	c.Assert(err, qt.IsNil)
+	return answerText(c, result)
+}
+
+func answerText(c *qt.C, result *mcp.CallToolResult) string {
+	c.Helper()
 	var text strings.Builder
 	for _, content := range result.Content {
 		part, ok := content.(*mcp.TextContent)

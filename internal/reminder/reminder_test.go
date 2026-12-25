@@ -247,10 +247,10 @@ func TestShellCommands(t *testing.T) {
 		{"open quote", `grep -rn "func NewLease`, `goplsd query NewLease`},
 		{"only a program", `grep`, ""},
 		{"all look-ups of a line", `grep -rn "lease expired" .; grep -rn "func NewLease" .; sed -n '10,13p' lease/lease.go; grep -n '^func ' lease/lease.go; rg -t go newPool lease; rg 'func .*Lease'; grep -rn "func NewLease" .`,
-			`goplsd query NewLease lease/lease.go:10-13 lease/lease.go; goplsd query --refs newPool; goplsd query --search Lease`},
+			`goplsd query NewLease lease/lease.go:10-13 lease/lease.go --refs newPool --search Lease`},
 		{"look-ups in two modules", `grep -rn "func NewLease" ../other; grep -rn "func newPool" .; grep -n '^func ' lease/lease.go`,
 			`goplsd query -C OTHER NewLease APP/lease/lease.go`},
-		{"several look-ups in another module", `cd ../other; grep -rn "func NewLease" .; rg -t go newPool`, `cd OTHER && { goplsd query NewLease; goplsd query --refs newPool; }`},
+		{"several look-ups in another module", `cd ../other; grep -rn "func NewLease" .; rg -t go newPool`, `goplsd query -C OTHER NewLease --refs newPool`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

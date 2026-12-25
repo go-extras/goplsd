@@ -10,12 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
 	"github.com/go-extras/goplsd/internal/version"
 	"github.com/go-extras/goplsd/internal/workspace"
@@ -32,8 +35,9 @@ search the text. A question is one of
   store.go:120        the declaration at a line, also store.go:120-160
   store.go  ./store   a file, or the directory of a package: its declarations
 
-A name gives the source of the declaration. These flags select other answers for
-all questions, also after them:
+A name gives the source of the declaration. These flags select another answer
+for the questions after them, up to the next of these flags. At the end of the
+line, they are about the questions before them:
 
   --refs         all uses, also through interfaces
   --callers      the functions that call it
@@ -41,8 +45,15 @@ all questions, also after them:
   --source       the source, together with the others, or of a whole file
   --errors       the compiler errors of a file
   --search       the questions are parts of names
-  --tests        --search looks in _test.go files, too
   --package      the questions are import paths: the API of these packages
+
+For example, this shows the source of Open and all uses of Close and Lease:
+
+  goplsd query Open --refs Close Lease
+
+These flags are about all questions:
+
+  --tests        --search looks in _test.go files, too
   -C DIR         answer about the project of this directory
   --runtime-dir  the runtime directory of the service
 
@@ -60,11 +71,24 @@ var symbolInFile = regexp.MustCompile(`^(.+\.go):([\pL_].*)$`)
 type queryOptions struct {
 	runtimeDir string
 	dir        string
-	show       []string
-	search     bool
 	tests      bool
-	packages   bool
-	questions  []string
+	questions  []queryArgument
+}
+
+// queryArgument is a question of the command line with the flags for it.
+type queryArgument struct {
+	text  string
+	flags []string
+}
+
+const (
+	searchFlag  = "search"
+	packageFlag = "package"
+)
+
+// queryShows are the flags that select parts of an answer, in its order.
+var queryShows = []struct{ flag, show string }{
+	{"source", "source"}, {"refs", "references"}, {"callers", "callers"}, {"callees", "callees"}, {"errors", "diagnostics"},
 }
 
 type queryQuestion struct {
@@ -84,7 +108,7 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
-	text, answered, err := ask(ctx, opt, build)
+	text, answered, cut, err := ask(ctx, opt, build)
 	if err != nil {
 		return fail(stderr, withoutService(err), exitFailure)
 	}
@@ -93,7 +117,11 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 		write(stderr, stderr, text+"\nIn goplsd query, -C sets dir, and --search is go_search.\n")
 		return exitFailure
 	}
-	return write(stdout, stderr, text+"\n")
+	if code := write(stdout, stderr, text+"\n"); code != exitOK || !cut {
+		return code
+	}
+	// A filter such as grep hides the note in the text.
+	return write(stderr, stderr, "goplsd: The answer is long, so a part of it is cut. Ask for less in one command.\n")
 }
 
 // withoutService says what helps if the command cannot reach the service.
@@ -117,16 +145,23 @@ func parseQuery(args []string) (queryOptions, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&opt.runtimeDir, "runtime-dir", filepath.Join(cache, "goplsd", "run"), "")
 	fs.StringVar(&opt.dir, "C", ".", "")
-	fs.BoolVar(&opt.search, "search", false, "")
 	fs.BoolVar(&opt.tests, "tests", false, "")
-	fs.BoolVar(&opt.packages, "package", false, "")
-	selected := make(map[string]*bool)
-	shows := []struct{ flag, show string }{
-		{"source", "source"}, {"refs", "references"}, {"callers", "callers"}, {"callees", "callees"}, {"errors", "diagnostics"},
+	var flags, next []string // for the questions so far, and since the last one
+	choose := func(name string) {
+		fs.BoolFunc(name, "", func(value string) error {
+			on, err := strconv.ParseBool(value)
+			if on && !slices.Contains(next, name) {
+				next = append(next, name)
+			}
+			return err
+		})
 	}
-	for _, s := range shows {
-		selected[s.flag] = fs.Bool(s.flag, false, "")
+	choose(searchFlag)
+	choose(packageFlag)
+	for _, s := range queryShows {
+		choose(s.flag)
 	}
+	first := 0 // of the questions with the same flags
 	for rest := args; ; rest = fs.Args()[1:] {
 		if err := fs.Parse(rest); err != nil {
 			return opt, err
@@ -134,19 +169,25 @@ func parseQuery(args []string) (queryOptions, error) {
 		if fs.NArg() == 0 {
 			break
 		}
-		opt.questions = append(opt.questions, fs.Arg(0))
+		if len(next) != 0 {
+			flags, next, first = next, nil, len(opt.questions)
+		}
+		opt.questions = append(opt.questions, queryArgument{fs.Arg(0), flags})
 	}
-	for _, s := range shows {
-		if *selected[s.flag] {
-			opt.show = append(opt.show, s.show)
+	if len(opt.questions) == 0 {
+		return opt, errors.New("query needs a name, a place or a file; run goplsd query --help")
+	}
+	for i := range opt.questions[first:] { // Flags at the end have no question after them.
+		opt.questions[first+i].flags = slices.Concat(flags, next)
+	}
+	searches := false
+	for _, question := range opt.questions {
+		searches = searches || slices.Contains(question.flags, searchFlag)
+		if len(question.flags) > 1 && (slices.Contains(question.flags, searchFlag) || slices.Contains(question.flags, packageFlag)) {
+			return opt, errors.New("--search and --package cannot be combined with each other or with another answer")
 		}
 	}
-	switch {
-	case len(opt.questions) == 0:
-		return opt, errors.New("query needs a name, a place or a file; run goplsd query --help")
-	case opt.search && opt.packages || (opt.search || opt.packages) && len(opt.show) != 0:
-		return opt, errors.New("--search and --package cannot be combined with each other or with another answer")
-	case opt.tests && !opt.search:
+	if opt.tests && !searches {
 		return opt, errors.New("--tests requires --search; the other answers include the test files")
 	}
 	for _, path := range []*string{&opt.runtimeDir, &opt.dir} {
@@ -154,18 +195,29 @@ func parseQuery(args []string) (queryOptions, error) {
 			return opt, err
 		}
 	}
+	// The service answers with paths below the project without links.
+	if canonical, err := project.CanonicalPath(opt.dir); err == nil {
+		opt.dir = canonical
+	}
 	return opt, nil
 }
 
 // question returns the query for one argument. Paths are relative to dir, as in
 // other shell commands. One that does not exist there can still be the end of a
 // path in the project.
-func (opt queryOptions) question(argument string) queryQuestion {
+func (opt queryOptions) question(asked queryArgument) queryQuestion {
+	argument := asked.text
 	switch {
-	case opt.search:
+	case slices.Contains(asked.flags, searchFlag):
 		return queryQuestion{Search: argument, Tests: opt.tests}
-	case opt.packages:
+	case slices.Contains(asked.flags, packageFlag):
 		return queryQuestion{Package: argument}
+	}
+	var show []string
+	for _, s := range queryShows {
+		if slices.Contains(asked.flags, s.flag) {
+			show = append(show, s.show)
+		}
 	}
 	existing := func(path string) string {
 		if absolute := filepath.Join(opt.dir, path); !filepath.IsAbs(path) && exists(absolute) {
@@ -174,17 +226,17 @@ func (opt queryOptions) question(argument string) queryQuestion {
 		return path
 	}
 	if match := symbolInFile.FindStringSubmatch(argument); match != nil {
-		return queryQuestion{Symbol: match[2], File: existing(match[1]), Show: opt.show}
+		return queryQuestion{Symbol: match[2], File: existing(match[1]), Show: show}
 	}
 	if file, lines, ok := strings.Cut(argument, ".go:"); ok {
-		return queryQuestion{Symbol: existing(file+".go") + ":" + lines, Show: opt.show}
+		return queryQuestion{Symbol: existing(file+".go") + ":" + lines, Show: show}
 	}
 	// A name such as store could also be a directory. A shell command would
 	// mean the directory only with a separator.
 	if filepath.Ext(argument) == ".go" || argument == "." || argument == ".." || strings.ContainsAny(argument, `/`+string(filepath.Separator)) && exists(existing(argument)) {
-		return queryQuestion{File: existing(argument), Show: opt.show}
+		return queryQuestion{File: existing(argument), Show: show}
 	}
-	return queryQuestion{Symbol: argument, Show: opt.show}
+	return queryQuestion{Symbol: argument, Show: show}
 }
 
 func exists(path string) bool {
@@ -209,7 +261,7 @@ func projectDir(ctx context.Context, dir string) string {
 
 // ask sends the questions to the service as an MCP client. The project of the
 // directory loads or stays loaded as for any other client.
-func ask(ctx context.Context, opt queryOptions, build version.Info) (text string, answered bool, resultErr error) {
+func ask(ctx context.Context, opt queryOptions, build version.Info) (text string, answered, cut bool, resultErr error) {
 	queries := make([]queryQuestion, len(opt.questions))
 	for i, argument := range opt.questions {
 		queries[i] = opt.question(argument)
@@ -220,30 +272,30 @@ func ask(ctx context.Context, opt queryOptions, build version.Info) (text string
 		Selection: bridge.Selection{CWD: opt.dir, Multi: true, Resilient: true}}
 	conn, reader, reply, err := send(ctx, opt.runtimeDir, request)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	if reply.Error != nil {
-		return "", false, errors.Join(fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message), closeSocket(conn))
+		return "", false, false, errors.Join(fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message), closeSocket(conn))
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
-		return "", false, errors.Join(err, closeSocket(conn))
+		return "", false, false, errors.Join(err, closeSocket(conn))
 	}
 	chosen, err := control(ctx, opt.runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "mcp.select", Lookup: request.Lookup, Selection: request.Selection})
 	if err == nil && chosen.Error != nil {
 		err = fmt.Errorf("%s: %s", chosen.Error.Code, chosen.Error.Message)
 	}
 	if err != nil {
-		return "", false, errors.Join(err, closeSocket(conn))
+		return "", false, false, errors.Join(err, closeSocket(conn))
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "goplsd-query", Version: build.Version}, nil)
 	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(reader), Writer: conn}, nil)
 	if err != nil {
-		return "", false, errors.Join(err, closeSocket(conn))
+		return "", false, false, errors.Join(err, closeSocket(conn))
 	}
 	defer func() { resultErr = errors.Join(resultErr, session.Close()) }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: queryTool, Arguments: map[string]any{"queries": queries, "dir": projectDir(ctx, opt.dir)}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: queryTool, Meta: mcp.Meta{bridge.ShellKey: true}, Arguments: map[string]any{"queries": queries, "dir": projectDir(ctx, opt.dir)}})
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	var answer strings.Builder
 	for _, content := range result.Content {
@@ -251,5 +303,6 @@ func ask(ctx context.Context, opt queryOptions, build version.Info) (text string
 			answer.WriteString(part.Text)
 		}
 	}
-	return strings.TrimRight(answer.String(), "\n"), !result.IsError, nil
+	_, cut = result.Meta[bridge.ShellKey]
+	return strings.TrimRight(answer.String(), "\n"), !result.IsError, cut, nil
 }

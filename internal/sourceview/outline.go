@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	maxOutline      = 400      // declarations in an answer
-	maxOutlineBytes = 40 << 10 // of their text
+	maxOutline      = 400      // declarations with their signatures in an answer
+	maxOutlineBytes = 26 << 10 // of their text; the shell of an agent shows up to 30,000
 	maxOutlineLine  = 200      // bytes of a declaration
 	maxOutlineNames = 10       // of a group of constants or variables
-	maxOutlineFiles = 100      // that are only counted, or directories
+	maxOutlineFiles = 100      // or directories in a list
 )
 
 // fileOutline has a line for each declaration of a file.
@@ -31,7 +31,8 @@ type fileOutline struct {
 	title  string
 	lines  []string
 	starts []int // the first line of each declaration in the file
-	broken bool  // The file has syntax errors.
+	names  []string
+	broken bool // The file has syntax errors.
 }
 
 // outline lists the declarations of a file, or of all files of the package in a
@@ -131,7 +132,7 @@ func (v *View) fileOutline(ctx context.Context, path string, content []byte) fil
 			result.title += ", selected with " + out.setting
 		}
 	}
-	add := func(from, to token.Pos, text string) {
+	add := func(from, to token.Pos, text string, names ...string) {
 		first, last := file.line(from), file.line(to)
 		position := fmt.Sprintf("%d", first)
 		if last > first {
@@ -139,6 +140,7 @@ func (v *View) fileOutline(ctx context.Context, path string, content []byte) fil
 		}
 		result.lines = append(result.lines, "\t"+position+" "+text+"\n")
 		result.starts = append(result.starts, first)
+		result.names = append(result.names, names...)
 	}
 	for _, decl := range syntax.Decls {
 		switch decl := decl.(type) {
@@ -147,7 +149,11 @@ func (v *View) fileOutline(ctx context.Context, path string, content []byte) fil
 			if decl.Body != nil {
 				to = decl.Body.Lbrace
 			}
-			add(declarationStart(decl), decl.End(), file.oneLine(decl.Pos(), to))
+			name := decl.Name.Name
+			if receiver := receiverName(decl); receiver != "" {
+				name = receiver + "." + name
+			}
+			add(declarationStart(decl), decl.End(), file.oneLine(decl.Pos(), to), name)
 		case *ast.GenDecl:
 			file.groupOutline(decl, add)
 		}
@@ -157,7 +163,7 @@ func (v *View) fileOutline(ctx context.Context, path string, content []byte) fil
 
 // groupOutline adds each type of a declaration, and all of its constants or
 // variables in one line.
-func (f *sourceFile) groupOutline(decl *ast.GenDecl, add func(from, to token.Pos, text string)) {
+func (f *sourceFile) groupOutline(decl *ast.GenDecl, add func(from, to token.Pos, text string, names ...string)) {
 	var names []string
 	for _, spec := range decl.Specs {
 		switch spec := spec.(type) {
@@ -166,7 +172,7 @@ func (f *sourceFile) groupOutline(decl *ast.GenDecl, add func(from, to token.Pos
 			if decl.Lparen.IsValid() {
 				from, to = specStart(spec), spec.End()
 			}
-			add(from, to, "type "+f.oneLine(spec.Pos(), typeHead(spec)))
+			add(from, to, "type "+f.oneLine(spec.Pos(), typeHead(spec)), spec.Name.Name)
 		case *ast.ValueSpec:
 			for _, name := range spec.Names {
 				if name.Name != "_" {
@@ -185,7 +191,7 @@ func (f *sourceFile) groupOutline(decl *ast.GenDecl, add func(from, to token.Pos
 	if len(decl.Specs) == 1 {
 		text = f.oneLine(decl.Pos(), decl.End())
 	}
-	add(declarationStart(decl), decl.End(), text)
+	add(declarationStart(decl), decl.End(), text, names...)
 }
 
 // typeHead returns the end of the part of a type that an outline shows. The
@@ -216,44 +222,80 @@ func (f *sourceFile) oneLine(from, to token.Pos) string {
 	return text
 }
 
-// writeOutlines writes the files up to the limits, and counts the declarations
-// of the others. A caller can ask for one of them.
+// writeOutlines writes the declarations with their signatures and lines. If a
+// package has too many for that, it lists only the names, because an agent
+// looks for one of them.
 func writeOutlines(outlines []fileOutline) string {
-	var text strings.Builder
-	var counted []string
-	left, size := maxOutline, maxOutlineBytes
-	for i, outline := range outlines {
-		length := len(outline.title)
+	lines, size := 0, 0
+	for _, outline := range outlines {
+		lines += len(outline.lines)
+		size += len(outline.title)
 		for _, line := range outline.lines {
-			length += len(line)
+			size += len(line)
 		}
-		if i > 0 && (len(outline.lines) > left || length > size) {
-			counted = append(counted, fmt.Sprintf("%s: %s", outline.title, declarationCount(len(outline.lines), "")))
-			left = 0 // Keep the order of the files.
-			continue
-		}
+	}
+	if len(outlines) != 1 && (lines > maxOutline || size > maxOutlineBytes) {
+		return writeNames(outlines)
+	}
+	var text strings.Builder
+	left, room := maxOutline, maxOutlineBytes
+	for i, outline := range outlines {
 		if i > 0 {
 			text.WriteString("\n")
 		}
 		text.WriteString(outline.title + "\n")
-		size -= len(outline.title)
+		room -= len(outline.title)
 		for n, line := range outline.lines {
-			if left == 0 || len(line) > size {
+			if left == 0 || len(line) > room {
 				fmt.Fprintf(&text, "\t... and %s from line %d on\n", declarationCount(len(outline.lines)-n, "more "), outline.starts[n])
-				left = 0
 				break
 			}
 			text.WriteString(line)
 			left--
-			size -= len(line)
+			room -= len(line)
 		}
 		if outline.broken {
 			text.WriteString("\tThe file has syntax errors, so declarations can be missing.\n")
 		}
 	}
-	if len(counted) != 0 {
-		text.WriteString("\nThe answer is long, so these files are only counted. Ask for one of them:\n")
-		text.WriteString(indented(counted))
+	return text.String()
+}
+
+// writeNames writes the names in the files of a package. If there is no room
+// for those of a file, it counts them. The tests come last, so this is most
+// often one of them.
+func writeNames(outlines []fileOutline) string {
+	const heading = "The package is large, so these are only the names. The answer for one of the files has signatures and lines.\n\n"
+	var titles []string
+	room := maxOutlineBytes - len(heading)
+	for _, outline := range outlines {
+		title := outline.title
+		if outline.broken {
+			title += " with syntax errors, so declarations can be missing"
+		}
+		length := len(title) + len(": 1000 declarations\n")
+		if length > room {
+			break
+		}
+		titles = append(titles, title)
+		room -= length
+	}
+	var text strings.Builder
+	text.WriteString(heading)
+	for i, title := range titles {
+		names := strings.Join(outlines[i].names, ", ")
+		if len(names) > room {
+			names = declarationCount(len(outlines[i].lines), "")
+		} else {
+			room -= len(names)
+		}
+		if names != "" {
+			title += ": " + names
+		}
+		text.WriteString(title + "\n")
+	}
+	if more := len(outlines) - len(titles); more != 0 {
+		fmt.Fprintf(&text, "... and %d more files\n", more)
 	}
 	return text.String()
 }
