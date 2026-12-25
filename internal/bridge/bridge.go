@@ -741,6 +741,9 @@ func rpcError(err error) error {
 }
 
 func toolFailure(method string, err error) (mcp.Result, error) {
+	if several, ok := errors.AsType[*severalFunctions](err); ok {
+		return problem(several.Error()), nil
+	}
 	if _, ok := errors.AsType[*contract.Error](err); !ok {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = contract.NewError(contract.CodeTimeout, contract.Identity{}, err)

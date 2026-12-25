@@ -23,6 +23,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   names in all of its files. Before, it left out the declarations of the last files.
 - If up to eight declarations have a name, `go_symbol_references` shows the
   references of each one. Before, the agent had to ask again.
+- `go_query` also shows the callers and callees of lines with several functions,
+  such as `lease.go:20-200`. Before, this was an error.
 - On a busy machine, a new session or command waits longer for a project that is
   already loaded. Before, it got a partial answer after five seconds, with the note
   that the project is still loading.

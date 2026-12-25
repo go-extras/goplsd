@@ -213,6 +213,18 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 	c.Assert(stdout, qt.Contains, "// Open opens it.")
 	c.Assert(stdout, qt.Contains, "Nothing")
 	c.Assert(stderr, qt.Equals, "")
+
+	source := "package store\n\nfunc first() { second() }\n\nfunc second() { first() }\n\n" + strings.Repeat("func _() {} // Many of these are more than an agent sees.\n", 1000)
+	c.Assert(os.WriteFile(filepath.Join(fresh, "store", "long.go"), []byte(source), 0o600), qt.IsNil)
+	code, stdout, stderr = query("-C", fresh, "--callers", "long.go:3-5")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(stdout, qt.Contains, "long.go:5")
+	c.Assert(stdout, qt.Contains, "long.go:3")
+	c.Assert(stderr, qt.Equals, "")
+	code, stdout, stderr = query("-C", fresh, "long.go:7-1000")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(len(stdout) < 30_000, qt.IsTrue)
+	c.Assert(stderr, qt.Contains, "The answer is long, so a part of it is cut.")
 }
 
 func cliRuntimeDir(t *testing.T) string {

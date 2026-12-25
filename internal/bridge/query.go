@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -34,6 +35,7 @@ const (
 
 	maxQueries      = 20
 	maxQueryParts   = 40 // calls of the single tools
+	maxFunctions    = 10 // in the lines of one question about calls
 	parallelParts   = 4  // of one client, and as many from the source files
 	overloadPause   = 50 * time.Millisecond
 	maxOverloads    = 40
@@ -221,6 +223,10 @@ func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.M
 		if err = c.tryPart(ctx, part, &mcp.CallToolParamsRaw{Name: part.tool, Arguments: data, Meta: meta}, minimum, short); err == nil {
 			return
 		}
+		if several, ok := errors.AsType[*severalFunctions](err); ok && len(several.names) != 0 {
+			c.answerFunctions(ctx, part, several, meta, minimum, short)
+			return
+		}
 		switch failure, ok := errors.AsType[*contract.Error](err); {
 		case !ok || ctx.Err() != nil:
 		case failure.Data().Code == contract.CodeOverloaded && overloads < maxOverloads:
@@ -246,6 +252,42 @@ func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.M
 	}
 	if result, ok := failure.(*mcp.CallToolResult); ok {
 		part.take(result)
+	}
+}
+
+// answerFunctions answers one question about calls for each function in its
+// lines. The tool itself takes only one function.
+func (c *connection) answerFunctions(ctx context.Context, part *queryPart, several *severalFunctions, meta mcp.Meta, minimum uint64, short bool) {
+	names := several.names[:min(maxFunctions, len(several.names))]
+	var forget []func()
+	part.failed = true
+	for i, name := range names {
+		one := queryPart{tool: part.tool, arguments: maps.Clone(part.arguments)}
+		one.arguments["symbol"], one.arguments["file"] = name, several.file
+		c.answerPart(ctx, &one, meta, minimum, short)
+		if one.failed && one.loading {
+			// The others would wait for the same load.
+			part.loading = part.failed
+			part.texts = append(part.texts, one.texts...)
+			names = names[:i]
+			break
+		}
+		part.failed = part.failed && one.failed
+		if part.canMiss == "" {
+			part.canMiss, part.reason = one.canMiss, one.reason
+		}
+		if one.forget != nil {
+			forget = append(forget, one.forget)
+		}
+		part.texts = append(part.texts, strings.Trim(strings.Join(one.texts, "\n"), "\n")+"\n")
+	}
+	if rest := several.names[len(names):]; len(rest) != 0 && !part.loading {
+		part.texts = append(part.texts, "Not answered for the other functions in these lines: "+strings.Join(rest, ", "))
+	}
+	part.forget = func() {
+		for _, undo := range forget {
+			undo()
+		}
 	}
 }
 

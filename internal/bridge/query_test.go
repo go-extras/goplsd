@@ -23,7 +23,8 @@ import (
 
 // queryRouter has an answer from the source files for some tools. The others,
 // such as go_symbol_references, have to wait for the project here. A position
-// is about the function F of its file.
+// is about the function F of its file. In many.go, each line is a declaration, and
+// those from line 20 on are types.
 type queryRouter struct{ *checkoutRouter }
 
 func (queryRouter) SourceTools() []string { return []string{"go_search", "go_symbol_source"} }
@@ -38,6 +39,12 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 	for _, position := range positions {
 		if strings.HasPrefix(filepath.Base(position.File), "absent") {
 			return SourceAnswer{Text: "`absent.go` does not exist.\n", Failed: true}, nil
+		}
+		if position.File == "many.go" {
+			for line := position.First; line <= position.Last; line++ {
+				answer.Declared = append(answer.Declared, sourceview.Declared{File: position.File, Name: fmt.Sprintf("F%d", line), Function: line < 20})
+			}
+			continue
 		}
 		answer.Declared = append(answer.Declared, sourceview.Declared{File: position.File, Name: "F"})
 	}
@@ -116,6 +123,57 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		}
 		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// The tool for calls takes one function, but lines can have several.
+func TestQueryAboutTheCallsInLines(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		next, broken := router.onCall, map[string]bool{}
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			result, err := next(ctx, b, params)
+			for name := range broken {
+				if err == nil && strings.Contains(answerText(c, result), name+`"`) {
+					result.IsError = true
+				}
+			}
+			return result, err
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		ask := func(lines string) string {
+			return answer(t, client, queryTool, map[string]any{"symbol": "many.go:" + lines, "show": []string{"callers"}})
+		}
+		of := func(names ...string) string {
+			var lines []string
+			for _, name := range names {
+				lines = append(lines, `main {"direction":"callers","file":"many.go","symbol":"`+name+`"}`)
+			}
+			return askedFor(lines...)
+		}
+		all := []string{"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"}
+		c.Check(ask("3-4"), qt.Equals, "# 1. callers of many.go:3-4\n"+of("F3", "F4"))
+		c.Check(ask("19-21"), qt.Equals, "# 1. callers of many.go:19-21\n"+of("F19"))
+		c.Check(ask("20"), qt.Equals, "# 1. callers of many.go:20\n"+of("F20")) // The engine explains it.
+		c.Check(ask("20-21"), qt.Equals, "# 1. callers of many.go:20-21 (failed)\nThere is no function in these lines.\n")
+		c.Check(ask("1-10"), qt.Equals, "# 1. callers of many.go:1-10\n"+of(all...))
+		c.Check(ask("1-12"), qt.Equals, "# 1. callers of many.go:1-12\n"+of(all...)+"Not answered for the other functions in these lines: F11, F12\n")
+		c.Check(answer(t, client, queryTool, map[string]any{"symbol": "many.go:3-4", "show": []string{"references"}}), qt.Equals,
+			"# 1. references of many.go:3-4\nmain {\"file\":\"many.go\",\"symbol\":\"F3|F4\"}\n")
+		c.Check(answer(t, client, callsTool, map[string]any{"symbol": "many.go:3|many.go:3"}), qt.Equals, `main {"file":"many.go","symbol":"F3"}`)
+		broken["F4"] = true
+		c.Check(ask("3-4"), qt.Equals, "# 1. callers of many.go:3-4\n"+of("F3", "F4"))
+		broken["F3"] = true
+		c.Check(ask("3-4"), qt.Equals, "# 1. callers of many.go:3-4 (failed)\n"+of("F3", "F4"))
+
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: callsTool, Arguments: map[string]any{"symbol": "many.go:3-4"}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsTrue)
+		c.Assert(answerText(c, result), qt.Equals, "These lines have several functions: F3, F4. Set symbol to one of them. go_query answers about all of them at once.")
 	})
 }
 

@@ -558,7 +558,9 @@ the answer lists the files. A declaration with more than 150 lines is cut to 40
 lines on each side of the place.
 
 `go_symbol_references` and `go_call_hierarchy` take such a place as `symbol`, too.
-In all tools with a `file`, the name without its directory works.
+In all tools with a `file`, the name without its directory works. `go_call_hierarchy`
+answers about one function. If the lines have several, it lists them, while
+`go_query` and `goplsd query --callers` answer for up to ten of them.
 
 ### List what a file or a package declares
 

@@ -67,7 +67,10 @@ func Positions(symbols []string) []Position {
 }
 
 // Declared is the name of a declaration as the Go tools take it.
-type Declared struct{ File, Name string }
+type Declared struct {
+	File, Name string
+	Function   bool // or a method, but not one of an interface
+}
 
 // at shows the declarations at the positions. The saved files have the whole
 // answer, so it does not matter whether the project is loaded.
@@ -109,7 +112,7 @@ func (v *View) at(ctx context.Context, positions []Position) (Answer, error) {
 		}
 		for _, declaration := range found {
 			if declaration.name != "" {
-				answer.Declared = append(answer.Declared, Declared{File: file.path, Name: declaration.name})
+				answer.Declared = append(answer.Declared, Declared{File: file.path, Name: declaration.name, Function: declaration.function})
 			}
 			out.lines(file, declaration, position, note)
 		}
@@ -196,6 +199,7 @@ type declaration struct {
 	name        string // empty for an import
 	first, last int    // with the comment
 	head        string // the first line of the code
+	function    bool
 }
 
 // declaredAt returns the declarations that share a line with the position.
@@ -205,6 +209,7 @@ func (f *sourceFile) declaredAt(position Position) []declaration {
 		if f.line(declarationStart(decl)) > position.Last || f.line(decl.End()) < position.First {
 			continue
 		}
+		_, function := decl.(*ast.FuncDecl)
 		type part struct{ at, from, to token.Pos }
 		at := []part{{decl.Pos(), declarationStart(decl), decl.End()}}
 		if group, ok := decl.(*ast.GenDecl); ok && group.Lparen.IsValid() {
@@ -221,7 +226,7 @@ func (f *sourceFile) declaredAt(position Position) []declaration {
 		for _, p := range at {
 			// The code can be the whole group, and the name is that of the member.
 			from, to := f.around(p.at)
-			next := declaration{name: f.nameIn(p.from, p.to, position), first: f.line(from), last: f.line(to), head: f.oneLine(p.at, f.endOfLine(p.at))}
+			next := declaration{name: f.nameIn(p.from, p.to, position), first: f.line(from), last: f.line(to), head: f.oneLine(p.at, f.endOfLine(p.at)), function: function}
 			if last := len(found) - 1; last < 0 || found[last].first != next.first || found[last].name != next.name {
 				found = append(found, next)
 			}

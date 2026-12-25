@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,7 +67,8 @@ func TestDeclarationsAtLines(t *testing.T) {
 	})
 	declared := func(file string, names ...string) (all []sourceview.Declared) {
 		for _, name := range names {
-			all = append(all, sourceview.Declared{File: filepath.Join(root, "shop", file), Name: name})
+			function := slices.Contains([]string{"Item.String", "window", "before"}, name)
+			all = append(all, sourceview.Declared{File: filepath.Join(root, "shop", file), Name: name, Function: function})
 		}
 		return all
 	}
