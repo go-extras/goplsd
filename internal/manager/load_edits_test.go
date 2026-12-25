@@ -74,6 +74,16 @@ func (s *noticeSession) NotifyChanges(_ context.Context, events []watch.Event) e
 	return nil
 }
 
+// SameSnapshotInputs compares the headers, as a session with cgo does.
+func (*noticeSession) SameSnapshotInputs(before, after watch.Snapshot) bool {
+	for path, entry := range after.Entries {
+		if filepath.Ext(path) == ".h" && !entry.SameContent(before.Entries[path]) {
+			return false
+		}
+	}
+	return true
+}
+
 func TestEditDuringLoad(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -86,6 +96,7 @@ func TestEditDuringLoad(t *testing.T) {
 		{name: "text file", file: "notes.txt", opens: 1},
 		{name: "module file", file: "go.mod", before: "module fixture\n", opens: 2},
 		{name: "embedded file", file: "page.html", before: "old", opens: 2},
+		{name: "cgo input", file: "size.h", before: "#define SIZE 1\n", opens: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

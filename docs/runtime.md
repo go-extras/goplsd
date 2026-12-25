@@ -715,10 +715,10 @@ the files that a cgo tool has read, and all directories. In some projects with
 cgo, each file counts, see
 [the exceptions](cgo.md#embedded-engine-cache-and-invalidation).
 
-A failed check of the files does not end the session, for example if another
-program saves a Go file just then or if the client cancels its request. The next
-check finds the same changes. The project loads again only if gopls has ended or
-refuses the changes.
+After a project has loaded, a failed check of its files does not end the
+session, for example if another program saves a Go file just then or if the
+client cancels its request. The next check finds the same changes. The project
+loads again only if gopls has ended or refuses the changes.
 
 A Go tool call can name another project or worktree by an absolute
 path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The

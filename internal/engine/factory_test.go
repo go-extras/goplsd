@@ -434,6 +434,64 @@ func TestSharedKeeperPreflight(t *testing.T) {
 	}
 }
 
+// A request can end while the session looks at a package with a problem again.
+// The session stays usable, and the error tells why the request ended.
+func TestRequestEndsDuringTheLookAtGaps(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("CGO_ENABLED", "0")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root := writeWorktree(t, uniqueModule(with(sharedModule, "broken/bad.go", "//go:build invalid &&\n\npackage broken\n")))
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
+	c.Assert(err, qt.IsNil, openFailure(err))
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+	session, ok := opened.(*engineSession)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(session.Incomplete(), qt.IsNotNil)
+
+	options := watch.Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
+	before, err := watch.Scan(ctx, options)
+	c.Assert(err, qt.IsNil)
+	path := filepath.Join(root, "broken", "bad.go")
+	c.Assert(os.WriteFile(path, []byte("package broken\n"), 0o600), qt.IsNil)
+	after, err := watch.Scan(ctx, options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(session.NotifyChanges(ctx, watch.Diff(before, after)), qt.IsNil)
+
+	for _, test := range []struct {
+		cause error
+		want  contract.Code
+	}{
+		{context.Canceled, contract.CodeCancelled},
+		{context.DeadlineExceeded, contract.CodeTimeout},
+	} {
+		request, end := context.WithCancel(ctx)
+		if errors.Is(test.cause, context.DeadlineExceeded) {
+			request, end = context.WithTimeout(ctx, 5*time.Second)
+		}
+		err = session.ReconcileSnapshot(request, 2, before, after, nil, func(context.Context, watch.SnapshotInputProof) error {
+			if errors.Is(test.cause, context.Canceled) {
+				end()
+			}
+			<-request.Done()
+			return nil
+		})
+		end()
+		failure, ok := errors.AsType[*contract.Error](err)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
+		c.Assert(failure.Data().Code, qt.Equals, test.want)
+		c.Assert(session.Identity().Generation, qt.Equals, uint64(1))
+	}
+	valid := func(context.Context, watch.SnapshotInputProof) error { return nil }
+	c.Assert(session.ReconcileSnapshot(ctx, 2, before, after, nil, valid), qt.IsNil)
+	c.Assert(session.Incomplete(), qt.IsNil)
+}
+
 // A profile whose Go executable is not the go command that the session's
 // PATH finds first is refused, since the session would use another SDK.
 func TestFactoryRefusesAGoCommandTheSessionWouldNotRun(t *testing.T) {

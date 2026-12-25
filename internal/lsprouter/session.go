@@ -373,9 +373,11 @@ func (s *session) disconnect() {
 }
 
 // connect opens the editor session. The service gives one load two minutes.
-// The next attempt continues from its caches.
+// The next attempt continues from its caches. A service that is about to stop
+// refuses at once, so a number of refusals alone does not end the attempts.
 func (s *session) connect() (*bufio.Reader, error) {
-	started, refused := time.Now(), 0
+	first, refused := time.Now(), 0
+	started := first
 	for {
 		reader, err := s.dial()
 		switch {
@@ -386,7 +388,7 @@ func (s *session) connect() (*bufio.Reader, error) {
 				return nil, err
 			}
 		case transient(err):
-			if refused++; refused == maxOpenAttempts {
+			if refused++; refused >= maxOpenAttempts && time.Since(first) >= holdTime {
 				return nil, err
 			}
 			started = time.Now()

@@ -136,7 +136,8 @@ type fakeHost struct {
 	opens   int
 	workers sync.WaitGroup
 
-	unavailable bool // Locate does not reach the service
+	unavailable bool          // Locate does not reach the service
+	slow        time.Duration // that Open takes
 }
 
 func (h *fakeHost) Locate(_ context.Context, dir string) (string, error) {
@@ -152,6 +153,7 @@ func (h *fakeHost) Locate(_ context.Context, dir string) (string, error) {
 }
 
 func (h *fakeHost) Open(_ context.Context, root string) (net.Conn, *bufio.Reader, error) {
+	time.Sleep(h.slow)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.opens++
@@ -480,9 +482,11 @@ func TestTemporaryRefusalIsRepeated(t *testing.T) {
 	for _, row := range []struct {
 		name  string
 		code  contract.Code
+		slow  time.Duration
 		opens int
 	}{
-		{name: "timeout", code: contract.CodeTimeout, opens: maxOpenAttempts},
+		{name: "timeout", code: contract.CodeTimeout, opens: int(holdTime/retryDelay) + 1},
+		{name: "slow timeout", code: contract.CodeTimeout, slow: 2 * time.Minute, opens: maxOpenAttempts},
 		{name: "checksum", code: contract.CodeWorkspaceChecksumMissing, opens: 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -491,16 +495,41 @@ func TestTemporaryRefusalIsRepeated(t *testing.T) {
 				c := qt.New(t)
 				data, err := json.Marshal(contract.NewError(row.code, contract.Identity{}, nil).Data())
 				c.Assert(err, qt.IsNil)
-				h := &fakeHost{roots: roots, refuse: map[string]*wireError{roots[0]: {Code: -32803, Message: "refused", Data: data}}}
+				h := &fakeHost{roots: roots, slow: row.slow, refuse: map[string]*wireError{roots[0]: {Code: -32803, Message: "refused", Data: data}}}
 				client := start(t, h, roots[0])
 				client.request(2, "workspace/symbol", `{"query":"x"}`)
-				time.Sleep(time.Minute)
+				time.Sleep(time.Minute + maxOpenAttempts*row.slow)
 				c.Assert(client.answer(2), qt.Contains, "error: ")
 				c.Assert(h.opened(), qt.Equals, row.opens)
 				client.closed()
 			})
 		})
 	}
+}
+
+// A service that stops refuses new sessions at once until it has ended.
+func TestSlowStopOfTheServiceIsNotReported(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		h.down(roots[0], contract.NewError(contract.CodeNotReady, contract.Identity{}, nil))
+		client := start(t, h, roots[0])
+		file := filepath.Join(roots[0], "a.go")
+		save(t, file, "one")
+		client.edit("didOpen", file, "one")
+		time.Sleep(holdTime - time.Second)
+		c.Assert(client.diagnosed(), qt.HasLen, 0)
+		h.down(roots[0], ErrUnavailable)
+		time.Sleep(holdTime - 2*time.Second)
+		c.Assert(client.diagnosed(), qt.HasLen, 0)
+		h.down(roots[0], nil)
+		time.Sleep(retryDelay)
+		synctest.Wait()
+		c.Assert(h.engine(0).documents(), qt.DeepEquals, []string{"Open 1 one", "Save 0"})
+		client.closed()
+	})
 }
 
 // The service closes its sessions when it is updated or restarted.
