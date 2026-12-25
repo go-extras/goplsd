@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func TestGitEvidenceFollowsSystemGitSelectionAndWorktreeRegistry(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	p := registration(t, root)
 	bin := t.TempDir()
@@ -52,7 +53,7 @@ func TestGitEvidenceFollowsSystemGitSelectionAndWorktreeRegistry(t *testing.T) {
 // A cgo navigation request revalidates the same linked checkout three times.
 // A changed Git configuration must put those checks back through system Git.
 func TestCgoRevalidationUsesGitProofUntilConfigurationChanges(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
 	r := testResolver(t)
 	_, program := testDirectSDK(t, r)

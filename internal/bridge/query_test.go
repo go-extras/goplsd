@@ -321,6 +321,7 @@ func TestOutdatedAnswerIsRepeated(t *testing.T) {
 		{"once", contract.CodeNotReady, 1, 2, false},
 		{"twice", contract.CodeNotReady, 2, 3, false},
 		{"always", contract.CodeNotReady, 1000, maxOutdatedAnswers, true},
+		{"other deliveries", contract.CodeOverloaded, 1, 1, false},
 		{"another failure", contract.CodeInvalidConfiguration, 1000, 1, true},
 	} {
 		for tool, arguments := range map[string]map[string]any{queryTool: {"symbol": "F"}, "go_symbol_source": {"symbols": []string{"F"}}} {

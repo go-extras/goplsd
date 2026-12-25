@@ -13,12 +13,13 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func sessionFixture(t testing.TB) (*Resolver, project.Project, string) {
 	t.Helper()
 	c := qt.New(t)
-	t.Setenv("HOME", t.TempDir())
+	testdir.UseHome(t, t.TempDir())
 	root := repository(t)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")

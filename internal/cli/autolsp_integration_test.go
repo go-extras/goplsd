@@ -16,6 +16,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/lspwire"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/version"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -32,7 +33,7 @@ func exerciseAutomaticLSP(t *testing.T, ctx context.Context, runtimeDir string) 
 	c := qt.New(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
-	t.Setenv("HOME", home)
+	testdir.UseHome(t, home)
 	main, linked, foreign := filepath.Join(home, "main"), filepath.Join(home, "linked"), filepath.Join(home, "foreign")
 	run := func(dir string, args ...string) {
 		t.Helper()
