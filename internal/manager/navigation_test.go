@@ -418,44 +418,55 @@ func TestCatalogKeepsItsSession(t *testing.T) {
 // An agent that works in a project keeps it loaded. As long as it asks nothing,
 // this must not cost the checks of a project in use.
 func TestLoadAheadKeepsAnIdleProjectCheap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c := qt.New(t)
-		m := newTestManager(t, &fakeFactory{}, func(o *Options) { o.PollInterval, o.IdleTTL = time.Second, 5*time.Minute })
-		spec := fixture(t, "ahead")
-		start := time.Now()
-		var last time.Time
-		checks := func(work func()) (count int) {
-			for second := range 600 {
-				if second%60 == 0 {
-					work()
-				}
-				time.Sleep(time.Second)
-				synctest.Wait()
-				m.mu.Lock()
-				if e := m.entries[spec.Key]; e != nil && !e.observed.Equal(last) {
-					count, last = count+1, e.observed
-				}
-				m.mu.Unlock()
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{}, func(o *Options) { o.PollInterval, o.IdleTTL = time.Second, 5*time.Minute })
+	spec := fixture(t, "ahead")
+	// The file journal of Linux reads from the kernel, so a synctest bubble
+	// cannot supply the time here.
+	start := time.Now()
+	now := start
+	m.mu.Lock()
+	m.now = func() time.Time { return now }
+	m.mu.Unlock()
+	contexts := func() int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.entries)
+	}
+	var last time.Time
+	checks := func(work func()) (count int) {
+		for second := range 600 {
+			if second%60 == 0 {
+				work()
 			}
-			return count
+			m.mu.Lock()
+			now = now.Add(time.Second)
+			m.mu.Unlock()
+			m.sweep()
+			m.mu.Lock()
+			if e := m.entries[spec.Key]; e != nil && !e.observed.Equal(last) {
+				count, last = count+1, e.observed
+			}
+			m.mu.Unlock()
 		}
-		ahead := func() {
-			lease, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
-			c.Assert(err, qt.IsNil)
-			c.Assert(lease.Release(), qt.IsNil)
-		}
-		checks(ahead)
-		c.Check(checks(ahead), qt.Equals, 20) // one in 30 seconds
-		used, quiet := m.LastUse()
-		c.Check(quiet, qt.IsTrue)
-		c.Check(used, qt.Equals, start) // Nobody has asked since the load.
-		c.Check(m.Status().Contexts, qt.HasLen, 1)
+		return count
+	}
+	ahead := func() {
+		lease, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Release(), qt.IsNil)
+	}
+	checks(ahead)
+	c.Check(checks(ahead), qt.Equals, 20) // one in 30 seconds
+	used, quiet := m.LastUse()
+	c.Check(quiet, qt.IsTrue)
+	c.Check(used, qt.Equals, start) // Nobody has asked since the load.
+	c.Check(contexts(), qt.Equals, 1)
 
-		asked := checks(func() { c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil) })
-		c.Check(asked > 100, qt.IsTrue, qt.Commentf("%d checks", asked))
-		checks(func() {}) // Without a use, the project is closed.
-		c.Check(m.Status().Contexts, qt.HasLen, 0)
-	})
+	asked := checks(func() { c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil) })
+	c.Check(asked > 100, qt.IsTrue, qt.Commentf("%d checks", asked))
+	checks(func() {}) // Without a use, the project is closed.
+	c.Check(contexts(), qt.Equals, 0)
 }
 
 // A client can already wait for the load when its caller leaves, at a place that
