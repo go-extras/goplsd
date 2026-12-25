@@ -349,6 +349,10 @@ var (
 	receiverForm       = regexp.MustCompile(`(` + identifier + `)(?:\[.*\])?$`)
 )
 
+// testPrefixes begin the names of the functions that go test runs. A search for
+// one of them wants all these functions.
+var testPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
+
 // meaning tells which symbol a part of a pattern searches.
 func (s search) meaning(part string) (string, meaning) {
 	if match := partOfNameForm.FindStringSubmatch(part); match != nil && !s.fixed {
@@ -361,6 +365,9 @@ func (s search) meaning(part string) (string, meaning) {
 	if match := functionForm.FindStringSubmatch(text); match != nil {
 		if receiver := receiverForm.FindStringSubmatch(strings.TrimSpace(match[1])); receiver != nil {
 			return receiver[1] + "." + match[2], declaration
+		}
+		if slices.Contains(testPrefixes, match[2]) {
+			return "", anyDeclaration
 		}
 		return match[2], declaration
 	}
