@@ -136,6 +136,13 @@ func TestLoadsAheadLeaveRoom(t *testing.T) {
 	resume()
 	c.Assert(factory.opens.Load(), qt.Equals, int32(1))
 
+	// The first build goes on, so the other one would take the last place.
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("other"))), qt.Equals, contract.CodeOverloaded)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(1))
+	contexts := s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 1)
+	c.Assert(s.manager.Remove(ctx, contexts[0].ContextID), qt.IsNil)
+	clear(s.ahead.asked)
 	go func() { loaded <- s.LoadAhead(t.Context(), in("other")) }()
 	<-factory.started
 	s.ahead.pause()
@@ -172,12 +179,53 @@ func TestLoadAheadKeepsAnOlderContext(t *testing.T) {
 	_, known := s.contexts[old.ID]
 	c.Assert(known, qt.IsFalse)
 
-	// A failed context has no clients.
+	// A failed context without clients does not count.
 	c.Assert(os.WriteFile(in("app/go.mod"), []byte("module example.com/again\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	clear(s.ahead.asked)
 	opens := factory.opens.Load()
 	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
 	c.Assert(factory.opens.Load() > opens, qt.IsTrue)
+}
+
+func TestCanHaveClients(t *testing.T) {
+	c := qt.New(t)
+	for _, test := range []struct {
+		status manager.ContextStatus
+		want   bool
+	}{
+		{manager.ContextStatus{State: "failed"}, false},
+		{manager.ContextStatus{State: "failed", Clients: 1}, true},
+		{manager.ContextStatus{State: "creating"}, true},
+		{manager.ContextStatus{State: "idle"}, true},
+	} {
+		c.Assert(canHaveClients(test.status), qt.Equals, test.want, qt.Commentf("%+v", test.status))
+	}
+}
+
+// Another profile can have its own Go command, which only a client may run.
+func TestLoadAheadLeavesOtherProfilesAlone(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	in := aheadFiles(t)
+	s, factory := testService(t)
+	var asked []string
+	run := s.resolver.Run
+	s.resolver.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
+		if slices.Contains(environment, "CGO_ENABLED=1") {
+			asked = append(asked, arguments[0])
+		}
+		return run(ctx, executable, directory, environment, arguments)
+	}
+	config := project.Config{Root: in("app"), Discovery: "none", DefaultProfile: "plain",
+		Profiles: map[string]project.Profile{"plain": {CGO: "0"}, "other": {CGO: "1"}}}
+	c.Assert(s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+	asked = nil
+	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
+	c.Assert(factory.opens.Load() > 0, qt.IsTrue)
+	c.Assert(asked, qt.HasLen, 0)
+	_, err := s.Choices(t.Context(), in("app"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(asked, qt.Not(qt.HasLen), 0)
 }
 
 // A registered repository can have a module that nobody has registered. A

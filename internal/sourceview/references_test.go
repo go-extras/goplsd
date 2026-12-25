@@ -167,6 +167,22 @@ func TestMissingLevelsOfCalls(t *testing.T) {
 	}
 }
 
+// A variable can hold a function, but the calls in it are not found by its name.
+func TestCalleesOfOtherSymbols(t *testing.T) {
+	c := qt.New(t)
+	view, _ := newView(t, map[string]string{"go.mod": "module example.com/app\n",
+		"a/a.go": "package a\n\nvar Handle = func() { work() }\n\nfunc work() {}\n\ntype T interface{ Do() }\n"})
+	for name, want := range map[string]string{
+		"Handle": "Handle in a/a.go:3 is not a function with a body, so there are no calls to list.\n",
+		"T.Do":   "T.Do in a/a.go:7 is not a function with a body, so there are no calls to list.\n",
+		"work":   "work: calls in 0 lines of a/a.go:5.\n",
+	} {
+		text, err := ask(t, view, "go_call_hierarchy", map[string]any{"symbol": name, "direction": "callees"})
+		c.Assert(err, qt.IsNil)
+		c.Assert(text, qt.Contains, want)
+	}
+}
+
 // The text of a common name must not fill the answer.
 func TestManyReferences(t *testing.T) {
 	c := qt.New(t)

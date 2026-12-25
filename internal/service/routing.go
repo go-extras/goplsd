@@ -137,7 +137,7 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	case attachInitially:
 		lease, err = s.manager.AcquireInitialization(ctx, spec, clientID, 0)
 	case attachAhead:
-		lease, err = s.manager.AcquireAhead(ctx, spec, clientID)
+		lease, err = s.manager.AcquireAhead(ctx, spec, clientID, loadsAheadLimit(s.config.Limits.MaxInitializations))
 	default:
 		lease, err = s.manager.Acquire(ctx, spec, clientID, 0)
 	}
@@ -210,8 +210,14 @@ func (s *Service) replacesContext(resolved workspace.Context) bool {
 	superseded := s.supersededLocked(resolved)
 	return slices.ContainsFunc(superseded, func(id string) bool { return s.contexts[id].Pins > 0 }) ||
 		slices.ContainsFunc(s.manager.Status().Contexts, func(status manager.ContextStatus) bool {
-			return status.State != "failed" && slices.Contains(superseded, status.ContextID)
+			return canHaveClients(status) && slices.Contains(superseded, status.ContextID)
 		})
+}
+
+// canHaveClients reports whether somebody can still use a context. A failed one
+// keeps its clients, which can recover if the old inputs come back.
+func canHaveClients(status manager.ContextStatus) bool {
+	return status.State != "failed" || status.Clients > 0
 }
 
 func resolutionScope(projectID, root, profile string) string {

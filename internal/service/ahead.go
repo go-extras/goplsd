@@ -95,16 +95,16 @@ func (s *Service) LoadAhead(ctx context.Context, module string) error {
 	if workspace.ModuleOf(module) != module || s.isDependency(module) {
 		return nil
 	}
-	choices, err := s.choices(ctx, module, false)
+	choices, err := s.choices(ctx, module, true)
 	if err != nil {
 		return err
 	}
-	// Another profile is the choice of a client.
-	i := slices.IndexFunc(choices, func(choice bridge.Choice) bool { return choice.Default && choice.Failure == nil })
+	i := slices.IndexFunc(choices, func(choice bridge.Choice) bool { return choice.Failure == nil })
 	if i < 0 {
 		return nil
 	}
-	binding, err := s.attach(ctx, bridge.Selection{Root: choices[i].Root, Profile: choices[i].Profile}, "ahead", attachAhead)
+	// Without a profile, the attach takes the default one of that moment.
+	binding, err := s.attach(ctx, bridge.Selection{Root: choices[i].Root}, "ahead", attachAhead)
 	if err != nil || binding == nil {
 		return err
 	}

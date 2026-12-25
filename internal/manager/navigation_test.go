@@ -252,14 +252,14 @@ func TestAcquireAheadLeavesOthersAlone(t *testing.T) {
 	m := newTestManager(t, factory, func(o *Options) { o.MaxContexts = 2 })
 	a, b := fixture(t, "a"), fixture(t, "b")
 	for _, spec := range []Spec{a, b} {
-		lease, err := m.AcquireAhead(t.Context(), spec, "ahead")
+		lease, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
 		c.Assert(err, qt.IsNil)
 		c.Assert(lease.Release(), qt.IsNil)
 	}
-	_, err := m.AcquireAhead(t.Context(), fixture(t, "d"), "ahead")
+	_, err := m.AcquireAhead(t.Context(), fixture(t, "d"), "ahead", 1)
 	code(t, err, contract.CodeOverloaded)
 	// The context that is there needs no room.
-	lease, err := m.AcquireAhead(t.Context(), a, "ahead")
+	lease, err := m.AcquireAhead(t.Context(), a, "ahead", 1)
 	c.Assert(err, qt.IsNil)
 	c.Assert(lease.Release(), qt.IsNil)
 	c.Assert(factory.snapshot().opens, qt.Equals, 2)
@@ -289,13 +289,17 @@ func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {
 		defer cancel()
 		left := make(chan error, 1)
 		go func() {
-			_, err := m.AcquireAhead(ahead, spec, "ahead")
+			_, err := m.AcquireAhead(ahead, spec, "ahead", 1)
 			left <- err
 		}()
 		<-started
 		cancel()
 		c.Assert(<-left, qt.ErrorIs, context.Canceled)
 		synctest.Wait()
+		// Until the build ends, it counts for the limit.
+		other := fixture(t, "other")
+		_, err := m.AcquireAhead(t.Context(), other, "ahead", 1)
+		code(t, err, contract.CodeOverloaded)
 		close(finish)
 		c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
 		c.Assert(factory.snapshot().opens, qt.Equals, 1)

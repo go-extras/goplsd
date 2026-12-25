@@ -34,19 +34,21 @@ type choiceTarget struct {
 // only those of the project that contains it, and also its profiles that fail,
 // so the caller does not take another build for the one that it wants.
 func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, error) {
-	return s.choices(ctx, path, true)
+	return s.choices(ctx, path, false)
 }
 
-// choices adds a new project for a module of a registered repository only with
-// newProjects. It always adds the worktree of a registered project.
-func (s *Service) choices(ctx context.Context, path string, newProjects bool) ([]bridge.Choice, error) {
+// choices adds the worktree of a registered project if it is missing. For a load
+// ahead, it adds no new project for another module of the repository, and lists
+// only the default profile: the others can have their own Go command, and only
+// a client chooses them.
+func (s *Service) choices(ctx context.Context, path string, ahead bool) ([]bridge.Choice, error) {
 	projects, err := s.registry.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var targets []choiceTarget
 	if path != "" {
-		targets, err = s.targetsAt(ctx, projects, path, newProjects)
+		targets, err = s.targetsAt(ctx, projects, path, ahead)
 	} else {
 		targets, err = s.allTargets(ctx, projects)
 	}
@@ -165,7 +167,7 @@ func isDirectory(path string) bool {
 
 // targetsAt finds the project with a file or directory. It adds the worktree of
 // a registered project if that is missing.
-func (s *Service) targetsAt(ctx context.Context, projects []project.Project, path string, newProjects bool) ([]choiceTarget, error) {
+func (s *Service) targetsAt(ctx context.Context, projects []project.Project, path string, ahead bool) ([]choiceTarget, error) {
 	if strings.HasPrefix(path, "file://") {
 		var err error
 		if path, err = watch.URIPath(path); err != nil {
@@ -179,11 +181,11 @@ func (s *Service) targetsAt(ctx context.Context, projects []project.Project, pat
 	if err != nil {
 		return nil, err
 	}
-	targets, unknown := s.targetsOf(ctx, projects, directory)
+	targets, unknown := s.targetsOf(ctx, projects, directory, ahead)
 	if codeOf(unknown) != contract.CodeUnknownContext {
 		return targets, unknown
 	}
-	added, err := s.addWorktree(ctx, projects, directory, newProjects)
+	added, err := s.addWorktree(ctx, projects, directory, !ahead)
 	if err != nil {
 		return nil, err
 	}
@@ -193,12 +195,12 @@ func (s *Service) targetsAt(ctx context.Context, projects []project.Project, pat
 	if projects, err = s.registry.List(ctx); err != nil {
 		return nil, err
 	}
-	return s.targetsOf(ctx, projects, directory)
+	return s.targetsOf(ctx, projects, directory, ahead)
 }
 
 // targetsOf finds the project with a directory, as a new session in that
 // directory would.
-func (s *Service) targetsOf(ctx context.Context, projects []project.Project, directory string) ([]choiceTarget, error) {
+func (s *Service) targetsOf(ctx context.Context, projects []project.Project, directory string, ahead bool) ([]choiceTarget, error) {
 	owner, checkout, root, err := owner(ctx, projects, directory, s.resolver.DiscoverContaining)
 	if err != nil {
 		return nil, err
@@ -212,6 +214,9 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, dir
 	}
 	var targets []choiceTarget
 	for profile := range owner.Profiles {
+		if ahead && profile != owner.DefaultProfile {
+			continue
+		}
 		target := choiceTarget{*owner, root, profile}
 		// The project directory serves its own module, its go.work file and the
 		// modules in it.

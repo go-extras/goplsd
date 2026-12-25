@@ -135,7 +135,9 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 		}
 		add := s.registry.Add
 		if request.Automatic {
-			add = s.register
+			add = func(ctx context.Context, config project.Config) (project.Project, error) {
+				return s.register(ctx, config, nil)
+			}
 		}
 		p, err := add(ctx, *request.Config)
 		return p.Redacted(), err

@@ -319,8 +319,10 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 // look the same without types.
 func (v *View) writeCallees(text *strings.Builder, name string, p place) {
 	var lines []int
+	hasBody := false
 	for _, decl := range p.syntax.Decls {
 		if function, ok := decl.(*ast.FuncDecl); ok && function.Name.Pos() == p.at && function.Body != nil {
+			hasBody = true
 			ast.Inspect(function.Body, func(node ast.Node) bool {
 				if call, ok := node.(*ast.CallExpr); ok {
 					lines = append(lines, p.line(call.Lparen))
@@ -328,6 +330,10 @@ func (v *View) writeCallees(text *strings.Builder, name string, p place) {
 				return true
 			})
 		}
+	}
+	if !hasBody {
+		fmt.Fprintf(text, "%s in %s is not a function with a body, so there are no calls to list.\n", name, v.position(p.path, p.line(p.at)))
+		return
 	}
 	slices.Sort(lines)
 	lines = slices.Compact(lines)

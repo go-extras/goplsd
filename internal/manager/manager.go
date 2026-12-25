@@ -23,6 +23,7 @@ type entry struct {
 	startupCancel    context.CancelFunc
 	startupWaiters   int
 	startupAbandoned bool
+	spare            bool // Only AcquireAhead has asked for it.
 	removed          bool // explicitly closed, even if a replacement now owns the key
 	hintsDone        chan struct{}
 	hintQueued       bool
@@ -199,9 +200,9 @@ func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID 
 // AcquireAhead loads a context before a client asks for it. It fails if that
 // needs the place of another context, even of an idle one. Like after
 // AcquireInitialization, the build goes on without the caller, because a client
-// can already wait for it.
-func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, spare: true})
+// can already wait for it. It also fails if limit builds go on for nobody else.
+func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string, limit int) (*Lease, error) {
+	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, spare: true, limit: limit})
 }
 
 // demand is what a caller of acquire may spend.
@@ -209,6 +210,7 @@ type demand struct {
 	timeout time.Duration
 	cancels bool // A build that this caller starts ends with its last waiter.
 	spare   bool // No other context makes room.
+	limit   int  // of the unfinished spare builds
 }
 
 func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, demand demand) (*Lease, error) {
@@ -245,7 +247,14 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
 		}
+		if e != nil && !demand.spare {
+			e.spare = false // The build is for this client now.
+		}
 		if e == nil {
+			if demand.spare && m.spareBuildsLocked() >= demand.limit {
+				m.mu.Unlock()
+				return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
+			}
 			if len(m.entries)+m.closing >= m.options.MaxContexts {
 				var victim *entry
 				if !demand.spare {
@@ -264,7 +273,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
 			m.nextInstance++
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if demand.cancels {
@@ -379,6 +388,22 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		m.mu.Unlock()
 		return lease, nil
 	}
+}
+
+// spareBuildsLocked counts the unfinished builds that no client has asked for.
+func (m *Manager) spareBuildsLocked() int {
+	count := 0
+	for _, e := range m.entries {
+		if !e.spare {
+			continue
+		}
+		select {
+		case <-e.ready:
+		default:
+			count++
+		}
+	}
+	return count
 }
 
 func (m *Manager) finishStartupWait(e *entry) {

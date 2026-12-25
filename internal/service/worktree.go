@@ -35,18 +35,13 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 	if err != nil || len(relatives) == 0 {
 		return false, err
 	}
-	config := project.Config{Discovery: "none"}
+	config, source := project.Config{Discovery: "none"}, (*project.Project)(nil)
 	original, err := closestRelative(relatives, directory)
 	switch {
 	case err != nil:
 		return false, err
 	case original != nil:
-		config = inWorktree(original.project.Config, original.project.ResolvedRoot, original.root)
-		// The user can have changed the settings while Git ran.
-		current, err := s.registry.Get(ctx, original.project.ID)
-		if err != nil || current.Revision != original.project.Revision {
-			return false, failure(contract.CodeStaleGeneration, err)
-		}
+		config, source = inWorktree(original.project.Config, original.project.ResolvedRoot, original.root), &original.project
 	case !newProjects:
 		return false, nil
 	default:
@@ -55,7 +50,7 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 			return false, nil
 		}
 	}
-	_, err = s.register(ctx, config)
+	_, err = s.register(ctx, config, source)
 	if codeOf(err) == contract.CodeConflict {
 		return true, nil // Another client was faster.
 	}
@@ -142,22 +137,32 @@ func closestRelative(relatives []relative, directory string) (*relative, error) 
 
 // register adds a registration that no user asked for. In a linked worktree it
 // goes with the worktree. Nothing is lost then: the next session there makes a
-// new one.
-func (s *Service) register(ctx context.Context, config project.Config) (project.Project, error) {
+// new one. The settings can come from source, which the user can have changed
+// while Git ran.
+func (s *Service) register(ctx context.Context, config project.Config, source *project.Project) (project.Project, error) {
+	add := func(worktree *project.Worktree) (project.Project, error) {
+		switch {
+		case source != nil:
+			return s.registry.AddFrom(ctx, *source, config, worktree)
+		case worktree != nil:
+			return s.registry.AddWorktree(ctx, config, *worktree)
+		}
+		return s.registry.Add(ctx, config)
+	}
 	root, err := project.CanonicalPath(config.Root)
 	if err != nil {
-		return s.registry.Add(ctx, config) // It has the right error for this.
+		return add(nil) // It has the right error for this.
 	}
 	if checkout := workspace.CheckoutOf(root); checkout != "" {
 		directory, err := watch.WorktreeGitDirectory(checkout)
 		if err == nil && directory != "" {
-			return s.registry.AddWorktree(ctx, config, project.Worktree{Root: checkout, GitDirectory: directory})
+			return add(&project.Worktree{Root: checkout, GitDirectory: directory})
 		}
 		if err != nil {
 			s.config.Logger.Warn("the registration stays after its worktree", "error", err)
 		}
 	}
-	return s.registry.Add(ctx, config)
+	return add(nil)
 }
 
 // forgetWorktrees removes the registrations of register and Enroll whose

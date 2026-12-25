@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -70,10 +71,16 @@ func Open(directory string) (*Registry, error) {
 
 // Add is idempotent for equivalent resolved roots and settings.
 func (r *Registry) Add(ctx context.Context, config Config) (Project, error) {
-	return r.add(ctx, config, nil)
+	return r.add(ctx, config, nil, nil)
 }
 
-func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree) (result Project, err error) {
+// AddFrom adds a registration with the settings of another one. It fails if
+// that one has changed or is gone. With a worktree, it is like AddWorktree.
+func (r *Registry) AddFrom(ctx context.Context, source Project, config Config, worktree *Worktree) (Project, error) {
+	return r.add(ctx, config, worktree, &source)
+}
+
+func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, source *Project) (result Project, err error) {
 	config, err = Validate(config)
 	if err != nil {
 		return Project{}, err
@@ -83,6 +90,9 @@ func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree) (
 		return Project{}, registryError(contract.CodeInvalidConfiguration, err)
 	}
 	err = r.transaction(ctx, func(state *diskState) (bool, error) {
+		if source != nil && !slices.ContainsFunc(state.Projects, func(p diskProject) bool { return p.ID == source.ID && p.Revision == source.Revision }) {
+			return false, registryError(contract.CodeStaleGeneration, nil)
+		}
 		for _, existing := range state.Projects {
 			if samePath(existing.ResolvedRoot, resolved) {
 				comparison := config
