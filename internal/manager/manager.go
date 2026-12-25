@@ -842,6 +842,11 @@ func passEditsOfLoad(ctx context.Context, e *entry, session Session, subscriptio
 		watch.EmbeddedInputChanged(ctx, e.watchOptions, before, after) {
 		return requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
 	}
+	// The next request compares its files with those from before the load. It
+	// would miss a cgo input that has its old content back by then.
+	if inputs, ok := session.(SnapshotInputEquivalence); ok && !inputs.SameSnapshotInputs(before, after) {
+		return requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+	}
 	if err := session.NotifyChanges(ctx, watch.Diff(before, after)); err != nil {
 		return err
 	}

@@ -3,7 +3,7 @@ package testdir
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 )
 
@@ -13,14 +13,13 @@ import (
 func UseHome(t testing.TB, dir string) {
 	t.Helper()
 	t.Setenv("HOME", dir)
-	config, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
+	// XDG_CONFIG_HOME can name the developer's own directory. The resolver
+	// removes this variable, so its commands use the default one.
+	config := ".config"
+	if runtime.GOOS == "darwin" {
+		config = filepath.Join("Library", "Application Support")
 	}
-	if !strings.HasPrefix(config, dir+string(filepath.Separator)) {
-		return // The developer's own directory outside of dir.
-	}
-	telemetry := filepath.Join(config, "go", "telemetry")
+	telemetry := filepath.Join(dir, config, "go", "telemetry")
 	if err := os.MkdirAll(telemetry, 0o700); err != nil {
 		t.Fatal(err)
 	}

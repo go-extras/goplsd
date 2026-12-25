@@ -1,6 +1,7 @@
 package testdir
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -14,18 +15,18 @@ func TestUseHomeTurnsTelemetryOff(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not use HOME")
 	}
-	c := qt.New(t)
-	t.Setenv("XDG_CONFIG_HOME", "")
-	home := t.TempDir()
-	UseHome(t, home)
-	output, err := exec.CommandContext(t.Context(), "go", "telemetry").Output()
-	c.Assert(err, qt.IsNil)
-	c.Assert(strings.TrimSpace(string(output)), qt.Equals, "off")
-
-	other := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", other)
-	UseHome(t, t.TempDir())
-	entries, err := filepath.Glob(filepath.Join(other, "*"))
-	c.Assert(err, qt.IsNil)
-	c.Assert(entries, qt.HasLen, 0)
+	for _, config := range []string{"", "relative", t.TempDir()} {
+		c := qt.New(t)
+		t.Setenv("XDG_CONFIG_HOME", config)
+		UseHome(t, t.TempDir())
+		if filepath.IsAbs(config) {
+			entries, err := os.ReadDir(config)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 0)
+		}
+		t.Setenv("XDG_CONFIG_HOME", "")
+		output, err := exec.CommandContext(t.Context(), "go", "telemetry").Output()
+		c.Assert(err, qt.IsNil)
+		c.Assert(strings.TrimSpace(string(output)), qt.Equals, "off")
+	}
 }

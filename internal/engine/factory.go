@@ -442,8 +442,12 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 	}
 	if gapsTouched(gaps, previousInputs, inputs) {
 		updated, err := s.inspect(ctx, previous)
-		if ctx.Err() != nil {
-			return contract.NewError(contract.CodeCancelled, previous, ctx.Err())
+		if cause := ctx.Err(); cause != nil {
+			code := contract.CodeCancelled
+			if errors.Is(cause, context.DeadlineExceeded) {
+				code = contract.CodeTimeout
+			}
+			return contract.NewError(code, previous, cause)
 		}
 		if err != nil {
 			return manager.ErrReplaceSession
