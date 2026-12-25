@@ -686,14 +686,14 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	info, err := parent.Lstat(name)
 	if err != nil {
+		if len(ancestors) != 0 && !GoInputName(name) && vanished(err) {
+			return nil // Often a temporary file.
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			if missingRoot {
 				return nil
 			}
 			if len(ancestors) != 0 {
-				if !GoInputName(name) {
-					return nil // Often a temporary file.
-				}
 				// An enumerated child disappeared before its stat. A fresh
 				// walk may observe a complete snapshot of the same root.
 				return failure(contract.CodeNotReady, err)
@@ -797,20 +797,28 @@ func (s *scanner) selects(logical string) (include, descend bool) {
 // walkFile records the regular file that the caller has just observed.
 func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
 	err := s.observeFile(parent, name, logical, physical, info, shallow)
-	if err == nil || s.ctx.Err() != nil || shallow || GoInputName(filepath.Base(logical)) ||
-		!errors.Is(err, safefs.ErrChanged) && !errors.Is(err, os.ErrNotExist) {
+	failure, failed := errors.AsType[*contract.Error](err)
+	if !failed || s.ctx.Err() != nil || shallow || GoInputName(filepath.Base(logical)) ||
+		failure.Data().Code != contract.CodeNotReady && failure.Data().Code != contract.CodeUnavailableRoot {
 		return err
 	}
-	// A program can write a log or a database without a pause. Such a file
-	// must not make the scan fail, because no answer comes from its content.
+	// A program can write a log or a database without a pause, or keep others
+	// from reading it. Such a file must not make the scan fail, because no
+	// answer comes from its content.
 	current, statErr := parent.Lstat(name)
 	switch {
-	case errors.Is(statErr, os.ErrNotExist) && s.result.fileAliases.target(logical) == "":
+	case vanished(statErr) && s.result.fileAliases.target(logical) == "":
 		return nil
 	case statErr != nil || !current.Mode().IsRegular():
 		return err
 	}
 	return s.addNotRead(parent, name, logical, physical, current)
+}
+
+// vanished reports whether a listed file is gone. On Windows, the name of a
+// deleted file stays until its last handle is closed, and denies access.
+func vanished(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
 }
 
 func (s *scanner) observeFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {

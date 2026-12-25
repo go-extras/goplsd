@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -76,7 +77,11 @@ func TestScanGoesOnBesideChangingFiles(t *testing.T) {
 	c.Assert(scan.walkFile(root, "run.log", file, file, entry, false), qt.IsNil)
 	c.Assert(scan.result.Entries, qt.HasLen, 0)
 
-	// Another file has the name now.
+	// Another file has the name now. The first one must exist until then, or
+	// both could have the same inode number.
+	write(t, file, "old")
+	entry, err = root.Lstat("run.log")
+	c.Assert(err, qt.IsNil)
 	write(t, filepath.Join(path, "next.log"), "next")
 	c.Assert(root.Rename("next.log", "run.log"), qt.IsNil)
 	c.Assert(scan.walkFile(root, "run.log", file, file, entry, false), qt.IsNil)
@@ -133,6 +138,25 @@ func TestScansBesideAWriter(t *testing.T) {
 	last, err := ScanReuse(t.Context(), options, last)
 	c.Assert(err, qt.IsNil)
 	c.Assert(last.Entries[file].NotRead(), qt.IsFalse)
+}
+
+// Only a Go input that cannot be read makes a project unusable.
+func TestUnreadableFiles(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the permissions do not stop this user")
+	}
+	c := qt.New(t)
+	root := t.TempDir()
+	secret, source := filepath.Join(root, "secret.env"), filepath.Join(root, "a.go")
+	write(t, secret, "x")
+	write(t, source, "package a\n")
+	c.Assert(os.Chmod(secret, 0), qt.IsNil)
+	snapshot, err := Scan(t.Context(), testOptions(root))
+	c.Assert(err, qt.IsNil)
+	c.Assert(snapshot.Entries[secret].NotRead(), qt.IsTrue)
+	c.Assert(os.Chmod(source, 0), qt.IsNil)
+	_, err = Scan(t.Context(), testOptions(root))
+	assertCode(t, err, contract.CodeUnavailableRoot)
 }
 
 // The size and the time prove a large file. A small one was only not read
