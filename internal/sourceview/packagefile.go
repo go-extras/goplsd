@@ -75,31 +75,52 @@ type declaring struct {
 	path     string
 	pkg      string
 	selected bool
-	names    map[string]bool
+	names    namesIn
 }
 
-func (f *sourceFile) declares(importPath string, names []string) map[string]bool {
-	declared := make(map[string]bool)
+// namesIn has for each name what it means in a package: "" if this is the name of
+// a declaration, and T.Method for Method alone.
+type namesIn map[string][]string
+
+func (f *sourceFile) declares(importPath string, names []string) namesIn {
+	declared := make(namesIn)
 	for _, symbol := range symbols(f.syntax) {
 		for _, name := range names {
-			if fitName(plainName(name), f.syntax.Name.Name, importPath, symbol.name) != fitNone {
-				declared[name] = true
+			switch fitName(plainName(name), f.syntax.Name.Name, importPath, symbol.name) {
+			case fitNone:
+			case fitMember:
+				declared[name] = append(declared[name], symbol.name)
+			default:
+				declared[name] = append(declared[name], "")
 			}
 		}
 	}
 	return declared
 }
 
+// one returns the only meaning of a name. Files for different systems can
+// declare the same method.
+func (n namesIn) one(name string) (string, bool) {
+	all := n[name]
+	if len(all) == 0 {
+		return "", false
+	}
+	if slices.Contains(all, "") {
+		return "", true
+	}
+	return all[0], !slices.ContainsFunc(all, func(other string) bool { return other != all[0] })
+}
+
 // declaredIn chooses a file of the package and says how it calls the names. A
 // directory can have two packages, one of them for tests.
 func declaredIn(files []declaring, importPath string, names []string) []Declared {
-	packages := make(map[string]map[string]bool) // the names that each one declares
+	packages := make(map[string]namesIn)
 	for _, file := range files {
 		if packages[file.pkg] == nil {
-			packages[file.pkg] = make(map[string]bool)
+			packages[file.pkg] = make(namesIn)
 		}
-		for name := range file.names {
-			packages[file.pkg][name] = true
+		for name, meanings := range file.names {
+			packages[file.pkg][name] = append(packages[file.pkg][name], meanings...)
 		}
 	}
 	count := func(file declaring) int { return len(packages[file.pkg]) }
@@ -111,18 +132,35 @@ func declaredIn(files []declaring, importPath string, names []string) []Declared
 	declared := make([]Declared, len(names))
 	for i, name := range names {
 		declared[i] = Declared{File: chosen.path, Name: name}
-		if _, position := ParsePosition(name); position || packages[own][name] || importPath == "" || strings.Contains(name, "/") {
+		if _, position := ParsePosition(name); position || strings.Contains(name, "/") {
 			continue
 		}
-		// Without the import path, the name could mean a declaration of another
-		// directory.
-		suffix := ""
-		for pkg, has := range packages {
-			if has[name] && strings.HasSuffix(pkg, "_test") {
-				suffix = "_test"
+		pkg := own
+		for other, has := range packages {
+			if len(packages[own][name]) == 0 && len(has[name]) != 0 {
+				pkg = other
 			}
 		}
-		declared[i].Name = importPath + suffix + "." + strings.TrimPrefix(plainName(name), own+".")
+		// The engine would first find a function M of another directory for the
+		// method T.M, so it needs the type.
+		member, known := packages[pkg].one(name)
+		if known && pkg == own {
+			declared[i].Name = cmp.Or(member, name)
+			continue
+		}
+		if importPath == "" {
+			continue
+		}
+		// With the import path, the name cannot mean a declaration of another
+		// directory. If several types have such a method, the engine lists them.
+		suffix := ""
+		if strings.HasSuffix(pkg, "_test") {
+			suffix = "_test"
+		}
+		if !known || member == "" {
+			member = strings.TrimPrefix(plainName(name), pkg+".")
+		}
+		declared[i].Name = importPath + suffix + "." + member
 	}
 	return declared
 }

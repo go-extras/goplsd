@@ -164,7 +164,7 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 	}
 	var named place
 	arguments := make(map[string]any)
-	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" && !c.isDirectory(named.File) {
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" && !c.isDirectory(ctx, named.File) {
 		return params, nil, nil // The engine explains wrong arguments.
 	}
 	var names []string
@@ -284,9 +284,12 @@ func (c *connection) hasFile(name string) bool {
 }
 
 // isDirectory reports whether a path names a directory. Its name can end with .go.
-func (c *connection) isDirectory(name string) bool {
+func (c *connection) isDirectory(ctx context.Context, name string) bool {
 	path := absolutePath(name)
 	if path == "" {
+		if c.awaitTarget(ctx) != nil {
+			return false
+		}
 		path = c.inProject(name)
 	}
 	info, err := os.Stat(path)

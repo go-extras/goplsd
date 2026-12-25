@@ -16,11 +16,12 @@ func TestFileOfPackage(t *testing.T) {
 	view, root := newView(t, map[string]string{
 		"go.mod":                      "module example.com/app\n",
 		"lib/v2/a.go":                 "package lib\n\ntype T struct{ Field int }\n",
-		"lib/v2/b.go":                 "package lib\n\nfunc (T) M() {}\n\nfunc Open() {}\n\nfunc both() {}\n",
-		"lib/v2/b_darwin.go":          "package lib\n\nfunc Only() {}\n\nfunc both() {}\n",
+		"lib/v2/b.go":                 "package lib\n\nfunc (T) M() {}\n\nfunc (T) Twice() {}\n\nfunc (U) Twice() {}\n\nfunc Open() {}\n\nfunc both() {}\n",
+		"lib/v2/b_darwin.go":          "package lib\n\nfunc Only() {}\n\nfunc both() {}\n\nfunc (T) System() {}\n",
+		"lib/v2/b_linux.go":           "package lib\n\nfunc (T) System() {}\n",
 		"lib/v2/a_test.go":            "package lib\n\nfunc helper() {}\n",
-		"lib/v2/x_test.go":            "package lib_test\n\nfunc TestOpen() {}\n",
-		"other/other.go":              "package other\n\nfunc Close() {}\n",
+		"lib/v2/x_test.go":            "package lib_test\n\nfunc TestOpen() {}\n\ntype Suite struct{}\n\nfunc (Suite) Run() {}\n",
+		"other/other.go":              "package other\n\nfunc Close() {}\n\nfunc M() {}\n",
 		"dir.go/a.go":                 "package dir\n\nfunc Open() {}\n",
 		"vendor/example.com/dep/a.go": "package dep\n\nfunc Open() {}\n",
 		"above/below/below.go":        "package below\n",
@@ -42,7 +43,12 @@ func TestFileOfPackage(t *testing.T) {
 		{"only in another build", "lib/v2", names{"Only"}, "b_darwin.go", names{"Only"}},
 		{"test of the package", "lib/v2", names{"helper"}, "a_test.go", names{"helper"}},
 		{"package for tests", "lib/v2", names{"TestOpen"}, "x_test.go", names{"TestOpen"}},
-		{"both packages", "lib/v2", names{"Open", "M", "TestOpen"}, "b.go", names{"Open", "M", "example.com/app/lib/v2_test.TestOpen"}},
+		{"both packages", "lib/v2", names{"Open", "M", "TestOpen"}, "b.go", names{"Open", "T.M", "example.com/app/lib/v2_test.TestOpen"}},
+		{"field without its type", "lib/v2", names{"Field"}, "a.go", names{"T.Field"}},
+		{"method for each system", "lib/v2", names{"System", "Only"}, "b_darwin.go", names{"T.System", "Only"}},
+		{"method of a test", "lib/v2", names{"Open", "Run"}, "b.go", names{"Open", "example.com/app/lib/v2_test.Suite.Run"}},
+		// The engine lists both for this name.
+		{"methods of several types", "lib/v2", names{"Twice"}, "b.go", names{"example.com/app/lib/v2.Twice"}},
 		// The engine must not find the name in another directory.
 		{"declared elsewhere", "lib/v2", names{"Close"}, "a.go", names{"example.com/app/lib/v2.Close"}},
 		{"declared nowhere, with the name of the package", "lib/v2", names{"lib.Missing"}, "a.go", names{"example.com/app/lib/v2.Missing"}},
@@ -60,6 +66,12 @@ func TestFileOfPackage(t *testing.T) {
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
+	t.Run("test in the source", func(t *testing.T) {
+		c := qt.New(t)
+		answer, err := view.Call(t.Context(), "go_symbol_source", json.RawMessage(`{"file":"lib/v2/b.go","symbols":["example.com/app/lib/v2_test.TestOpen"]}`))
+		c.Assert(err, qt.IsNil)
+		c.Assert(answer.Text, qt.Contains, "func TestOpen() {}")
+	})
 	t.Run("vendored package", func(t *testing.T) {
 		c := qt.New(t)
 		file := filepath.Join(root, "vendor", "example.com", "dep", "a.go")
