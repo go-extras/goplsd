@@ -13,6 +13,12 @@ versioning: a minor version may change commands, flags, or protocol details.
 - goplsd loads a registered project or a new worktree of it when an agent with the
   plugin first reads its Go files. The first question then rarely waits for the
   load.
+- `goplsd query` answers questions about Go code in a shell line, for example
+  `goplsd query Lease.Release store.go:120` or `goplsd query --refs Open`. The
+  reminder of the plugin now names this command. See the
+  [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#ask-in-a-shell-line).
+- If up to eight declarations have a name, `go_symbol_references` shows the
+  references of each one. Before, the agent had to ask again.
 - While a project loads, the agent also gets references, callers and callees, found
   by name in the source files.
 
