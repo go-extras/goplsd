@@ -1197,6 +1197,13 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(len(passed), 1)
                 self.assertRegex(passed[0], r"^\$\{\{ fromJSON\(.+\) \}\}$")
 
+    def test_qualification_attests_without_the_optional_standalone_part(self):
+        # GitHub adds success() to a condition without a status function. That
+        # is false if any job further up was skipped.
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/release-qualification.yml").read_text(encoding="utf-8")
+        condition = re.findall(r"^  provenance:\n(?:    .*\n)*?    if: (.+)\n    needs: acceptance$", workflow, re.MULTILINE)
+        self.assertEqual(len(condition), 1)
+        self.assertIn("!cancelled() && needs.acceptance.result == 'success' && ", condition[0])
 
 
 class LinkedModuleTests(unittest.TestCase):

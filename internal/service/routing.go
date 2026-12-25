@@ -642,6 +642,17 @@ func (b *checkedBinding) InitializeResult(ctx context.Context) (*mcp.InitializeR
 	defer finish()
 	return b.lease.InitializeResult(ctx)
 }
+
+// Catalog lets a connection that lasts for one question ask it at once.
+func (b *checkedBinding) Catalog(ctx context.Context) ([]*mcp.Tool, manager.Metadata, error) {
+	finish, err := b.service.admitOperation(ctx)
+	if err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	defer finish()
+	return b.lease.Catalog(ctx)
+}
+
 func (b *checkedBinding) ListTools(ctx context.Context, params *mcp.ListToolsParams, sequence uint64) (*mcp.ListToolsResult, manager.Metadata, error) {
 	finish, err := b.service.admitOperation(ctx)
 	if err != nil {

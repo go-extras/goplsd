@@ -1,12 +1,15 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,9 +26,54 @@ type profileResolution struct {
 	profile   ResolvedProfile
 	effective map[string]string
 	sdk       *sdkEvidence
+	compiler  compilerEvidence
 }
 
-func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
+// goInputs says how far a resolution can use earlier answers of the Go command.
+type goInputs int
+
+const (
+	freshInputs   goInputs = iota // none
+	sessionInputs                 // The caller checks the declarations itself.
+	indexedInputs                 // The SDK also becomes evidence of the binding.
+)
+
+// compilerEvidence is the search for a C compiler that decides about cgo. The
+// zero value stands for a profile in which nothing is searched.
+type compilerEvidence struct {
+	name, path string
+	found      bool
+}
+
+// searchCompiler searches as the Go command does in a directory. Go also looks
+// into the relative directories of PATH, and on Windows first of all into the
+// current one. It does not use a compiler from there, and then has none.
+func searchCompiler(name, path, root string) compilerEvidence {
+	directories := filepath.SplitList(path)
+	if runtime.GOOS == "windows" {
+		directories = slices.Insert(directories, 0, ".")
+	}
+	evidence := compilerEvidence{name: name, path: path}
+	for _, directory := range directories {
+		usable := filepath.IsAbs(directory)
+		if !usable {
+			directory = filepath.Join(root, directory)
+		}
+		// With a directory in the name, LookPath does not search in PATH.
+		if _, err := exec.LookPath(filepath.Join(directory, name)); err == nil {
+			evidence.found = usable
+			break
+		}
+	}
+	return evidence
+}
+
+// same reports whether the Go command would decide in the same way in root.
+func (e compilerEvidence) same(root string) bool {
+	return e == compilerEvidence{} || e == searchCompiler(e.name, e.path, root)
+}
+
+func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, use goInputs) (profileResolution, error) {
 	if err := project.ValidateProfile(configured); err != nil {
 		return profileResolution{}, err
 	}
@@ -48,30 +96,63 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	// Resolve once per attachment. A version manager can switch a directory
 	// link between the profile cache lookup and the first Go command.
 	capture := func() (profileResolution, error) {
-		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence, selected, goName, environment)
+		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, use, selected, goName, environment)
 	}
-	if !retainEvidence || configured.GOWORK != "off" || !readsNoCInput(configured, environment["GOFLAGS"]) {
+	if use == freshInputs || use == indexedInputs && (configured.GOWORK != "off" || !fixesCgo(configured)) ||
+		checksCompiler(configured, environment["GOFLAGS"]) {
 		return capture()
 	}
+	searched := cmp.Or(configured.GOWORK, environment["GOWORK"]) == ""
+	workspace := ""
+	if searched {
+		workspace = enclosingWorkspace(root)
+	}
 	// The key leaves out the root, and a hit takes the root's own go.mod. A
-	// root without one selects a module above it, which only Go can find.
-	if info, err := os.Lstat(filepath.Join(root, "go.mod")); err != nil || !info.Mode().IsRegular() {
+	// root without one selects a module above it, which only Go can find. In
+	// the root of a workspace, no module is selected.
+	module := ""
+	if info, err := os.Lstat(filepath.Join(root, "go.mod")); err == nil && info.Mode().IsRegular() {
+		module = filepath.Join(root, "go.mod")
+	} else if workspace == "" || filepath.Dir(workspace) != root {
 		return capture()
 	}
 	encoded, err := json.Marshal(struct {
-		Name, Backend, Go string
-		Profile           project.Profile
-		Environment       []string
-	}{name, backendIdentity, selected, configured, environmentList(environment)})
+		Name, Backend, Go, Workspace string
+		Module                       bool
+		Profile                      project.Profile
+		Environment                  []string
+	}{name, backendIdentity, selected, workspace, module != "", configured, environmentList(environment)})
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	key := hashStrings(string(encoded))
-	return r.cachedProfileEvidence(ctx, key, root, capture)
+	return r.cachedProfileEvidence(ctx, key, root, module, func() (profileResolution, error) {
+		result, err := capture()
+		if searched && result.effective["GOWORK"] != workspace {
+			result.sdk = nil // Go has a rule that the search here does not know.
+		}
+		return result, err
+	})
+}
+
+// enclosingWorkspace returns the go.work file that the Go command finds from a
+// directory if nothing selects one, or "".
+func enclosingWorkspace(dir string) string {
+	for {
+		name := filepath.Join(dir, "go.work")
+		if info, err := os.Stat(name); err == nil && !info.IsDir() {
+			return name
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backendIdentity string, configured project.Profile,
-	retainEvidence bool, selected, goName string, environment map[string]string) (profileResolution, error) {
+	use goInputs, selected, goName string, environment map[string]string) (profileResolution, error) {
 	// Both resolution and analysis have an explicit offline policy in M1.
 	environment["GOTOOLCHAIN"], environment["GOENV"] = "local", "off"
 	environment["GOPROXY"], environment["GOSUMDB"] = "off", "off"
@@ -91,9 +172,9 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	// The proof concerns the Go command, which reads sources the same way for
-	// every target and workspace. See readsNoCInput for when C inputs stay out.
+	// every target and workspace.
 	var sdk *sdkEvidence
-	if readsNoCInput(configured, environment["GOFLAGS"]) {
+	if !checksCompiler(configured, environment["GOFLAGS"]) {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)
@@ -118,7 +199,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	}
 	environment["GOROOT"] = first["GOROOT"]
 	environment["PATH"] = filepath.Dir(goPath) + string(filepath.ListSeparator) + environment["PATH"]
-	data, err = r.command(ctx, goPath, root, environmentList(environment), []string{"env", "-json", "GOROOT", "GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOWORK", "GOMOD", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN"})
+	data, err = r.command(ctx, goPath, root, environmentList(environment), []string{"env", "-json", "GOROOT", "GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOWORK", "GOMOD", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOHOSTOS", "GOHOSTARCH", "CC"})
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeWorkspaceLoadFailed, err)
 	}
@@ -126,6 +207,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := json.Unmarshal(data, &effective); err != nil || effective["GOVERSION"] != first["GOVERSION"] || effective["GOROOT"] != first["GOROOT"] || effective["GOOS"] == "" || effective["GOARCH"] == "" {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
+	compiler, known := cgoDecision(root, environment, effective)
 	for _, key := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS"} {
 		environment[key] = effective[key]
 	}
@@ -209,14 +291,28 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if backendIdentity == "" {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, errors.New("backend identity is required for profile compatibility"))
 	}
-	result := profileResolution{profile: profile, effective: effective, sdk: sdk}
-	if !retainEvidence {
+	result := profileResolution{profile: profile, effective: effective, sdk: sdk, compiler: compiler}
+	if use == freshInputs || use == indexedInputs && !fixesCgo(configured) || !known {
 		result.sdk = nil
 	}
 	return result, nil
 }
 
-func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root string, capture func() (profileResolution, error)) (profileResolution, error) {
+// cgoDecision returns what the Go command searched to decide about cgo. It
+// uses cgo for the platform of the host if CC is set or if it finds its default
+// compiler. The second result is false if it decided in another way.
+func cgoDecision(root string, environment, effective map[string]string) (compiler compilerEvidence, known bool) {
+	if value := environment["CGO_ENABLED"]; value == "0" || value == "1" || environment["CC"] != "" {
+		return compilerEvidence{}, true
+	}
+	if effective["GOOS"] != effective["GOHOSTOS"] || effective["GOARCH"] != effective["GOHOSTARCH"] {
+		return compilerEvidence{}, effective["CGO_ENABLED"] == "0"
+	}
+	compiler = searchCompiler(effective["CC"], environment["PATH"], root)
+	return compiler, compiler.found == (effective["CGO_ENABLED"] == "1")
+}
+
+func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root, module string, capture func() (profileResolution, error)) (profileResolution, error) {
 	for {
 		r.profileEvidenceMu.Lock()
 		entry := r.profileEvidence[key]
@@ -249,11 +345,14 @@ func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root string, 
 		case <-ctx.Done():
 			return profileResolution{}, ctx.Err()
 		}
-		if entry.err == nil && entry.result.sdk != nil && hasSDKTools(entry.result.sdk.root) && entry.result.sdk.sameInputs(ctx) {
+		if entry.err == nil && entry.result.sdk != nil && hasSDKTools(entry.result.sdk.root) && entry.result.sdk.sameInputs(ctx) && entry.result.compiler.same(root) {
 			r.profileEvidenceHits.Add(1)
 			result := cloneProfileResolution(entry.result)
-			result.effective["GOMOD"] = filepath.Join(root, "go.mod")
-			return result, nil
+			if module != "" {
+				result.effective["GOMOD"] = module
+			}
+			// A cache can disappear with its volume.
+			return result, validateCacheEnvironment(environmentMap(result.profile.Environment))
 		}
 		r.profileEvidenceMu.Lock()
 		if r.profileEvidence[key] == entry {
@@ -281,21 +380,23 @@ func cloneProfileResolution(value profileResolution) profileResolution {
 	return result
 }
 
-// readsNoCInput reports whether resolving a profile reads no C toolchain
-// input, so that SDK evidence can stand for it. With an explicit CGO_ENABLED,
-// go env and the module graph do not depend on the C compiler or its inputs,
-// which the keeper observes for analysis. Without one, Go enables cgo only when
-// it finds a C compiler, so the result can change with PATH. An -asan flag
-// makes go list check the version of $(go env CC).
-func readsNoCInput(configured project.Profile, goflags string) bool {
-	if configured.CGO != "0" && configured.CGO != "1" {
-		return false
-	}
+// fixesCgo reports whether a profile has an explicit CGO_ENABLED. go env and the
+// module graph then do not depend on the C compiler or its inputs, which the
+// keeper observes for analysis. Without one, Go enables cgo only when it finds a
+// C compiler, so the result can change with the directories in PATH.
+func fixesCgo(configured project.Profile) bool {
+	return configured.CGO == "0" || configured.CGO == "1"
+}
+
+// checksCompiler reports whether resolving a profile reads the C toolchain
+// itself. An -asan flag makes go list check the version of $(go env CC), so the
+// evidence of the SDK cannot stand for the resolution.
+func checksCompiler(configured project.Profile, goflags string) bool {
 	for _, flag := range append(strings.Fields(goflags), configured.BuildFlags...) {
 		name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
 		if name == "asan" {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }

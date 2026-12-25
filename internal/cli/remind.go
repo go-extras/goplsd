@@ -15,9 +15,12 @@ import (
 
 const remindHelp = `Usage: goplsd remind
 
-Name the goplsd call for a shell search in Go files. This is a hook of an agent:
-it reads a tool call as JSON from the standard input and adds a text to it. It
-never blocks a call. The plugin for Claude Code and Codex sets it up.
+Name the goplsd command for a shell search in Go files. This is a hook of an
+agent: it reads a tool call as JSON from the standard input and adds a text to
+it. It never blocks a call. The plugin for Claude Code and Codex sets it up.
+
+If an agent or a subagent starts in a project with Go code, the text shows what
+goplsd can do.
 
 It also asks a running service to load the project with these files, so that the
 first goplsd call does not wait for it.
@@ -43,12 +46,13 @@ func runRemind(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	if err := reminder.Run(ctx, stdin, stdout, reminder.Session{
 		Project: os.Getenv("CLAUDE_PROJECT_DIR"), Marks: filepath.Join(cache, "goplsd", "reminders"), Now: time.Now(),
 		Environment: os.LookupEnv,
-		Load: func(ctx context.Context, module string) {
+		Load: func(ctx context.Context, module string) bool {
 			ctx, cancel := context.WithTimeout(ctx, loadRequestTimeout)
 			defer cancel()
 			request := service.Request{Version: service.ProtocolVersion, Operation: "project.load", Selection: bridge.Selection{Root: module}}
-			//nolint:errcheck // Without a service, there is nothing to load, and an older one does not know the request.
-			_, _ = control(ctx, filepath.Join(cache, "goplsd", "run"), request)
+			// An older service does not know the request.
+			response, err := control(ctx, filepath.Join(cache, "goplsd", "run"), request)
+			return err == nil && response.Error == nil
 		},
 	}); err != nil {
 		return fail(stderr, err, exitFailure)

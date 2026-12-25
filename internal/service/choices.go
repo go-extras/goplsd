@@ -62,7 +62,7 @@ func (s *Service) choices(ctx context.Context, path string, ahead bool) ([]bridg
 	group.SetLimit(maxChoiceWorkers)
 	for i, target := range targets {
 		group.Go(func() error {
-			resolved, err := s.resolver.Resolve(groupCtx, target.project, target.root, target.profile, s.identity())
+			resolved, err := s.resolver.ResolveSession(groupCtx, target.project, target.root, target.profile, s.identity())
 			if err != nil {
 				failed[i] = err
 				return ctx.Err() // One broken profile must not hide the others.
@@ -227,7 +227,7 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, dir
 		// modules in it.
 		// Another module of the repository needs a context of its own.
 		if module != root && module != "" {
-			resolved, err := s.resolver.Resolve(ctx, *owner, root, profile, s.identity())
+			resolved, err := s.resolver.ResolveSession(ctx, *owner, root, profile, s.identity())
 			if err != nil || resolved.WorkspaceFile != filepath.Join(module, "go.work") &&
 				!slices.ContainsFunc(resolved.Modules, func(used workspace.Module) bool { return used.Directory == module }) {
 				target.root = module

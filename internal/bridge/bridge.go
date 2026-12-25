@@ -71,6 +71,12 @@ type scopedToolBinding interface {
 	CallScopedTool(context.Context, *mcp.CallToolParams, uint64) (*mcp.CallToolResult, manager.Metadata, Binding, error)
 }
 
+// catalogBinding lists its tools without a look at the files of the project,
+// which do not change them.
+type catalogBinding interface {
+	Catalog(context.Context) ([]*mcp.Tool, manager.Metadata, error)
+}
+
 type Choice struct {
 	ContextID string `json:"contextId"`
 	ProjectID string `json:"projectId"`
@@ -735,6 +741,9 @@ func rpcError(err error) error {
 }
 
 func toolFailure(method string, err error) (mcp.Result, error) {
+	if several, ok := errors.AsType[*severalFunctions](err); ok {
+		return problem(several.Error()), nil
+	}
 	if _, ok := errors.AsType[*contract.Error](err); !ok {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = contract.NewError(contract.CodeTimeout, contract.Identity{}, err)

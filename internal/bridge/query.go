@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,18 +24,25 @@ import (
 // than one call for each.
 const queryTool = "go_query"
 
+// ShellKey in the metadata of a call of go_query asks for an answer that the
+// shell of an agent shows as a whole. In the result, it is the number of parts
+// that are cut.
+const ShellKey = "go-extras.github.io/goplsd/shell"
+
 const (
 	usesTool  = "go_symbol_references"
 	callsTool = "go_call_hierarchy"
 
 	maxQueries      = 20
 	maxQueryParts   = 40 // calls of the single tools
+	maxFunctions    = 10 // in the lines of one question about calls
 	parallelParts   = 4  // of one client, and as many from the source files
 	overloadPause   = 50 * time.Millisecond
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
+	maxShellText    = 28 << 10        // Claude Code shows 30,000 characters.
 	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
-	maxQueryRoot    = maxQueryText / 2
+	maxQueryRoot    = maxShellText / 4
 	maxQueryTitle   = 300 // with the names or the path of a question
 	maxQueryCall    = 160 // in the note about a part that is cut
 	queryCutNote    = 300 // with the call
@@ -150,7 +158,13 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		return nil, err
 	}
 	failed := !slices.ContainsFunc(parts, func(part queryPart) bool { return !part.failed })
-	return &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: writeParts(parts)}}}, nil
+	shell := params.Meta[ShellKey] == true
+	text, cut := writeParts(parts, shell)
+	result := &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	if shell && cut != 0 {
+		result.Meta = mcp.Meta{ShellKey: cut}
+	}
+	return result, nil
 }
 
 // answerParts answers all parts. While a project loads, the tools with a
@@ -209,6 +223,10 @@ func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.M
 		if err = c.tryPart(ctx, part, &mcp.CallToolParamsRaw{Name: part.tool, Arguments: data, Meta: meta}, minimum, short); err == nil {
 			return
 		}
+		if several, ok := errors.AsType[*severalFunctions](err); ok && len(several.names) != 0 {
+			c.answerFunctions(ctx, part, several, meta, minimum, short)
+			return
+		}
 		switch failure, ok := errors.AsType[*contract.Error](err); {
 		case !ok || ctx.Err() != nil:
 		case failure.Data().Code == contract.CodeOverloaded && overloads < maxOverloads:
@@ -234,6 +252,42 @@ func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.M
 	}
 	if result, ok := failure.(*mcp.CallToolResult); ok {
 		part.take(result)
+	}
+}
+
+// answerFunctions answers one question about calls for each function in its
+// lines. The tool itself takes only one function.
+func (c *connection) answerFunctions(ctx context.Context, part *queryPart, several *severalFunctions, meta mcp.Meta, minimum uint64, short bool) {
+	names := several.names[:min(maxFunctions, len(several.names))]
+	var forget []func()
+	part.failed = true
+	for i, name := range names {
+		one := queryPart{tool: part.tool, arguments: maps.Clone(part.arguments)}
+		one.arguments["symbol"], one.arguments["file"] = name, several.file
+		c.answerPart(ctx, &one, meta, minimum, short)
+		if one.failed && one.loading {
+			// The others would wait for the same load.
+			part.loading = part.failed
+			part.texts = append(part.texts, one.texts...)
+			names = names[:i]
+			break
+		}
+		part.failed = part.failed && one.failed
+		if part.canMiss == "" {
+			part.canMiss, part.reason = one.canMiss, one.reason
+		}
+		if one.forget != nil {
+			forget = append(forget, one.forget)
+		}
+		part.texts = append(part.texts, strings.Trim(strings.Join(one.texts, "\n"), "\n")+"\n")
+	}
+	if rest := several.names[len(names):]; len(rest) != 0 && !part.loading {
+		part.texts = append(part.texts, "Not answered for the other functions in these lines: "+strings.Join(rest, ", "))
+	}
+	part.forget = func() {
+		for _, undo := range forget {
+			undo()
+		}
 	}
 }
 
@@ -468,8 +522,13 @@ func editHeadings(text string, edit func(string) string) string {
 	return strings.Join(lines, "\n")
 }
 
-// writeParts joins the answers. What they have in common comes once.
-func writeParts(parts []queryPart) string {
+// writeParts joins the answers. What they have in common comes once. It also
+// returns the number of answers that are cut.
+func writeParts(parts []queryPart, shell bool) (answer string, cut int) {
+	size := maxQueryText
+	if shell {
+		size = maxShellText
+	}
 	var head strings.Builder
 	root, reason := "", ""
 	for _, part := range parts {
@@ -523,22 +582,32 @@ func writeParts(parts []queryPart) string {
 		bodies[i] = strings.Join(kept, "\n") + "\n"
 	}
 	titles := make([]string, len(parts))
-	room := maxQueryText - head.Len()
+	room := size - head.Len()
+	// A title can have several paths, as in "source of /a/b.go:3|/a/c.go:4".
+	below := regexp.MustCompile(`(^|[ |])` + regexp.QuoteMeta(strings.TrimSuffix(root, "/")+"/"))
 	for i, part := range parts {
-		titles[i] = "\n# " + shortened(part.title, maxQueryTitle)
+		title := part.title
+		if root != "" {
+			title = below.ReplaceAllString(title, "$1")
+		}
+		titles[i] = "\n# " + shortened(title, maxQueryTitle)
 		if part.failed {
 			titles[i] += " (failed)"
 		}
 		titles[i] += "\n"
 		room -= len(titles[i])
 	}
-	limit := partLimit(bodies, room)
+	limit := partLimit(bodies, room, size)
 	var text strings.Builder
 	text.WriteString(head.String())
 	for i, part := range parts {
-		text.WriteString(titles[i] + part.cut(bodies[i], limit))
+		if len(bodies[i]) > limit {
+			cut++
+			bodies[i] = part.cut(bodies[i], limit, shell)
+		}
+		text.WriteString(titles[i] + bodies[i])
 	}
-	return strings.TrimLeft(text.String(), "\n")
+	return strings.TrimLeft(text.String(), "\n"), cut
 }
 
 // shortened cuts the middle of a text, because a path has its file at the end.
@@ -553,7 +622,7 @@ func shortened(text string, limit int) string {
 
 // partLimit returns the length up to which each part is complete, so that the
 // long ones share the room that the short ones leave.
-func partLimit(bodies []string, left int) int {
+func partLimit(bodies []string, left, size int) int {
 	lengths := make([]int, len(bodies))
 	for i, body := range bodies {
 		lengths[i] = len(body)
@@ -566,21 +635,23 @@ func partLimit(bodies []string, left int) int {
 		}
 		left -= length
 	}
-	return maxQueryText
+	return size
 }
 
-func (p queryPart) cut(body string, limit int) string {
-	if len(body) <= limit {
-		return body
-	}
+func (p queryPart) cut(body string, limit int, shell bool) string {
 	end := strings.LastIndexByte(body[:max(0, limit-queryCutNote)], '\n') + 1
 	kept := body[:end]
 	if strings.Count(kept, "```")%2 != 0 {
 		kept += "```\n"
 	}
+	const why = "Cut, because the whole answer is long. "
+	more := strings.Count(body[end:], "\n")
+	if shell {
+		return kept + fmt.Sprintf(why+"%d more lines follow. Ask for a smaller part, such as the lines 400-600 of a file.\n", more)
+	}
 	call := p.tool
 	if data, err := json.Marshal(p.arguments); err == nil && len(call)+len(data) < maxQueryCall {
 		call += " " + string(data)
 	}
-	return kept + fmt.Sprintf("Cut, because the whole answer is long. %d more lines are in the answer of %s\n", strings.Count(body[end:], "\n"), call)
+	return kept + fmt.Sprintf(why+"%d more lines are in the answer of %s\n", more, call)
 }

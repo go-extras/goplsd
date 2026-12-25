@@ -8,14 +8,6 @@ must stand on its own and use absolute links.
 Versions before 1.0.0 follow the initial-development rule of semantic
 versioning: a minor version may change commands, flags, or protocol details.
 
-## Unreleased
-
-- goplsd loads a registered project or a new worktree of it when an agent with the
-  plugin first reads its Go files. The first question then rarely waits for the
-  load.
-- While a project loads, the agent also gets references, callers and callees, found
-  by name in the source files.
-
 ## v0.2.0 - 2026-12-25
 
 An agent now gets all Go tools from one shared service, in every worktree of
@@ -25,23 +17,28 @@ commands.
 
 ### For agents
 
-- A plugin for Claude Code and Codex. It has the MCP server and a reminder when
-  the agent searches Go code with `grep`, `rg` or `sed`. In Claude Code the agent
-  also sees the compiler errors after each edit. See the
+- A plugin for Claude Code and Codex. It has the MCP server, tells each new session
+  and each subagent about goplsd, and reminds an agent that searches Go code with
+  `grep`, `rg` or `sed`. It also loads the project when the agent first reads a Go
+  file. In Claude Code the agent sees the compiler errors after each edit. See the
   [guide for AI clients](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md).
+- `goplsd query` answers questions about Go code in a shell line, for example
+  `goplsd query Lease.Release store.go:120` or `goplsd query --refs Open`. See the
+  [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#ask-in-a-shell-line).
 - `goplsd mcp --auto-project --multi --resilient` registers the project in which
   the agent starts, connects at once and loads the project in the background.
-  Until it is loaded, questions about names, packages and files get a partial
-  answer from the source files. The connection survives a restart or an update of
-  the service.
+  Until it is loaded, questions about names, packages, files, references and callers
+  get a partial answer from the source files. The connection survives a restart or an
+  update of the service.
 - `go_query` answers several questions in one call: the code, the uses and the
   callers of symbols, the declarations of files and packages, and the API of
   dependencies.
 - `dir` in a call asks about another worktree or project. A new worktree or clone
   is registered on its own, and the registration goes away with its directory.
 - `go_symbol_source` shows declarations by name or by a place such as
-  `cli.go:133`, and lists what a file or a package declares. `go_symbol_references` takes several names.
-  `go_call_hierarchy` finds the paths between two functions. If a name does not
+  `cli.go:133`, and lists what a file or a package declares. `go_symbol_references`
+  takes several names, and shows the uses of each declaration if a few have the same
+  name. `go_call_hierarchy` finds the paths between two functions. If a name does not
   exist, the answer lists similar ones.
 - Answers are shorter. They name files relative to the project, and they say what
   the build leaves out, such as files for another platform.

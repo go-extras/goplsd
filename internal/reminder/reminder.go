@@ -2,8 +2,9 @@
 // to search in Go files with a shell command.
 //
 // It also tells an agent that a goplsd call is about another worktree than its
-// shell. It runs as a hook of an agent before a tool call. It only adds a text to the
-// call. It never blocks, changes or approves one, and it keeps no commands.
+// shell, and what goplsd can do when the agent or a subagent starts. It runs as a
+// hook of an agent. It only adds a text. It never blocks, changes or approves a
+// call, and it keeps no commands.
 package reminder
 
 import (
@@ -22,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/mod/modfile"
 
@@ -32,7 +34,10 @@ import (
 )
 
 const (
-	event = "PreToolUse"
+	// The events of an agent that have a text.
+	beforeTool    = "PreToolUse"
+	sessionStart  = "SessionStart" // also after a compaction
+	subagentStart = "SubagentStart"
 	// pause is the time without a reminder after one. An agent that prefers
 	// its own way must not read the same text at every command.
 	pause = 10 * time.Minute
@@ -43,6 +48,24 @@ const (
 	maxQuestions = 10
 	// maxModules limits what one call loads. Agents rarely work in more.
 	maxModules = 2
+	// maxModuleSearch is how long the start of an agent can wait for the modules
+	// of a large checkout.
+	maxModuleSearch = 300 * time.Millisecond
+)
+
+// The texts for the start of an agent. A shell line of an agent has several
+// steps, and a command can be one of them.
+const (
+	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use this shell command in place of grep, rg and sed. One command takes several questions:
+goplsd query Lease.Release lease.go:NewLease lease.go:120-160 (source of declarations)
+goplsd query --refs Lease.Release (all uses; --callers and --callees show calls)
+goplsd query --search Lease (parts of names)
+goplsd query ./store store.go (what a package or a file declares)
+goplsd query NewLease --refs Lease.Release --search Pool (each flag is for the questions after it)
+The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`
+	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. One call takes several questions:
+{"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
+The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the call later. For another worktree, set dir. Comments, strings and other files still need a text search.`
 )
 
 // call is what Claude Code and Codex tell a hook about a tool call. Codex
@@ -51,6 +74,7 @@ type call struct {
 	Event   string `json:"hook_event_name"`
 	Session string `json:"session_id"`
 	Agent   string `json:"agent_id"`
+	Turn    string `json:"turn_id"` // Only Codex has it.
 	Dir     string `json:"cwd"`
 	Tool    string `json:"tool_name"`
 	Input   struct {
@@ -92,11 +116,14 @@ type Session struct {
 	Environment func(string) (string, bool)
 	Now         time.Time
 	// Load, if set, receives the modules with the Go files that a command names
-	// or searches. It is called after the reminder is written.
-	Load func(ctx context.Context, module string)
+	// or searches. It is called after the reminder is written. At the start of an
+	// agent, it receives the module or directory of the agent. It reports whether
+	// goplsd is running.
+	Load func(ctx context.Context, module string) bool
 }
 
-// Run reads one tool call and writes a reminder if goplsd has a call for it.
+// Run reads one event of an agent. For a tool call, it writes a reminder if
+// goplsd has a call for it.
 func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) error {
 	data, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
 	if err != nil {
@@ -109,14 +136,21 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if err := json.Unmarshal(data, &c); err != nil {
 		return fmt.Errorf("the input is not a tool call: %w", err)
 	}
-	if c.Event != event {
+	switch c.Event {
+	case beforeTool:
+	case sessionStart, subagentStart:
+		if text := introduction(ctx, c, s); text != "" {
+			return write(stdout, c.Event, text)
+		}
+		return nil
+	default:
 		return nil
 	}
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
-		return write(stdout, text) // Each such answer is about the wrong code.
+		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
-	err = writeIfDue(stdout, remind(lookups, s.Project), c, s)
+	err = writeIfDue(stdout, c.remind(lookups, s.Project), c, s)
 	if s.Load != nil {
 		for _, module := range modules {
 			s.Load(ctx, module)
@@ -133,10 +167,46 @@ func writeIfDue(stdout io.Writer, text string, c call, s Session) error {
 	if err != nil || !due {
 		return err
 	}
-	return write(stdout, text)
+	return write(stdout, c.Event, text)
 }
 
-func write(stdout io.Writer, text string) error {
+// introduction tells an agent about goplsd before its first question. A
+// subagent does not get the instructions of the agent that started it.
+func introduction(ctx context.Context, c call, s Session) string {
+	if s.Load == nil || !filepath.IsAbs(c.Dir) {
+		return ""
+	}
+	dir, err := project.CanonicalPath(c.Dir)
+	if err != nil {
+		return ""
+	}
+	place := moduleOf(dir)
+	if place == "" {
+		checkout := workspace.CheckoutOf(dir)
+		if checkout == "" {
+			return ""
+		}
+		search, cancel := context.WithTimeout(ctx, maxModuleSearch)
+		defer cancel()
+		modules, _ := workspace.Modules(search, checkout)
+		if len(modules) == 0 {
+			return ""
+		}
+		place = dir // Nobody knows yet which module the agent needs.
+		if len(modules) == 1 {
+			place = modules[0]
+		}
+	}
+	if !s.Load(ctx, place) {
+		return ""
+	}
+	if c.Turn != "" || s.Project == "" {
+		return toolIntroduction // Codex keeps its shell away from goplsd.
+	}
+	return shellIntroduction
+}
+
+func write(stdout io.Writer, event, text string) error {
 	return json.NewEncoder(stdout).Encode(answer{output{Event: event, Context: text}})
 }
 
@@ -234,13 +304,25 @@ func (c call) search(ctx context.Context, environment func(string) (string, bool
 	return lookups, modules
 }
 
-func remind(lookups []lookup, started string) string {
-	call := query(lookups, started)
-	if call == "" {
+// remind names a shell command to a shell. An agent often asks several things in
+// one line and filters the output, which a tool call cannot do. The sandbox of
+// Codex keeps its shell away from the socket of goplsd.
+func (c call) remind(lookups []lookup, started string) string {
+	asked, searched := questions(lookups)
+	if len(asked) == 0 {
 		return ""
 	}
-	if !slices.ContainsFunc(lookups, func(l lookup) bool { return l.tool != searchTool }) {
-		// The pattern can also match a parameter or a result.
+	// The pattern can also match a parameter or a result.
+	partial := !slices.ContainsFunc(asked, func(l lookup) bool { return l.tool != searchTool })
+	if c.Tool == "Bash" && c.Turn == "" {
+		command := "`" + shellQuery(asked, searched, c.Dir) + "`"
+		if partial {
+			return "This shell command finds declarations by a part of their name: " + command + "."
+		}
+		return "This shell command answers it without a text search: " + command + ". It knows types, scopes and build tags."
+	}
+	call := toolQuery(asked, searched, started)
+	if partial {
 		return "goplsd finds declarations by a part of their name: go_query " + call + "."
 	}
 	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
@@ -270,15 +352,10 @@ type question struct {
 	Show   []string `json:"show,omitempty"`
 }
 
-// query returns the input of the one goplsd call that answers all look-ups, or
-// "" if there is none. A file selects its project itself. All others have to
+// questions returns the look-ups that one call can answer, and the module of
+// those without a file. A file selects its project itself. All others have to
 // be about the same one.
-func query(lookups []lookup, started string) string {
-	var input struct {
-		Queries []question `json:"queries"`
-		Dir     string     `json:"dir,omitempty"`
-	}
-	searched := "" // the module of the look-ups without a file
+func questions(lookups []lookup) (asked []lookup, searched string) {
 	for _, l := range lookups {
 		at := l.dir
 		file := cmp.Or(l.file, l.place)
@@ -286,7 +363,7 @@ func query(lookups []lookup, started string) string {
 			at = filepath.Dir(file)
 		}
 		module := moduleOf(at)
-		if module == "" || len(input.Queries) == maxQuestions {
+		if module == "" || len(asked) == maxQuestions {
 			continue
 		}
 		if file == "" {
@@ -295,6 +372,18 @@ func query(lookups []lookup, started string) string {
 			}
 			searched = module
 		}
+		asked = append(asked, l)
+	}
+	return asked, searched
+}
+
+// toolQuery returns the input of go_query.
+func toolQuery(asked []lookup, searched, started string) string {
+	var input struct {
+		Queries []question `json:"queries"`
+		Dir     string     `json:"dir,omitempty"`
+	}
+	for _, l := range asked {
 		next := question{File: l.file}
 		switch names := strings.Join(l.symbols, "|"); l.tool {
 		case usesTool:
@@ -306,9 +395,6 @@ func query(lookups []lookup, started string) string {
 		}
 		input.Queries = append(input.Queries, next)
 	}
-	if len(input.Queries) == 0 {
-		return ""
-	}
 	if searched != moduleOf(started) {
 		input.Dir = searched
 	}
@@ -317,6 +403,82 @@ func query(lookups []lookup, started string) string {
 		return ""
 	}
 	return string(data)
+}
+
+// shellQuery returns a shell line with goplsd query. A flag is for the
+// questions after it. Paths are relative to the shell, or to the module if that
+// is another one.
+func shellQuery(asked []lookup, searched, dir string) string {
+	module := searched
+	if module == "" {
+		module = moduleOf(cmp.Or(asked[0].file, asked[0].place))
+	}
+	elsewhere := module != moduleOf(dir)
+	if elsewhere {
+		dir = module
+	}
+	near := func(file string) string {
+		if relative, err := filepath.Rel(dir, file); err == nil && moduleOf(file) == module {
+			file = relative
+		}
+		if strings.HasPrefix(file, "-") {
+			file = "./" + file // It would be a flag.
+		}
+		return filepath.ToSlash(file)
+	}
+	groups := []struct {
+		tool, flag string
+		arguments  []string
+	}{{symbolTool, "", nil}, {usesTool, "--refs", nil}, {searchTool, "--search", nil}}
+	for _, l := range asked {
+		var arguments []string
+		switch {
+		case l.place != "":
+			lines := strings.TrimPrefix(l.symbols[0], l.place)
+			arguments = []string{near(l.place) + lines}
+		case l.file != "" && len(l.symbols) == 0:
+			arguments = []string{near(l.file)}
+		default:
+			for _, symbol := range l.symbols {
+				if l.file != "" {
+					symbol = near(l.file) + ":" + symbol
+				}
+				arguments = append(arguments, symbol)
+			}
+		}
+		for i := range groups {
+			if groups[i].tool != l.tool {
+				continue
+			}
+			for _, argument := range arguments {
+				if argument = quote(argument); !slices.Contains(groups[i].arguments, argument) {
+					groups[i].arguments = append(groups[i].arguments, argument)
+				}
+			}
+		}
+	}
+	words := []string{"goplsd query"}
+	if elsewhere {
+		words = append(words, "-C", quote(filepath.ToSlash(dir)))
+	}
+	for _, group := range groups {
+		if group.flag != "" && len(group.arguments) != 0 {
+			words = append(words, group.flag)
+		}
+		words = append(words, group.arguments...)
+	}
+	return strings.Join(words, " ")
+}
+
+// quote makes one word of the shell from a path or a name.
+func quote(text string) string {
+	special := func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_-./:,+@%~", r)
+	}
+	if !strings.HasPrefix(text, "~") && !strings.ContainsFunc(text, special) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // moduleOf returns the closest directory with a go.mod, or "". The path can

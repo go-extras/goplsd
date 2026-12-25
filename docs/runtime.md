@@ -714,7 +714,8 @@ call for five minutes is released.
 `go_workspace`, `go_search`, `go_symbol_source`, `go_package_api`,
 `go_file_context`, `go_symbol_references` and `go_call_hierarchy` do not wait
 that long. Five seconds after the start of the load they answer from the source
-files. Such an answer has two text parts. The first begins with
+files. If the project is loaded for another client already, only the new connection is
+slow, for example on a busy machine, and these tools wait like the others. A partial answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
 `_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
@@ -775,11 +776,12 @@ its profile sets `mcpTools`, the connection sends
 ### Load a project before the first question
 
 An agent often makes a new worktree for each task, and its first question would
-meet a project that is still loading. The [reminder of the
-plugin](ai-clients.md#a-reminder-during-long-sessions) sees the commands of the
-agent before that. If one names or searches Go files, the hook sends the module
-to the service and does not wait. The service then loads the project without a
-client. This is only a guess, so it has limits:
+meet a project that is still loading. The [hooks of the
+plugin](ai-clients.md#a-text-at-the-start) see the start of an agent and its
+commands before that. If an agent starts in a module, or a command names or
+searches Go files, the hook sends the module to the service and does not wait.
+The service then loads the project without a client. This is only a guess, so it
+has limits:
 
 - It loads only registered projects and their worktrees. Another module of a
   registered repository has to wait for a call.

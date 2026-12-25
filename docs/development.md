@@ -176,8 +176,11 @@ within a type-checking batch after the source batch finishes. The source
 file set and both workspace roots must match.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
-For explicit `GOWORK=off`, `CGO_ENABLED=0` profiles, a native session
-reuses verified Git and Go command inputs across admission checks. Run
+A native session reuses verified Git and Go command inputs across admission
+checks. This matters most for `goplsd query`, which connects for each command
+(`internal/cli/query.go`): six resolutions would run `go env` twelve times. For the
+same reason, a new connection lists the tools with `Lease.Catalog`, which does not
+look at the files of the project. Run
 `go test ./internal/workspace -run '^$' -bench '^BenchmarkSessionAdmission$' -benchtime=1x`
 on Linux or macOS to compare the command counts for a new resolver. This
 times admission checks only. The A11 workload measures the first answer.
@@ -3736,7 +3739,9 @@ registration digest binds, but no other settings. The profile must also fix
 `CGO_ENABLED` to 0 or 1 and leave out `-asan`: resolution then reads no C
 input, but with an automatic setting Go enables cgo only when it finds a C
 compiler, and `-asan` makes `go list` check the compiler's version. Only a root
-that holds its own `go.mod` reuses a cached profile. A hybrid binding checks
+that holds its own `go.mod` reuses a cached profile there. A native session keeps no
+such evidence. It reuses the profile also with automatic settings, because each
+check repeats the search for the compiler and for `go.work`. A hybrid binding checks
 its resolution before and after each native request, so a cgo profile served
 natively depends on this evidence for its warm latency.
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -107,6 +108,7 @@ func TestLoadAheadOfTheFirstQuestion(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 1)
 	c.Assert(status.Contexts[0].ContextID, qt.Equals, choices[0].ContextID)
+	c.Assert(s.Loaded(ctx, bridge.Selection{Root: in("app-fix")}), qt.IsFalse) // It failed.
 	c.Assert(choices[0].Root, qt.Equals, in("app-fix"))
 }
 
@@ -185,6 +187,29 @@ func TestLoadAheadKeepsAnOlderContext(t *testing.T) {
 	opens := factory.opens.Load()
 	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
 	c.Assert(factory.opens.Load() > opens, qt.IsTrue)
+}
+
+func TestAnyLoaded(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		states string
+		want   bool
+	}{
+		{"", false},
+		{"ready", true},
+		{"idle", true}, // without clients
+		{"failed", false},
+		{"initializing", false},
+		{"closing ready", true},
+		{"ready closing", true},
+		{"ready creating", false}, // The configuration has changed.
+		{"idle initializing", false},
+		{"loading ready", false},
+	} {
+		t.Run(test.states, func(t *testing.T) {
+			qt.New(t).Assert(anyLoaded(strings.Fields(test.states)), qt.Equals, test.want)
+		})
+	}
 }
 
 func TestCanHaveClients(t *testing.T) {

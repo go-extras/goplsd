@@ -22,9 +22,13 @@ describes. You need v0.2.0 or newer. The plugin does not download or install any
 - **Language server:** `goplsd lsp --auto-project`. Claude Code shows the agent
   the compiler errors after an edit, also in another worktree. Codex does not use
   it.
+- **Hook at the start of a session or a subagent:** `goplsd remind`. In a project
+  with Go code, it adds a few lines about the goplsd commands, and asks your local
+  service to load the project if it is registered. It adds nothing if the service
+  does not run.
 - **Hook before shell commands, searches and goplsd calls:** `goplsd remind`. If
   the agent searches Go code with `grep`, `rg` or `sed`, it also gets one line with
-  the goplsd call for it, at most once in ten minutes. If a command reads Go files
+  the goplsd command or call for it, at most once in ten minutes. If a command reads Go files
   of a registered project, the hook asks your local service to load it. The hook
   does not change, block or approve a command.
 

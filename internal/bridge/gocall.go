@@ -220,12 +220,21 @@ func (c *connection) withNames(ctx context.Context, params *mcp.CallToolParamsRa
 	if len(found.Declared) == 0 {
 		return nil, problem(found.Text), nil
 	}
-	var names []string
+	var names, functions []string
 	for _, declaration := range found.Declared {
 		if declaration.File != found.Declared[0].File {
 			return nil, problem("Positions in several files need calls of their own. " + queryTool + " takes all of them at once."), nil
 		}
 		names = append(names, declaration.Name)
+		if declaration.Function && !slices.Contains(functions, declaration.Name) {
+			functions = append(functions, declaration.Name)
+		}
+	}
+	if params.Name == callsTool && len(names) > 1 {
+		if len(functions) != 1 {
+			return nil, nil, &severalFunctions{file: found.Declared[0].File, names: functions}
+		}
+		names = functions
 	}
 	arguments := make(map[string]any)
 	if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
@@ -237,6 +246,20 @@ func (c *connection) withNames(ctx context.Context, params *mcp.CallToolParamsRa
 		return nil, nil, err
 	}
 	return &replaced, nil, nil
+}
+
+// severalFunctions is the error of a call for one function if its position does
+// not mean exactly one.
+type severalFunctions struct {
+	file  string
+	names []string
+}
+
+func (e *severalFunctions) Error() string {
+	if len(e.names) == 0 {
+		return "There is no function in these lines."
+	}
+	return "These lines have several functions: " + strings.Join(e.names, ", ") + ". Set symbol to one of them. " + queryTool + " answers about all of them at once."
 }
 
 // problem is an answer that tells what is wrong with a call.

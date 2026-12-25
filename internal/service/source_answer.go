@@ -27,6 +27,49 @@ const maxSourceAnswers = 2
 // SourceTools returns the Go tools that SourceAnswer can answer.
 func (*Service) SourceTools() []string { return sourceview.Tools() }
 
+// Loaded reports whether a selection means a project that can answer already.
+func (s *Service) Loaded(ctx context.Context, selection bridge.Selection) bool {
+	root, err := project.CanonicalPath(selection.Root)
+	if err != nil && selection.ContextID == "" {
+		return false
+	}
+	contexts := s.manager.Status().Contexts
+	var states []string
+	for _, status := range contexts {
+		if status.ContextID == selection.ContextID || selection.ContextID == "" && s.isContextOf(ctx, status.ContextID, root, selection.Profile) {
+			states = append(states, status.State)
+		}
+	}
+	return anyLoaded(states)
+}
+
+// isContextOf reports whether a context belongs to a directory and a profile.
+// Without a name, it is the default profile of the project.
+func (s *Service) isContextOf(ctx context.Context, id, root, profile string) bool {
+	s.mu.Lock()
+	record, known := s.contexts[id]
+	s.mu.Unlock()
+	if !known || record.Context.Root != root {
+		return false
+	}
+	if profile == "" {
+		selected, err := s.registry.Get(ctx, record.Context.ProjectID)
+		if err != nil {
+			return false
+		}
+		profile = selected.DefaultProfile
+	}
+	return record.Context.Profile.Name == profile
+}
+
+// anyLoaded reports whether one of the contexts of a directory is loaded and
+// none of them loads. After a change of go.mod, the old one stays for a while.
+func anyLoaded(states []string) bool {
+	loads := []string{"creating", "initializing", "loading"}
+	return (slices.Contains(states, "ready") || slices.Contains(states, "idle")) &&
+		!slices.ContainsFunc(states, func(state string) bool { return slices.Contains(loads, state) })
+}
+
 // SourceAnswer answers a Go tool from the source files of a project that is
 // not loaded. It needs the registration and the build of the project, but no
 // inventory, index or engine, and it does not create a context.

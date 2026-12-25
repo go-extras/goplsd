@@ -14,6 +14,10 @@ import (
 
 func usesView(t *testing.T) (*sourceview.View, string) {
 	t.Helper()
+	var many strings.Builder
+	for i := range 9 {
+		fmt.Fprintf(&many, "type T%d struct{ Name string }\n", i)
+	}
 	return newView(t, map[string]string{
 		"go.mod": "module example.com/app\n",
 		"store/store.go": `package store
@@ -62,6 +66,7 @@ func Close() {}
 		"files/files.go": "package files\n\nfunc Open() {}\n",
 		"dot/dot.go":     "package dot\n\nimport . \"example.com/app/store\"\n\nfunc use() { Open() }\n",
 		"plain/plain.go": "package plain\n\nfunc Open() {}\n\nfunc use() { Open() }\n",
+		"many/many.go":   "package many\n\n" + many.String(),
 	})
 }
 
@@ -89,6 +94,32 @@ store/store.go
 store/store_test.go
 	5 in check: func check() { store.Open().Close() }
 `
+	const anyOpen = `cmd/main.go
+	9: var first = store.Open()
+	12 in main: s := store.Open()
+	14 in main: files.Open()
+cmd/other.go
+	5 in (*tool).run: func (t *tool) run() { st.Open(); st.Open() }
+dot/dot.go
+	5 in use: func use() { Open() }
+files/files.go
+	3 declaration: func Open() {}
+plain/plain.go
+	3 declaration: func Open() {}
+	5 in use: func use() { Open() }
+store/store.go
+	6 declaration: func Open() *Store { return &Store{Size: 1} }
+	10 declaration: type Other struct{ Open bool }
+	15 in reopen: Open := Open
+	16 in reopen: _ = o.Open
+	17 in reopen: return Open()
+store/store_test.go
+	5 in check: func check() { store.Open().Close() }
+`
+	var manyNames string
+	for i := range 9 {
+		manyNames += fmt.Sprintf("\tmany.T%d.Name (field) many/many.go:%d\n", i, i+3)
+	}
 	for _, test := range []struct{ name, symbol, file, want string }{
 		{"function", "store.Open", "", "store.Open: 8 lines in 5 Go files, with the declaration.\n" + open},
 		{"function in its file", "Open", "store/store.go", "Open: 8 lines in 5 Go files, with the declaration.\n" + open},
@@ -97,7 +128,8 @@ store/store_test.go
 		{"field", "Store.Size", "", "Store.Size: 3 lines in 2 Go files, with the declaration.\ncmd/main.go\n\t16 in main: _ = s.Size\nstore/store.go\n\t3 declaration: type Store struct{ Size int }\n\t6 in Open: func Open() *Store { return &Store{Size: 1} }\n"},
 		{"field with the name of functions", "Other.Open", "", "Other.Open: 2 lines in 1 Go file, with the declaration.\nstore/store.go\n\t10 declaration: type Other struct{ Open bool }\n\t16 in reopen: _ = o.Open\n"},
 		{"type", "Other", "", "Other: 3 lines in 1 Go file, with the declaration.\nstore/store.go\n\t10 declaration: type Other struct{ Open bool }\n\t12 in Other.Close: func (o Other) Close() error { return nil }\n\t14 in reopen: func reopen(o Other) *Store {\n"},
-		{"ambiguous", "Open", "", "Open is ambiguous. Qualify it with the package path and the type:\n\tfiles.Open (function) files/files.go:3\n\tplain.Open (function) plain/plain.go:3\n\tstore.Open (function) store/store.go:6\n\tstore.Other.Open (field) store/store.go:10\n"},
+		{"several declarations", "Open", "", "Open: 14 lines in 7 Go files, with 4 declarations.\n" + anyOpen},
+		{"many declarations", "Name", "", "Name is ambiguous. Qualify it with the package path and the type:\n" + manyNames},
 		{"several", "files.Open|Println", "", "files.Open: 2 lines in 2 Go files, with the declaration.\ncmd/main.go\n\t14 in main: files.Open()\nfiles/files.go\n\t3 declaration: func Open() {}\nNot found in the source files of the workspace: Println.\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -140,6 +172,10 @@ main.main: calls in 5 lines of cmd/main.go:11.
 	15: os.Open("x")
 	17: Close()
 `)
+	// Callers of different functions in one list would mislead.
+	text, err = ask(t, view, "go_call_hierarchy", map[string]any{"symbol": "Open"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "\nOpen is ambiguous. ")
 	for _, arguments := range []map[string]any{{"symbol": "Store.Close", "direction": "up"}, {"symbol": "Store.Close", "from": "main.main"}} {
 		_, err := ask(t, view, "go_call_hierarchy", arguments)
 		c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)

@@ -24,6 +24,7 @@ const (
 	maxUseNumbers = 400 // of more lines
 	maxUseFiles   = 200 // of still more lines, only with their number
 	maxLineLength = 160
+	maxSameUses   = 8 // declarations of one name whose uses are listed
 )
 
 // use is a name in a file that can mean a symbol.
@@ -105,12 +106,12 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 		switch {
 		case len(meant) == 0:
 			absent = append(absent, name)
-		case len(meant) > 1:
+		case len(meant) > 1 && (show != showReferences || len(meant) > maxSameUses):
 			fmt.Fprintf(&text, "%s is ambiguous. Qualify it with the package path and the type:\n%s", name, v.placeList(meant, nil))
 		case show == showCallees:
 			v.writeCallees(&text, name, meant[0])
 		default:
-			v.writeUses(&text, name, meant[0], files, show, len(names))
+			v.writeUses(&text, name, meant, files, show, len(names))
 		}
 	}
 	if len(absent) == len(names) {
@@ -200,6 +201,11 @@ func usesIn(file *ast.File, wanted map[string]bool) map[string][]use {
 	return found
 }
 
+// declares reports whether one of the declarations is at a position of the file.
+func (f *using) declares(at token.Pos, meant []place) bool {
+	return slices.ContainsFunc(meant, func(p place) bool { return f.path == p.path && at == p.at })
+}
+
 // means reports whether a use can mean a declaration.
 func (f *using) means(u use, p place) bool {
 	if f.declared[u.at] {
@@ -237,7 +243,9 @@ func (i imports) named(name string, p place) string {
 	return ""
 }
 
-func (v *View) writeUses(text *strings.Builder, name string, p place, files []*using, show show, names int) {
+// writeUses lists each line once, because without types it can mean any of the
+// declarations.
+func (v *View) writeUses(text *strings.Builder, name string, meant []place, files []*using, show show, names int) {
 	type group struct {
 		*using
 		lines []int
@@ -248,8 +256,8 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 	for _, file := range files {
 		next := group{using: file, first: make(map[int]token.Pos)}
 		for _, u := range file.uses[lastName(name)] {
-			declares := u.at == p.at && file.path == p.path
-			if !file.means(u, p) || declares && show == showCallers {
+			declares := file.declares(u.at, meant)
+			if !slices.ContainsFunc(meant, func(p place) bool { return file.means(u, p) }) || declares && show == showCallers {
 				continue
 			}
 			line := file.line(u.at)
@@ -272,8 +280,11 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 		return
 	}
 	with := ", with the declaration"
-	if show == showCallers {
+	switch {
+	case show == showCallers:
 		with = ""
+	case len(meant) > 1:
+		with = fmt.Sprintf(", with %d declarations", len(meant))
 	}
 	fmt.Fprintf(text, "%s: %s in %s%s.\n", name, countLines(total), countFiles(len(groups)), with)
 	left, numbers, summaries := maxUseLines/names, maxUseNumbers/names, maxUseFiles/names
@@ -285,7 +296,7 @@ func (v *View) writeUses(text *strings.Builder, name string, p place, files []*u
 			lines := bytes.Split(next.content, []byte("\n"))
 			for _, line := range next.lines {
 				where := next.function(next.first[line])
-				if next.path == p.path && next.first[line] == p.at {
+				if next.declares(next.first[line], meant) {
 					where = "declaration"
 				}
 				if where != "" {
