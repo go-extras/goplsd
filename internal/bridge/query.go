@@ -1,0 +1,566 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+)
+
+// queryTool answers several questions in one call. An agent would otherwise
+// put them into one shell command with grep and sed, which looks cheaper to it
+// than one call for each.
+const queryTool = "go_query"
+
+const (
+	usesTool  = "go_symbol_references"
+	callsTool = "go_call_hierarchy"
+
+	maxQueries      = 20
+	maxQueryParts   = 40 // calls of the single tools
+	parallelParts   = 4  // of one client, and as many from the source files
+	overloadPause   = 50 * time.Millisecond
+	maxOverloads    = 40
+	maxQueryText    = 60 << 10
+	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
+	maxQueryTitle   = 300             // with the names or the path of a question
+	maxQueryCall    = 160             // in the note about a part that is cut
+	queryCutNote    = 300             // with the call
+	allLines        = ":1-999999999"
+	queryExample    = `{"queries":[{"symbol":"Lease.Release","show":["source","references"]},{"symbol":"internal/cli/cli.go:133"},{"file":"internal/bridge"},{"search":"Open|Close"}]}`
+	queryArguments  = "Each query has one of symbol, file, package and search, as in " + queryExample
+	partialNotice   = "PARTIAL ANSWER from the source files, without type information. It can miss "
+	queryAboutTools = "Answers several questions about Go code in one call. Use it instead of grep, rg, sed or cat on Go files, and put all that you want to know next into one call:\n" + queryExample + `
+
+Each query names one thing:
+- symbol: a function, method, type, field, variable or constant, such as Foo, T.Method or lib.Foo, or several, such as Foo|T.Method. It can also be a place from an error message, such as internal/cli/cli.go:133 or cli.go:120-160. By default you get its source. show selects source, references (all uses, also through interfaces), callers and callees.
+- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects source and diagnostics (compiler errors) of a file. Together with symbol, it is the file in which the symbol means that.
+- package: an import path, also of a dependency or the standard library. You get its API.
+- search: a part of a name, if you do not know it exactly.
+
+A query that fails does not affect the others.`
+)
+
+// asked is one question of a call.
+type asked struct {
+	Symbol  string   `json:"symbol"`
+	File    string   `json:"file"`
+	Package string   `json:"package"`
+	Search  string   `json:"search"`
+	Tests   bool     `json:"include_tests"`
+	Show    []string `json:"show"`
+}
+
+// queryPart is one call of a single tool, and its answer.
+type queryPart struct {
+	title     string
+	tool      string
+	arguments map[string]any
+	texts     []string
+	canMiss   string // of a partial answer
+	reason    string // for a partial answer
+	failed    bool
+	loading   bool // It failed because the project is not loaded yet.
+	forget    func()
+}
+
+func queryDefinition() *mcp.Tool {
+	text := func(description string) map[string]any {
+		return map[string]any{"type": "string", "description": description}
+	}
+	return &mcp.Tool{Name: queryTool, Description: queryAboutTools, InputSchema: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"queries": map[string]any{
+				"type": "array", "minItems": 1, "maxItems": maxQueries,
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"symbol":        text("a name, several with | between them, or a place such as cli.go:133"),
+						"file":          text("a Go file or the directory of a package"),
+						"package":       text("an import path"),
+						"search":        text("a part of a name"),
+						"include_tests": map[string]any{"type": "boolean", "description": "also search _test.go files"},
+						"show": map[string]any{
+							"type": "array", "description": "for a symbol: source (default), references, callers, callees; for a file: outline (default), source, diagnostics",
+							"items": map[string]any{"type": "string", "enum": []string{showSource, showReferences, showCallers, showCallees, showOutline, showDiagnostics}},
+						},
+					},
+					"additionalProperties": false,
+				},
+			},
+		},
+		"required": []string{"queries"}, "additionalProperties": false,
+	}}
+}
+
+const (
+	showSource      = "source"
+	showReferences  = "references"
+	showCallers     = "callers"
+	showCallees     = "callees"
+	showOutline     = "outline"
+	showDiagnostics = "diagnostics"
+)
+
+// query answers all questions of a call. It uses the single tools, so an
+// answer is the same as theirs.
+func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp.CallToolParamsRaw, minimum uint64, short bool) (*mcp.CallToolResult, error) {
+	parts, wrong := partsOf(params.Arguments)
+	if wrong != "" {
+		return problem(wrong), nil
+	}
+	answering := ctx
+	if end, ok := ctx.Deadline(); ok {
+		var stop context.CancelFunc
+		answering, stop = context.WithDeadline(ctx, end.Add(-min(queryMargin, time.Until(end)/4)))
+		defer stop()
+	}
+	c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
+	forget := func(sent bool) {
+		for _, part := range parts {
+			if part.forget != nil && !sent {
+				part.forget()
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		forget(false)
+		return nil, err
+	}
+	delivery, stop := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if end, ok := ctx.Deadline(); ok {
+		delivery, stop = context.WithDeadline(delivery, end)
+	}
+	if err := c.wire.pin(request, delivery, func(sent bool) { forget(sent); stop() }); err != nil {
+		forget(false)
+		stop()
+		return nil, err
+	}
+	failed := !slices.ContainsFunc(parts, func(part queryPart) bool { return !part.failed })
+	return &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: writeParts(parts)}}}, nil
+}
+
+// answerParts answers all parts. While a project loads, the tools with a
+// partial answer do not wait for it. If another part has to wait, the complete
+// answers usually come at the same time, so these tools wait, too. But they
+// begin early enough for a partial answer.
+func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) {
+	// The service admits only a few calls of one client at a time.
+	within := func(slots chan struct{}, part *queryPart) {
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		answer(part)
+	}
+	var all, waiting sync.WaitGroup
+	loaded := make(chan struct{})
+	for i := range parts {
+		part := &parts[i]
+		switch {
+		case part.failed:
+		case part.needsNoProject():
+			all.Go(func() { within(c.sourceParts, part) })
+		case slices.Contains(c.sourceTools(), part.tool):
+			all.Go(func() {
+				early := time.NewTimer(patience(ctx))
+				defer early.Stop()
+				select {
+				case <-loaded:
+				case <-early.C:
+				}
+				within(c.sourceParts, part)
+			})
+		default:
+			waiting.Go(func() { within(c.parts, part) })
+		}
+	}
+	waiting.Wait()
+	close(loaded)
+	all.Wait()
+}
+
+// needsNoProject reports whether the saved files always have the complete
+// answer.
+func (p *queryPart) needsNoProject() bool {
+	data, err := json.Marshal(p.arguments)
+	return err == nil && asksForOutline(&mcp.CallToolParamsRaw{Name: p.tool, Arguments: data})
+}
+
+// answerPart calls one tool. If the project changes just then, it repeats the
+// call once. If other calls of the client are in the way, it waits for them.
+func (c *connection) answerPart(ctx context.Context, part *queryPart, meta mcp.Meta, minimum uint64, short bool) {
+	if part.failed {
+		return
+	}
+	data, err := json.Marshal(part.arguments)
+	for overloads, repeated := 0, false; err == nil; {
+		if err = c.tryPart(ctx, part, &mcp.CallToolParamsRaw{Name: part.tool, Arguments: data, Meta: meta}, minimum, short); err == nil {
+			return
+		}
+		switch failure, ok := errors.AsType[*contract.Error](err); {
+		case !ok || ctx.Err() != nil:
+		case failure.Data().Code == contract.CodeOverloaded && overloads < maxOverloads:
+			overloads++
+			timer := time.NewTimer(overloadPause)
+			select {
+			case <-timer.C:
+				err = nil
+			case <-ctx.Done():
+				timer.Stop()
+			}
+		case !repeated && failure.Data().Code == contract.CodeStaleGeneration:
+			repeated, err = true, nil
+		}
+	}
+	if reason, ok := errors.AsType[*contract.Error](err); ok {
+		part.loading = reason.Data().Code == contract.CodeNotReady
+	}
+	failure, err := toolFailure("tools/call", err)
+	if err != nil {
+		part.fail(err.Error())
+		return
+	}
+	if result, ok := failure.(*mcp.CallToolResult); ok {
+		part.take(result)
+	}
+}
+
+func (c *connection) tryPart(ctx context.Context, part *queryPart, call *mcp.CallToolParamsRaw, minimum uint64, short bool) error {
+	started := time.Now()
+	answer, err := c.callGo(ctx, call, minimum, short)
+	if err == nil {
+		// The project can have changed during the call. The check is the same
+		// as for the answer of a single tool.
+		if source := answer.source(); source != nil && answer.meta.Identity.ContextID != "" {
+			var release func()
+			if _, release, err = source.PinDelivery(ctx, answer.meta); err == nil {
+				release()
+			}
+		}
+		if err == nil {
+			part.take(answer.result)
+			part.forget, answer.forget = answer.forget, nil
+		}
+		c.endAnswer(answer, false)
+	}
+	if c.observer != nil {
+		c.observer.Request(opaqueID(), c.clientID, "tools/call", answer.meta, time.Since(started), err)
+	}
+	return err
+}
+
+func (p *queryPart) fail(text string) { p.failed, p.texts = true, []string{text} }
+
+func (p *queryPart) take(result *mcp.CallToolResult) {
+	p.failed = result.IsError
+	details, isPartial := result.Meta[PartialMetadataKey].(partial)
+	for i, content := range result.Content {
+		text, ok := content.(*mcp.TextContent)
+		if !ok {
+			continue
+		}
+		if i == 0 && isPartial {
+			p.canMiss = details.CanMiss
+			p.reason = strings.TrimSpace(strings.TrimPrefix(text.Text, partialNotice+details.CanMiss+"."))
+			continue
+		}
+		p.texts = append(p.texts, text.Text)
+	}
+}
+
+// partsOf returns the calls that answer the questions, or what is wrong with
+// all of them. A problem of one question is its answer.
+func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
+	var call struct {
+		asked           // Without queries, the call is one itself.
+		Queries []asked `json:"queries"`
+		Dir     string  `json:"dir"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(arguments))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&call); err != nil {
+		return nil, "goplsd does not understand the arguments. " + queryArguments
+	}
+	if len(call.Queries) == 0 {
+		call.Queries = []asked{call.asked}
+	}
+	if len(call.Queries) > maxQueries {
+		return nil, fmt.Sprintf("A call can have up to %d queries, and this one has %d.", maxQueries, len(call.Queries))
+	}
+	for i, question := range call.Queries {
+		next := question.clear().parts()
+		for j := range next {
+			next[j].title = fmt.Sprintf("%d. %s", i+1, next[j].title)
+			if call.Dir != "" && !next[j].selectsProject() {
+				next[j].arguments["dir"] = call.Dir
+			}
+		}
+		parts = append(parts, next...)
+	}
+	if len(parts) > maxQueryParts {
+		return nil, fmt.Sprintf("This call asks for %d answers, and the limit is %d. Make several calls.", len(parts), maxQueryParts)
+	}
+	return parts, ""
+}
+
+// selectsProject reports whether the arguments have an absolute path. It can
+// belong to another project than the dir of the call.
+func (p *queryPart) selectsProject() bool {
+	data, err := json.Marshal(p.arguments)
+	if err != nil || p.arguments == nil {
+		return true
+	}
+	named, _, err := placesOf(&mcp.CallToolParamsRaw{Name: p.tool, Arguments: data})
+	return err != nil || len(named.paths) != 0
+}
+
+// clear moves a place or a file to its argument. The meaning is the same in
+// the other one.
+func (q asked) clear() asked {
+	switch next := q; {
+	case q.Symbol == "" && isPosition(q.File):
+		next.Symbol, next.File = q.File, ""
+		return next
+	case q.File == "" && filepath.Ext(q.Symbol) == ".go":
+		next.Symbol, next.File = "", q.Symbol
+		return next
+	}
+	return q
+}
+
+func (q asked) parts() []queryPart {
+	named := 0
+	for _, value := range []string{q.Symbol, q.Package, q.Search} {
+		if value != "" {
+			named++
+		}
+	}
+	if q.File != "" && q.Symbol == "" {
+		named++
+	}
+	if named != 1 {
+		return wrongQuestion("This query is not clear. " + queryArguments)
+	}
+	show := slices.Compact(slices.Sorted(slices.Values(q.Show)))
+	switch {
+	case q.Symbol != "":
+		if len(show) == 0 {
+			show = []string{showSource}
+		}
+		return q.aboutSymbol(show)
+	case q.File != "":
+		if len(show) == 0 {
+			show = []string{showOutline}
+		}
+		return q.aboutFile(show)
+	case q.Package != "":
+		return []queryPart{{title: "package " + q.Package, tool: "go_package_api", arguments: map[string]any{"packagePaths": []string{q.Package}}}}
+	default:
+		return []queryPart{{title: "search " + q.Search, tool: "go_search", arguments: map[string]any{"query": q.Search, "include_tests": q.Tests}}}
+	}
+}
+
+func wrongQuestion(text string) []queryPart {
+	return []queryPart{{title: "not answered", failed: true, texts: []string{text}}}
+}
+
+func (q asked) aboutSymbol(show []string) []queryPart {
+	var names, places []string
+	for name := range strings.SplitSeq(q.Symbol, "|") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		if isPosition(name) {
+			places = append(places, name)
+		} else {
+			names = append(names, name)
+		}
+	}
+	if len(names)+len(places) == 0 {
+		return wrongQuestion("This query is not clear. " + queryArguments)
+	}
+	var parts []queryPart
+	add := func(tool, title, symbol string, arguments map[string]any) {
+		if q.File != "" && !isPosition(symbol) {
+			arguments["file"] = q.File
+		}
+		parts = append(parts, queryPart{title: title + " " + symbol, tool: tool, arguments: arguments})
+	}
+	// The source comes first, whatever the order of the call.
+	for _, kind := range []string{showSource, showReferences, showCallers, showCallees} {
+		if !slices.Contains(show, kind) {
+			continue
+		}
+		switch kind {
+		case showSource:
+			for _, group := range [][]string{names, places} {
+				if len(group) != 0 {
+					add(outlineTool, kind+" of", strings.Join(group, "|"), map[string]any{"symbols": group})
+				}
+			}
+		case showReferences:
+			if len(names) != 0 {
+				add(usesTool, kind+" of", strings.Join(names, "|"), map[string]any{"symbol": strings.Join(names, "|")})
+			}
+			for _, place := range places {
+				add(usesTool, kind+" of", place, map[string]any{"symbol": place})
+			}
+		default:
+			for _, name := range slices.Concat(names, places) {
+				add(callsTool, kind+" of", name, map[string]any{"symbol": name, "direction": kind})
+			}
+		}
+	}
+	if slices.Contains(show, showOutline) || slices.Contains(show, showDiagnostics) {
+		parts = append(parts, wrongQuestion("For a symbol, show has source, references, callers and callees. For the declarations or the errors of a file, name only the file.")...)
+	}
+	return parts
+}
+
+func (q asked) aboutFile(show []string) []queryPart {
+	var parts []queryPart
+	for _, kind := range show {
+		switch kind {
+		case showOutline:
+			parts = append(parts, queryPart{title: "declarations of " + q.File, tool: outlineTool, arguments: map[string]any{"file": q.File}})
+		case showDiagnostics:
+			parts = append(parts, queryPart{title: "diagnostics of " + q.File, tool: "go_diagnostics", arguments: map[string]any{"files": []string{q.File}}})
+		case showSource:
+			if filepath.Ext(q.File) != ".go" {
+				parts = append(parts, wrongQuestion("show source needs a Go file or a symbol.")...)
+				continue
+			}
+			parts = append(parts, queryPart{title: "source of " + q.File, tool: outlineTool, arguments: map[string]any{"symbols": []string{q.File + allLines}}})
+		default:
+			parts = append(parts, wrongQuestion("For a file, show has outline, source and diagnostics. For "+kind+", name a symbol.")...)
+		}
+	}
+	return parts
+}
+
+// relativeRoot is the sentence with which the answers begin or which ends
+// their first line.
+var relativeRoot = regexp.MustCompile(`(?m)(?: ?Paths are|,) relative to ([^\n]+)$`)
+
+// writeParts joins the answers. What they have in common comes once.
+func writeParts(parts []queryPart) string {
+	var head strings.Builder
+	root, reason := "", ""
+	for _, part := range parts {
+		for _, text := range part.texts {
+			if match := relativeRoot.FindStringSubmatch(text); match != nil && root == "" {
+				root = match[1]
+			}
+		}
+		if part.canMiss != "" && reason == "" {
+			reason = part.reason
+			head.WriteString("PARTIAL ANSWER in the parts that say so. They come from the source files, without type information. " + reason + "\n")
+		}
+	}
+	if root != "" {
+		head.WriteString("Paths are relative to " + root + "\n")
+	}
+	said := make(map[string]bool)
+	bodies := make([]string, len(parts))
+	loading := false
+	for i, part := range parts {
+		var kept []string
+		if part.loading && loading {
+			bodies[i] = "The project is still loading, as above.\n"
+			continue
+		}
+		loading = loading || part.loading
+		if part.canMiss != "" {
+			kept = append(kept, "PARTIAL ANSWER. It can miss "+part.canMiss+".")
+		}
+		for j, text := range part.texts {
+			if root != "" {
+				text = relativeRoot.ReplaceAllStringFunc(text, func(sentence string) string {
+					if strings.HasSuffix(sentence, " "+root) {
+						return ""
+					}
+					return sentence
+				})
+			}
+			text = strings.Trim(text, "\n")
+			if text == "" || j+1 < len(part.texts) && said[text] {
+				continue // a note that an earlier part has, too
+			}
+			said[text] = true
+			kept = append(kept, text)
+		}
+		bodies[i] = strings.Join(kept, "\n") + "\n"
+	}
+	titles := make([]string, len(parts))
+	room := maxQueryText - head.Len()
+	for i, part := range parts {
+		titles[i] = "\n# " + shortened(part.title, maxQueryTitle)
+		if part.failed {
+			titles[i] += " (failed)"
+		}
+		titles[i] += "\n"
+		room -= len(titles[i])
+	}
+	limit := partLimit(bodies, room)
+	var text strings.Builder
+	text.WriteString(head.String())
+	for i, part := range parts {
+		text.WriteString(titles[i] + part.cut(bodies[i], limit))
+	}
+	return strings.TrimLeft(text.String(), "\n")
+}
+
+// shortened cuts the middle of a text, because a path has its file at the end.
+func shortened(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	const dots = "..."
+	end := limit / 2
+	return strings.ToValidUTF8(text[:limit-end-len(dots)], "") + dots + strings.ToValidUTF8(text[len(text)-end:], "")
+}
+
+// partLimit returns the length up to which each part is complete, so that the
+// long ones share the room that the short ones leave.
+func partLimit(bodies []string, left int) int {
+	lengths := make([]int, len(bodies))
+	for i, body := range bodies {
+		lengths[i] = len(body)
+	}
+	slices.Sort(lengths)
+	for i, length := range lengths {
+		share := left / (len(lengths) - i)
+		if length > share {
+			return share
+		}
+		left -= length
+	}
+	return maxQueryText
+}
+
+func (p queryPart) cut(body string, limit int) string {
+	if len(body) <= limit {
+		return body
+	}
+	end := strings.LastIndexByte(body[:max(0, limit-queryCutNote)], '\n') + 1
+	kept := body[:end]
+	if strings.Count(kept, "```")%2 != 0 {
+		kept += "```\n"
+	}
+	call := p.tool
+	if data, err := json.Marshal(p.arguments); err == nil && len(call)+len(data) < maxQueryCall {
+		call += " " + string(data)
+	}
+	return kept + fmt.Sprintf("Cut, because the whole answer is long. %d more lines are in the answer of %s\n", strings.Count(body[end:], "\n"), call)
+}

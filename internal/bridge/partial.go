@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
 // PartialMetadataKey marks an answer that does not come from the loaded
@@ -33,6 +34,9 @@ type SourceAnswer struct {
 	CanMiss string
 	// Failed says that Text tells what is wrong with the call.
 	Failed bool
+	// Declared has the declarations at the positions that a call names.
+	Declared []sourceview.Declared
+	File     string // whose declarations the answer lists, as an absolute path
 }
 
 // SourceRouter answers some Go tools while a project is not loaded.
@@ -137,13 +141,15 @@ func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallTool
 }
 
 // asksForOutline reports whether a call wants to know what a file or a package
-// declares. The engine does not know this form of the call.
+// declares, or what is at positions such as cli.go:133. The engine does not
+// know these forms of the call.
 func asksForOutline(params *mcp.CallToolParamsRaw) bool {
 	var arguments struct {
 		Symbols []string `json:"symbols"`
 		File    string   `json:"file"`
 	}
-	return params.Name == outlineTool && json.Unmarshal(params.Arguments, &arguments) == nil && len(arguments.Symbols) == 0 && arguments.File != ""
+	return params.Name == outlineTool && json.Unmarshal(params.Arguments, &arguments) == nil &&
+		(len(arguments.Symbols) == 0 && arguments.File != "" || sourceview.Positions(arguments.Symbols) != nil)
 }
 
 // awaitSequence waits for the loaded project, which checks the sequence. It
@@ -161,6 +167,15 @@ func (c *connection) awaitSequence(ctx context.Context, tool string, minimum uin
 // does not matter whether the project is loaded. The result is nil if there is
 // no project.
 func (c *connection) outline(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolResult, error) {
+	answer, err := c.sourceAnswer(ctx, params)
+	if answer == nil || err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{IsError: answer.Failed, Content: []mcp.Content{&mcp.TextContent{Text: answer.Text}}}, nil
+}
+
+// sourceAnswer returns nil if there is no project.
+func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParamsRaw) (*SourceAnswer, error) {
 	source, ok := c.router.(SourceRouter)
 	if !ok {
 		return nil, nil
@@ -183,7 +198,7 @@ func (c *connection) outline(ctx context.Context, params *mcp.CallToolParamsRaw)
 		}
 		return nil, err
 	}
-	return &mcp.CallToolResult{IsError: answer.Failed, Content: []mcp.Content{&mcp.TextContent{Text: answer.Text}}}, nil
+	return &answer, nil
 }
 
 // sourceResult returns nil if the source files do not answer the call. The

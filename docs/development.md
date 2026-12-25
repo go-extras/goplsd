@@ -46,6 +46,18 @@ but it starts no engine and creates no context. The same package lists the
 declarations of a file or a package for `go_symbol_source` without `symbols`.
 The engine does not know this form of the call: `internal/bridge` answers it, and
 adds it to the description and the schema of the tool.
+It also answers a call with [a place such as
+`cli.go:133`](ai-clients.md#read-code-by-line). For the tools of the engine, the
+bridge replaces the place by the name of the declaration
+(`internal/bridge/gocall.go`).
+[`go_query`](ai-clients.md#ask-several-questions-in-one-call) is a tool of the
+bridge (`internal/bridge/query.go`). It calls the single tools and checks each
+answer like that of a separate call, so two parts can come from different
+generations, as two calls can. It does not keep the first parts pinned until the
+last one is ready: a refresh would wait for the pins, and a part for the refresh.
+On one connection, up to four parts wait for the loaded project at a time. Parts
+that the source files can answer have four places of their own, so that a load does
+not hold them back.
 The same package looks at the files that the build of a loaded context
 [leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
 classifies the Go files of the checked inventory and finds a setting that
@@ -55,7 +67,9 @@ checked, and only for `--resilient`, so that comparisons with stock gopls see
 native answers.
 A call of such a session for a file of [another
 checkout](ai-clients.md#other-projects-and-worktrees) runs in a nested
-connection with its own load and lease (`internal/bridge/visit.go`). The path
+connection with its own load and lease (`internal/bridge/visit.go`). If the launcher
+runs with `--auto-project`, `Service.Enroll` registers a module that no project
+contains. The path
 selects the checkout with the same lookup as `goplsd_contexts`, once for each
 module or checkout directory.
 The launcher of such a session runs `internal/mcprelay`. It
@@ -974,8 +988,8 @@ session identity check. Ordinary calls retain their request deadlines.
 context and the leases after navigation. The `TestEditorInitialized`
 tests cover a slow initial load and exhaustion of the original budget.
 
-The cold semantic checks of both cgo profiles on macOS arm64 give
-hybrid, LSP and native MCP requests up to the client's existing timeout,
+The cold semantic checks of both cgo profiles on Linux amd64 and macOS
+arm64 give hybrid, LSP and native MCP requests up to the client's existing timeout,
 capped at 120 seconds. Building KZG from source in an empty private
 cache can take longer than the 30-second service default, even with
 the separate private gopls process. The replay records this override

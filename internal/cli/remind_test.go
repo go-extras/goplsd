@@ -39,7 +39,7 @@ func TestRemind(t *testing.T) {
 
 	code, stdout, stderr := remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
-	c.Assert(stdout, qt.Contains, `go_symbol_source {\"symbols\":[\"NewLease\"]}`)
+	c.Assert(stdout, qt.Contains, `go_query {\"queries\":[{\"symbol\":\"NewLease\"}]}`)
 	c.Assert(stderr, qt.Equals, "")
 	code, stdout, stderr = remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
@@ -48,7 +48,7 @@ func TestRemind(t *testing.T) {
 	c.Setenv("CLAUDE_PROJECT_DIR", home)
 	code, stdout, _ = remind(c, strings.Replace(string(call), `"one"`, `"two"`, 1))
 	c.Assert(code, qt.Equals, 0)
-	c.Assert(stdout, qt.Contains, `\"symbols\":[\"NewLease\"],\"dir\":`)
+	c.Assert(stdout, qt.Contains, `{\"symbol\":\"NewLease\"}],\"dir\":`)
 }
 
 // The call as Codex 0.179.0 describes it. Codex has no variable for the
@@ -79,7 +79,7 @@ func TestRemindCodex(t *testing.T) {
 	c.Assert(answer["hookSpecificOutput"]["hookEventName"], qt.Equals, "PreToolUse")
 	dir, err := json.Marshal(project)
 	c.Assert(err, qt.IsNil)
-	c.Assert(answer["hookSpecificOutput"]["additionalContext"], qt.Contains, `go_symbol_source {"symbols":["NewLease"],"dir":`+string(dir)+"}")
+	c.Assert(answer["hookSpecificOutput"]["additionalContext"], qt.Contains, `go_query {"queries":[{"symbol":"NewLease"}],"dir":`+string(dir)+"}")
 }
 
 func TestRemindHelp(t *testing.T) {

@@ -79,7 +79,8 @@ codex plugin add goplsd@goplsd
 ```
 
 Other MCP clients take this command. An agent that starts in a Go project
-registers it on its own, and a call can name any other worktree with `dir`:
+registers it on its own, and a call can name any other Go project or worktree
+with `dir`:
 
 ```json
 { "command": "/Users/you/.local/bin/goplsd", "args": ["mcp", "--auto-project", "--multi", "--resilient"] }

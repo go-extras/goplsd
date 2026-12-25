@@ -179,7 +179,11 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 		c.Check(failed, qt.IsFalse)
 		c.Check(text, qt.Contains, "InLint (function) lint.go:3")
 
-		// The checkout is registered, but not the clone inside it.
+		// Nobody registered the clone, but a call can ask about it. That does
+		// not extend the edits of the session to it.
+		text, failed = search(client, "InClone", filepath.Join(checkout, "clone"))
+		c.Check(failed, qt.IsFalse)
+		c.Check(text, qt.Contains, "InClone (function) clone.go:3")
 		text, failed = rename(client, filepath.Join(checkout, "app", "app.go"), "clone.InClone")
 		c.Check(failed, qt.IsTrue)
 		c.Check(text, qt.Contains, "Git repository in `"+quoted(filepath.Join(checkout, "clone"))+"`")
@@ -257,9 +261,20 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		want      string
 	}{
 		{"go_file_context", map[string]any{"file": "pkg/pkg.go"}, false, "example.test/second/pkg"},
-		{"go_file_context", map[string]any{"file": "pkg.go"}, true, "does not exist"},
+		{"go_file_context", map[string]any{"file": "pkg.go"}, false, "example.test/second/pkg"},
+		{"go_file_context", map[string]any{"file": "absent.go"}, true, "does not exist"},
 		{"go_symbol_source", map[string]any{"file": "pkg/pkg.go"}, false, "func AutomaticMarker()"},
-		{"go_symbol_source", map[string]any{"file": "pkg.go"}, true, "does not exist"},
+		{"go_symbol_source", map[string]any{"file": "pkg.go"}, false, "func AutomaticMarker()"},
+		{"go_symbol_source", map[string]any{"symbols": []string{"pkg.go:2"}}, false, "func AutomaticMarker()"},
+		{"go_symbol_references", map[string]any{"symbol": "pkg.go:2"}, false, "declaration: func AutomaticMarker()"},
+		{"go_symbol_references", map[string]any{"file": "pkg.go", "symbol": "AutomaticMarker"}, false, "declaration: func AutomaticMarker()"},
+		{"go_diagnostics", map[string]any{"files": []string{"pkg.go"}}, false, "No diagnostics"},
+		{"go_query", map[string]any{"queries": []map[string]any{
+			{"symbol": "pkg.go:2|AutomaticMarker", "show": []string{"source", "references", "callers", "callees"}}, {"file": "pkg", "show": []string{"outline"}},
+			{"file": "pkg.go", "show": []string{"source", "diagnostics"}}, {"search": "automatic"}, {"package": "example.test/second/pkg"},
+		}}, false, "declaration: func AutomaticMarker()"},
+		{"go_query", map[string]any{"queries": []map[string]any{{"symbol": "Missing"}, {"symbol": "AutomaticMarker"}}}, false, "no symbol Missing"},
+		{"go_query", map[string]any{"symbol": "Missing"}, true, "no symbol Missing"},
 		{"go_symbol_source", map[string]any{"file": "../absent"}, true, "does not exist"},
 		{"go_symbol_source", map[string]any{"file": "go.mod"}, true, "is not a Go file"},
 		{"go_diagnostics", map[string]any{"files": []string{"pkg"}}, true, "is a directory"},
@@ -281,6 +296,9 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		c.Assert(err, qt.IsNil)
 		c.Check(answer.IsError, qt.Equals, test.failed, qt.Commentf("%s: %s", test.tool, text))
 		c.Check(string(text), qt.Contains, test.want)
+		if test.tool == "go_query" && !test.failed && !strings.Contains(test.want, "Missing") {
+			c.Check(string(text), qt.Not(qt.Contains), "(failed)")
+		}
 	}
 	tools, err := client.ListTools(ctx, nil)
 	c.Assert(err, qt.IsNil)

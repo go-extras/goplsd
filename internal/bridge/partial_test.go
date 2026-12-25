@@ -212,7 +212,7 @@ func TestOutlineDoesNotWaitForTheLoad(t *testing.T) {
 		c.Assert(router.asked.Load(), qt.Equals, int32(4))
 
 		// The engine shows code by name and explains a call without a file.
-		call(map[string]any{"file": "a.go", "symbols": []string{"F"}})
+		call(map[string]any{"symbols": []string{"F"}})
 		call(map[string]any{})
 		c.Assert(router.asked.Load(), qt.Equals, int32(4))
 		router.refuse = true

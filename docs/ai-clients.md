@@ -187,10 +187,11 @@ the model little about the tools from the start. The
 before it runs. If it recognizes
 the search for a Go declaration or for the uses of a name, the agent also gets
 one line with the goplsd call for it, such as
-`go_symbol_source {"symbols":["Lease.Release"]}`. It knows the usual forms of
-`grep`, `rg`, `git grep` and `sed -n`. For a part of a name, as in
-`rg 'func .*Lease'`, it names `go_search`. Other searches, such as one for a
-text or for all functions of a directory, get no reminder.
+`go_query {"queries":[{"symbol":"Lease.Release"}]}`. If a command looks for
+several things, the line has one call for all of them. The reminder knows the
+usual forms of `grep`, `rg`, `git grep` and `sed -n`, also with variables that the
+command itself sets. Other searches, such as one for a text or for all functions
+of a directory, get no reminder.
 
 In Claude Code the plugin also looks at the calls of goplsd. They are about the directory in
 which the session started, unless they name another one. If the shell of the
@@ -392,10 +393,10 @@ with many other tools often use `grep` without it.
 
 Claude Code shows the tools of an MCP server only by name until the agent
 searches for them. In a Go project, a `--resilient` connection therefore marks
-`go_search`, `go_symbol_source` and `go_symbol_references` with
+`go_query` with
 [`anthropic/alwaysLoad`](https://code.claude.com/docs/en/mcp), so that Claude
-Code loads their definitions at the start. The other tools stay behind the
-search. To defer all of them, set `"alwaysLoad": false` for the server in the
+Code loads its definition at the start. The other tools stay behind the
+search. To defer it, too, set `"alwaysLoad": false` for the server in the
 configuration of Claude Code.
 
 Codex lists an MCP server with the first line of this text and without the names
@@ -409,12 +410,49 @@ If your client does not show this text, or an agent still searches Go code with
 `grep`, add this to the `AGENTS.md` or `CLAUDE.md` of the project:
 
 ```markdown
-For Go code, use the goplsd tools instead of grep: go_search finds a
-declaration, go_symbol_source shows the code of functions and types by name or
-lists what a file or a package declares, go_symbol_references all uses of a
-symbol, go_call_hierarchy the callers and the way from main, go_package_api the
-API of a package, and go_diagnostics the errors after an edit.
+For Go code, use the goplsd tools instead of grep, sed and cat. One call of
+go_query reads functions by name or line, lists files and packages, and finds
+all uses and callers. Put all that you want to know next into one call.
+go_diagnostics shows the errors after an edit, and go_call_hierarchy the way
+from main to a function.
 ```
+
+## Ask several questions in one call
+
+An agent rarely wants to know only one thing. In a shell it puts several
+searches into one command. `go_query` does the same with one call:
+
+```json
+{"name": "go_query", "arguments": {"queries": [
+  {"symbol": "Lease.Release", "show": ["source", "references"]},
+  {"symbol": "internal/cli/cli.go:133"},
+  {"file": "internal/bridge"},
+  {"package": "net/http"},
+  {"search": "Open|Close"}
+]}}
+```
+
+| Query | Answer |
+| --- | --- |
+| `symbol` | The source of a function, method, type, field, variable or constant, or of the declaration at a [line](#read-code-by-line). `show` selects `source`, `references`, `callers` and `callees`. |
+| `file` | The declarations of a Go file or of a package directory. `show` also has `source` and `diagnostics` for a file. Together with `symbol`, it is the file in which the symbol has this meaning. |
+| `package` | The API of a package, also of a dependency. |
+| `search` | The symbols with this part of a name. `include_tests` adds test files. |
+
+The answer has one or more parts for each question, in the order of the questions
+and with the text of the single tools. `"show":["source","references"]` gives two
+parts, for example. A part that fails does not affect the others. `dir` selects
+[another project](#other-projects-and-worktrees) for all relative paths and names.
+
+A call takes up to 20 queries. The answer has at most 60 KB. If it would be
+longer, each part gets a fair share, and the answer names the call for the rest.
+While a project loads, the parts are [partial
+answers](runtime.md#keep-the-connection-open-during-a-load-failure). If one of them
+has to wait for the project, for example for references, the others wait, too, and
+all are complete if the load ends in time. Otherwise, the call returns what the
+source files tell, and the other parts say that the project is still loading.
+
+Only a `--resilient` connection has this tool.
 
 ## Read code by name
 
@@ -445,6 +483,18 @@ lines is cut, and an answer has at most 60 KB. Both cases are marked.
 The tool also finds declarations in imported packages, such as
 `http.Client.Do`. It answers while the project is still loading, and for files
 that the build leaves out.
+
+### Read code by line
+
+Compilers, tests and linters print places such as `cli.go:133`. Use one in place
+of a name to get the declaration there: `{"symbols": ["cli.go:133"]}`. A range
+such as `internal/cli/cli.go:120-160` also works, and so does a column at the end.
+A file name without its directory is enough if only one file has it. Otherwise
+the answer lists the files. A declaration with more than 150 lines is cut to 40
+lines on each side of the place.
+
+`go_symbol_references` and `go_call_hierarchy` take such a place as `symbol`, too.
+In all tools with a `file`, the name without its directory works.
 
 ### List what a file or a package declares
 
@@ -595,15 +645,17 @@ On a `--resilient` connection the Go tools take an absolute path for that:
 - `go_file_context`, `go_symbol_source`, `go_symbol_references`,
   `go_rename_symbol` and `go_diagnostics` with `files` answer for the project and the worktree that
   contain the file.
-- `go_search`, `go_symbol_source`, `go_symbol_references`,
+- `go_query`, `go_search`, `go_symbol_source`, `go_symbol_references`,
   `go_call_hierarchy`, `go_package_api` and `go_diagnostics` also work without a file. They take `dir`, for example
   `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
 
 A new worktree of a registered project needs no registration, wherever it is.
 If the project was registered automatically, the first call with a path in the
 worktree registers this worktree with the same build profiles. The registration
-usually [ends with the worktree](runtime.md#build-and-run). For a project
-that goplsd does not know, start a session there or run
+usually [ends with the worktree](runtime.md#build-and-run). In [automatic
+mode](runtime.md#automatic-project-selection) this also works for a module that
+goplsd does not know, such as a fresh clone or a small test module. Without
+automatic mode, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of
 one call must belong to one checkout. A relative path, and a call without a

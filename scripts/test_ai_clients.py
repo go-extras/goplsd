@@ -35,6 +35,10 @@ class AIClientGuideTests(unittest.TestCase):
                 continue
             with self.subTest(block=block):
                 config = json.loads(block)
+                if config.get("name") == "go_query":  # a tool of internal/bridge
+                    for query in config["arguments"]["queries"]:
+                        self.assertLessEqual(set(query), {"symbol", "file", "package", "search", "show", "include_tests"})
+                    continue
                 if "arguments" in config:
                     schema = self.engine_tools[config["name"]]["inputSchema"]
                     required = set(schema.get("required", ()))

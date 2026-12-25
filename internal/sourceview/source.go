@@ -203,7 +203,16 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		if params.File == "" {
 			return Answer{}, ErrNoAnswer
 		}
-		return v.outline(ctx, v.path(params.File))
+		path, problem, err := v.named(ctx, params.File)
+		if problem != "" || err != nil {
+			return Answer{Text: problem, Failed: true}, err
+		}
+		answer, err := v.outline(ctx, path)
+		answer.File = path
+		return answer, err
+	}
+	if positions := Positions(params.Symbols); positions != nil {
+		return v.at(ctx, positions)
 	}
 	if params.File != "" {
 		params.File = v.path(params.File)

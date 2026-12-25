@@ -889,7 +889,7 @@ def allow_workspace_startup(args, corpus, spec):
 
 def replay_service_timeout(args, corpus, spec):
     """Cover one cold cgo build within the existing semantic RPC deadline."""
-    if (corpus == "go-ethereum" and spec.get("target") == "darwin/arm64"
+    if (corpus == "go-ethereum" and spec.get("target") in {"darwin/arm64", "linux/amd64"}
             and spec.get("profileID") in {"native-cgo", "native-cgo-ckzg"} and spec.get("cgo") is True
             and args.frontend in {"hybrid", "lsp", "native"} and not spec.get("warmRepeats")
             and args.max_reference_load1 is None and args.timeout > 30):

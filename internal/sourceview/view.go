@@ -62,6 +62,9 @@ type Answer struct {
 	Text    string
 	CanMiss string // empty for a complete answer
 	Failed  bool   // Text tells what is wrong with the call.
+	// Declared has the declarations at the positions that a call names.
+	Declared []Declared
+	File     string // whose declarations the answer lists, as an absolute path
 }
 
 type question func(*View, context.Context, json.RawMessage) (Answer, error)

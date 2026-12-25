@@ -21,14 +21,15 @@ class CgoReplayTests(unittest.TestCase):
         for engine in (False, True):
             for profile in ("native-cgo", "native-cgo-ckzg"):
                 for frontend in ("hybrid", "lsp", "native"):
-                    with self.subTest(engine=engine, profile=profile, frontend=frontend):
-                        command = self.command(engine=engine, profile=profile, frontend=frontend)
-                        self.assertEqual(command[command.index("--request-timeout") + 1], "120s")
+                    for target in ("darwin/arm64", "linux/amd64"):
+                        with self.subTest(engine=engine, profile=profile, frontend=frontend, target=target):
+                            command = self.command(engine=engine, profile=profile, frontend=frontend, target=target)
+                            self.assertEqual(command[command.index("--request-timeout") + 1], "120s")
         self.assertIn("45s", self.command(timeout=45))
         self.assertIn("120s", self.command(timeout=600))
 
     def test_leave_measured_deadlines_and_other_profiles_alone(self):
-        for options in (dict(warm=1), dict(maximum=1.5), dict(profile="pure"), dict(target="linux/amd64"),
+        for options in (dict(warm=1), dict(maximum=1.5), dict(profile="pure"), dict(target="windows/amd64"),
                         dict(corpus="other"), dict(frontend="indexed"), dict(cgo=False), dict(timeout=12)):
             with self.subTest(**options):
                 self.assertNotIn("--request-timeout", self.command(**options))
