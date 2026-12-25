@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -70,10 +71,21 @@ func Open(directory string) (*Registry, error) {
 
 // Add is idempotent for equivalent resolved roots and settings.
 func (r *Registry) Add(ctx context.Context, config Config) (Project, error) {
-	return r.add(ctx, config, nil)
+	return r.add(ctx, config, nil, nil)
 }
 
-func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree) (result Project, err error) {
+// AddAfter adds a registration that follows from all the others, as List has
+// returned them. It fails if one of them has changed or is new. With a worktree,
+// it is like AddWorktree.
+func (r *Registry) AddAfter(ctx context.Context, known []Project, config Config, worktree *Worktree) (Project, error) {
+	return r.add(ctx, config, worktree, func(projects []diskProject) bool {
+		return len(projects) == len(known) && !slices.ContainsFunc(projects, func(p diskProject) bool {
+			return !slices.ContainsFunc(known, func(k Project) bool { return k.ID == p.ID && k.Revision == p.Revision })
+		})
+	})
+}
+
+func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, current func([]diskProject) bool) (result Project, err error) {
 	config, err = Validate(config)
 	if err != nil {
 		return Project{}, err
@@ -96,6 +108,9 @@ func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree) (
 				}
 				return false, nil
 			}
+		}
+		if current != nil && !current(state.Projects) {
+			return false, registryError(contract.CodeStaleGeneration, nil)
 		}
 		if len(state.Projects) >= projectLimit {
 			return false, registryError(contract.CodeResourceExhausted, nil)

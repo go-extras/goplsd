@@ -41,6 +41,8 @@ const (
 	maxInput = 1 << 20
 	// maxQuestions limits one call that a reminder suggests.
 	maxQuestions = 10
+	// maxModules limits what one call loads. Agents rarely work in more.
+	maxModules = 2
 )
 
 // call is what Claude Code and Codex tell a hook about a tool call. Codex
@@ -89,6 +91,9 @@ type Session struct {
 	// Environment looks up a variable that the shell of the agent has, too.
 	Environment func(string) (string, bool)
 	Now         time.Time
+	// Load, if set, receives the modules with the Go files that a command names
+	// or searches. It is called after the reminder is written.
+	Load func(ctx context.Context, module string)
 }
 
 // Run reads one tool call and writes a reminder if goplsd has a call for it.
@@ -110,7 +115,17 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
 		return write(stdout, text) // Each such answer is about the wrong code.
 	}
-	text := remind(ctx, c, s)
+	lookups, modules := c.search(ctx, s.Environment)
+	err = writeIfDue(stdout, remind(lookups, s.Project), c, s)
+	if s.Load != nil {
+		for _, module := range modules {
+			s.Load(ctx, module)
+		}
+	}
+	return err
+}
+
+func writeIfDue(stdout io.Writer, text string, c call, s Session) error {
 	if text == "" {
 		return nil
 	}
@@ -193,15 +208,34 @@ func coveredFrom(ctx context.Context, started, module string) bool {
 	})
 }
 
-func remind(ctx context.Context, c call, s Session) string {
-	var lookups []lookup
+// search returns the look-ups of a call, and the modules of the Go files that
+// it names or searches. A command such as cat store/a.go is no look-up.
+func (c call) search(ctx context.Context, environment func(string) (string, bool)) (lookups []lookup, modules []string) {
+	var places []string
 	switch c.Tool {
 	case "Bash":
-		lookups = find(ctx, c.Input.Command, shell{dir: c.Dir, environment: s.Environment})
+		commands := parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment})
+		lookups, places = find(ctx, commands), goPlaces(commands)
 	case "Grep":
-		lookups = grepTool(c)
+		arguments := c.searchArguments()
+		if l, ok := grepLookup("rg", arguments, c.Dir); ok {
+			lookups = []lookup{l}
+		}
+		places = parseSearch("rg", arguments).goPlaces(c.Dir)
 	}
-	call := query(lookups, s.Project)
+	for _, l := range lookups {
+		places = append(places, cmp.Or(l.file, l.place, l.dir))
+	}
+	for _, place := range places {
+		if module := moduleOf(place); module != "" && !slices.Contains(modules, module) && len(modules) < maxModules {
+			modules = append(modules, module)
+		}
+	}
+	return lookups, modules
+}
+
+func remind(lookups []lookup, started string) string {
+	call := query(lookups, started)
 	if call == "" {
 		return ""
 	}
@@ -212,9 +246,9 @@ func remind(ctx context.Context, c call, s Session) string {
 	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
 }
 
-// grepTool handles the search tool of Claude Code. It uses ripgrep.
-func grepTool(c call) []lookup {
-	var arguments []word
+// searchArguments returns the arguments of ripgrep for a call of the search tool
+// of Claude Code.
+func (c call) searchArguments() (arguments []word) {
 	if c.Input.Glob != "" {
 		arguments = append(arguments, word{text: "--glob"}, word{text: c.Input.Glob})
 	}
@@ -225,10 +259,7 @@ func grepTool(c call) []lookup {
 	if c.Input.Path != "" {
 		arguments = append(arguments, word{text: "--"}, word{text: c.Input.Path})
 	}
-	if l, ok := grepLookup("rg", arguments, c.Dir); ok {
-		return []lookup{l}
-	}
-	return nil
+	return arguments
 }
 
 // question is one part of a call of go_query.

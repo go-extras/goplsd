@@ -125,6 +125,7 @@ type Service struct {
 	searchSlots   chan struct{}
 	sourceSlots   chan struct{}
 	leftOut       leftOutCache
+	ahead         loadsAhead
 	access        access.Prober
 	backendStatus func() any
 	// backendUsage samples owned backend processes. The embedded engine has none.
@@ -208,8 +209,14 @@ func (s *Service) pauseAdmission(ctx context.Context) (func(), error) {
 	s.upgrading = true
 	done := s.operationsDone
 	idle := s.operations == 0
+	s.ahead.pause() // No client waits for these.
 	s.mu.Unlock()
-	resume := func() { s.mu.Lock(); s.upgrading = false; s.mu.Unlock() }
+	resume := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.upgrading = false
+		s.ahead.resume() // before another operation can pause them
+	}
 	if idle {
 		return resume, nil
 	}
@@ -363,6 +370,17 @@ func (s *Service) handle(parent context.Context, conn net.Conn) {
 	}
 	if request.Operation == "lsp" {
 		s.forwardEditor(ctx, conn, reader, request)
+		return
+	}
+	if request.Operation == "project.load" {
+		// The reply does not wait for the load, and the load does not depend on
+		// this connection.
+		if s.respond(conn, Response{Version: ProtocolVersion, Result: map[string]string{"action": "requested"}}) {
+			s.closeConnection(conn)
+			if err := s.LoadAhead(parent, request.Selection.Root); err != nil {
+				s.config.Logger.Info("load_ahead", "code", failureData(err).Code)
+			}
+		}
 		return
 	}
 	if request.Operation == "mcp" {

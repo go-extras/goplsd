@@ -46,7 +46,7 @@ func (r *Registry) Worktrees(ctx context.Context) (found map[string]Worktree, er
 // ends with its directory. RemoveWorktree can remove it. If the registration exists already,
 // it stays as it is.
 func (r *Registry) AddWorktree(ctx context.Context, config Config, worktree Worktree) (Project, error) {
-	return r.add(ctx, config, &worktree)
+	return r.add(ctx, config, &worktree, nil)
 }
 
 // RemoveWorktree removes a registration of AddWorktree if its worktree is gone.

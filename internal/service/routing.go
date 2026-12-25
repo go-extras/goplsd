@@ -29,17 +29,26 @@ import (
 func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
 
 func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
-	return s.attach(ctx, selection, clientID, false)
+	return s.attach(ctx, selection, clientID, attachForRequest)
 }
 
 // AttachInitialization applies the initialization budget while a new MCP
 // connection waits for its first keeper. Tool-time routing uses Attach and the
 // ordinary request budget.
 func (s *Service) AttachInitialization(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
-	return s.attach(ctx, selection, clientID, true)
+	return s.attach(ctx, selection, clientID, attachInitially)
 }
 
-func (s *Service) attach(ctx context.Context, selection bridge.Selection, clientID string, initializing bool) (bridge.Binding, error) {
+// attachPurpose selects the budget of an attachment.
+type attachPurpose int
+
+const (
+	attachForRequest attachPurpose = iota
+	attachInitially
+	attachAhead // for no client
+)
+
+func (s *Service) attach(ctx context.Context, selection bridge.Selection, clientID string, purpose attachPurpose) (bridge.Binding, error) {
 	finish, err := s.admitOperation(ctx)
 	if err != nil {
 		return nil, err
@@ -104,7 +113,16 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 			}
 		}()
 	}
-	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
+	if purpose == attachAhead {
+		// Only a client replaces the older contexts.
+		if s.hasOlderContext(*resolved) {
+			return nil, nil
+		}
+		err = s.checkResolution(ctx, *resolved)
+	} else {
+		err = s.retireSuperseded(ctx, *resolved, beforeClose)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if specErr != nil {
@@ -115,15 +133,18 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	// tool call. This profile has no indexed route, so initialize its
 	// embedded keeper under the connection's startup deadline.
 	nativeOnly := hybrid != nil && !spec.Indexed
-	warmCgo := initializing && s.embedded && resolved.Profile.CGO == "1" &&
+	warmCgo := purpose == attachInitially && s.embedded && resolved.Profile.CGO == "1" &&
 		(runtime.GOOS == "linux" || runtime.GOOS == "darwin")
 	if nativeOnly && !warmCgo {
 		return hybrid, nil
 	}
 	var lease *manager.Lease
-	if initializing {
+	switch purpose {
+	case attachInitially:
 		lease, err = s.manager.AcquireInitialization(ctx, spec, clientID, 0)
-	} else {
+	case attachAhead:
+		lease, err = s.manager.AcquireAhead(ctx, spec, clientID, loadsAheadLimit(s.config.Limits.MaxInitializations))
+	default:
 		lease, err = s.manager.Acquire(ctx, spec, clientID, 0)
 	}
 	if err != nil {
@@ -159,13 +180,7 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		return err
 	}
 	s.mu.Lock()
-	var ids []string
-	for id, record := range s.contexts {
-		old := record.Context
-		if id != resolved.ID && old.ProjectID == resolved.ProjectID && old.Root == resolved.Root && old.Profile.Name == resolved.Profile.Name {
-			ids = append(ids, id)
-		}
-	}
+	ids := s.supersededLocked(resolved)
 	s.mu.Unlock()
 	if beforeClose != nil {
 		beforeClose(ids)
@@ -179,6 +194,36 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// supersededLocked returns the other contexts of the same project, root and
+// profile. They are from an older configuration.
+func (s *Service) supersededLocked(resolved workspace.Context) (ids []string) {
+	for id, record := range s.contexts {
+		old := record.Context
+		if id != resolved.ID && old.ProjectID == resolved.ProjectID && old.Root == resolved.Root && old.Profile.Name == resolved.Profile.Name {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// hasOlderContext reports whether a superseded context can have clients. They
+// keep it until they ask again.
+func (s *Service) hasOlderContext(resolved workspace.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	superseded := s.supersededLocked(resolved)
+	return slices.ContainsFunc(superseded, func(id string) bool { return s.contexts[id].Pins > 0 }) ||
+		slices.ContainsFunc(s.manager.Status().Contexts, func(status manager.ContextStatus) bool {
+			return canHaveClients(status) && slices.Contains(superseded, status.ContextID)
+		})
+}
+
+// canHaveClients reports whether somebody can still use a context. A failed one
+// keeps its clients, which can recover if the old inputs come back.
+func canHaveClients(status manager.ContextStatus) bool {
+	return status.State != "failed" || status.Clients > 0
 }
 
 func resolutionScope(projectID, root, profile string) string {

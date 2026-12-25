@@ -70,16 +70,19 @@ type Answer struct {
 type question func(*View, context.Context, json.RawMessage) (Answer, error)
 
 var questions = map[string]question{
-	"go_workspace":     (*View).workspace,
-	"go_search":        (*View).search,
-	"go_package_api":   (*View).packageAPI,
-	"go_file_context":  (*View).fileContext,
-	"go_symbol_source": (*View).source,
+	"go_workspace":         (*View).workspace,
+	"go_search":            (*View).search,
+	"go_package_api":       (*View).packageAPI,
+	"go_file_context":      (*View).fileContext,
+	"go_symbol_source":     (*View).source,
+	"go_symbol_references": (*View).references,
+	"go_call_hierarchy":    (*View).calls,
 }
 
-// Tools returns the names of the Go tools with a useful partial answer. A list
-// of references or diagnostics that can be incomplete would mislead its
-// reader, and an edit must never depend on one.
+// Tools returns the names of the Go tools with a useful partial answer. An
+// incomplete list of diagnostics would mislead its reader, and an edit must
+// never depend on one. For references, an agent that gets no answer searches
+// the text instead, which knows less than an answer by name.
 func Tools() []string {
 	names := make([]string, 0, len(questions))
 	for name := range questions {

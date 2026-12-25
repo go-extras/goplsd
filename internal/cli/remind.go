@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/reminder"
+	"github.com/go-extras/goplsd/internal/service"
 )
 
 const remindHelp = `Usage: goplsd remind
@@ -16,7 +18,14 @@ const remindHelp = `Usage: goplsd remind
 Name the goplsd call for a shell search in Go files. This is a hook of an agent:
 it reads a tool call as JSON from the standard input and adds a text to it. It
 never blocks a call. The plugin for Claude Code and Codex sets it up.
+
+It also asks a running service to load the project with these files, so that the
+first goplsd call does not wait for it.
 `
+
+// The command of the agent waits for the hook. A service that does not answer
+// at once is busy, and the next command asks again.
+const loadRequestTimeout = 500 * time.Millisecond
 
 // runRemind is a hook of an agent. It must not exit with exitUsage: Claude
 // Code would block the tool call.
@@ -34,6 +43,13 @@ func runRemind(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	if err := reminder.Run(ctx, stdin, stdout, reminder.Session{
 		Project: os.Getenv("CLAUDE_PROJECT_DIR"), Marks: filepath.Join(cache, "goplsd", "reminders"), Now: time.Now(),
 		Environment: os.LookupEnv,
+		Load: func(ctx context.Context, module string) {
+			ctx, cancel := context.WithTimeout(ctx, loadRequestTimeout)
+			defer cancel()
+			request := service.Request{Version: service.ProtocolVersion, Operation: "project.load", Selection: bridge.Selection{Root: module}}
+			//nolint:errcheck // Without a service, there is nothing to load, and an older one does not know the request.
+			_, _ = control(ctx, filepath.Join(cache, "goplsd", "run"), request)
+		},
 	}); err != nil {
 		return fail(stderr, err, exitFailure)
 	}

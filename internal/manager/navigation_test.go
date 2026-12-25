@@ -11,6 +11,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/keeper"
@@ -243,4 +244,117 @@ func TestNavigateSavedPreservesBackendFailureAndCancellation(t *testing.T) {
 	c.Assert(problem.Data().Code, qt.Equals, contract.CodeCancelled)
 	c.Assert(calls, qt.Equals, 2)
 	c.Assert(factory.snapshot().connects, qt.Equals, 0)
+}
+
+// A load that no client asked for costs no other context its place.
+func TestAcquireAheadLeavesOthersAlone(t *testing.T) {
+	c := qt.New(t)
+	factory := &fakeFactory{}
+	m := newTestManager(t, factory, func(o *Options) { o.MaxContexts = 2 })
+	a, b := fixture(t, "a"), fixture(t, "b")
+	for _, spec := range []Spec{a, b} {
+		lease, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Release(), qt.IsNil)
+	}
+	_, err := m.AcquireAhead(t.Context(), fixture(t, "d"), "ahead", 1)
+	code(t, err, contract.CodeOverloaded)
+	// The context that is there needs no room.
+	lease, err := m.AcquireAhead(t.Context(), a, "ahead", 1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	c.Assert(factory.snapshot().opens, qt.Equals, 2)
+	c.Assert(factory.snapshot().closes, qt.Equals, 0)
+	c.Assert(acquire(t, m, fixture(t, "e"), "client").Release(), qt.IsNil)
+	c.Assert(factory.snapshot().closes, qt.Equals, 1)
+}
+
+func TestLoadAheadLeavesAFailedContextToItsClients(t *testing.T) {
+	c := qt.New(t)
+	factory := &fakeFactory{register: true, onCall: func(_ context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		if s.loaded == "initial" {
+			s.crash()
+		}
+		return nativeResult(s.loaded), nil
+	}}
+	m := newTestManager(t, factory, nil)
+	spec := fixture(t, "failed")
+	lease := acquire(t, m, spec, "client")
+	_, _, err := search(t, lease)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(m.Status().Contexts[0].State, qt.Equals, "failed")
+
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("repaired"), 0o600), qt.IsNil)
+	_, err = m.AcquireAhead(t.Context(), spec, "ahead", 1)
+	code(t, err, contract.CodeBackendFailure)
+	c.Assert(factory.snapshot().opens, qt.Equals, 1)
+	c.Assert(m.Status().Contexts[0].Clients, qt.Equals, 1)
+	result, _, err := search(t, lease)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultText(t, result), qt.Equals, "repaired")
+}
+
+// A build can need time to end after its removal.
+func TestRemovedLoadAheadKeepsItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		started, finish := make(chan struct{}), make(chan struct{})
+		m := newTestManager(t, &fakeFactory{onOpen: func(ctx context.Context) error {
+			close(started)
+			<-finish
+			return ctx.Err()
+		}}, nil)
+		spec := fixture(t, "removed")
+		left := make(chan error, 1)
+		go func() {
+			_, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
+			left <- err
+		}()
+		<-started
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		code(t, m.Remove(ctx, spec.Key), contract.CodeTimeout)
+		_, err := m.AcquireAhead(t.Context(), fixture(t, "other"), "ahead", 1)
+		code(t, err, contract.CodeOverloaded)
+		close(finish)
+		c.Assert(<-left, qt.IsNotNil)
+	})
+}
+
+// A client can already wait for the load when its caller leaves, at a place that
+// the manager does not see.
+func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		started, finish := make(chan struct{}), make(chan struct{})
+		factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+			close(started)
+			select {
+			case <-finish:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+		m := newTestManager(t, factory, nil)
+		spec := fixture(t, "ahead")
+		ahead, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		left := make(chan error, 1)
+		go func() {
+			_, err := m.AcquireAhead(ahead, spec, "ahead", 1)
+			left <- err
+		}()
+		<-started
+		cancel()
+		c.Assert(<-left, qt.ErrorIs, context.Canceled)
+		synctest.Wait()
+		// Until the build ends, it counts for the limit.
+		other := fixture(t, "other")
+		_, err := m.AcquireAhead(t.Context(), other, "ahead", 1)
+		code(t, err, contract.CodeOverloaded)
+		close(finish)
+		c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
+		c.Assert(factory.snapshot().opens, qt.Equals, 1)
+	})
 }

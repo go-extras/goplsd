@@ -150,9 +150,9 @@ Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https
 run this after removing the old entry. Keep the separator before the
 executable. Use `/mcp` in a fresh session to check it. The connection is ready
 at once. While a large project loads for the first time, questions about names,
-packages and files get a partial answer from the source files. For other
-questions the answer can be that the project is still loading, and the agent
-then repeats the call.
+uses, packages and files get a partial answer from the source files. For other
+questions, such as the errors in a file, the answer can be that the project is
+still loading, and the agent then repeats the call.
 
 ```sh
 claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd mcp --auto-project --multi --resilient
@@ -203,6 +203,11 @@ gets at most one reminder about a search in 10 minutes. The commands are not sto
 sent anywhere. The cache directory of goplsd only gets an empty file for each
 reminder, named by a hash of the session. The next reminder of any session
 removes the files that are older than a day.
+
+If a command names or searches Go files, the hook also asks the running service
+to [load their project](runtime.md#load-a-project-before-the-first-question), so
+that the first question of the agent does not wait for it. It sends only the
+directory of the module, and does not start a service or register a project.
 
 ### Clients with mcpServers
 

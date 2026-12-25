@@ -32,26 +32,64 @@ type lookup struct {
 	dir     string // the absolute path of a place in which the command searches
 }
 
+// goPlaces returns the paths of the Go files that the commands of a shell line
+// name or search. They need not exist: a pattern such as store/*.go is in the
+// module of store, too.
+func goPlaces(commands []command) (places []string) {
+	for _, command := range commands {
+		name, arguments := program(&command)
+		if isSearch(name) {
+			if !command.input {
+				places = append(places, parseSearch(name, arguments).goPlaces(command.dir)...)
+			}
+			continue
+		}
+		for _, argument := range arguments {
+			if !argument.open && !strings.HasPrefix(argument.text, "-") && strings.HasSuffix(argument.text, ".go") {
+				places = append(places, resolve(command.dir, filepath.FromSlash(argument.text)))
+			}
+		}
+	}
+	return places
+}
+
+// goPlaces returns the paths of a search in Go files. A text can also be in
+// other files, so a search without a filter does not count.
+func (s search) goPlaces(dir string) (places []string) {
+	filtered := s.goType || slices.ContainsFunc(s.globs, isGoGlob)
+	if filtered && len(s.paths) == 0 {
+		return []string{dir}
+	}
+	for _, path := range s.paths {
+		if !path.open && !strings.HasPrefix(path.text, ":") && (filtered || strings.HasSuffix(path.text, ".go")) {
+			places = append(places, resolve(dir, filepath.FromSlash(path.text)))
+		}
+	}
+	return places
+}
+
+func isGoGlob(glob string) bool {
+	return !strings.HasPrefix(glob, "!") && strings.HasSuffix(glob, ".go")
+}
+
+func isSearch(program string) bool {
+	return slices.Contains([]string{"grep", "egrep", "fgrep", "rg", "git grep"}, program)
+}
+
 // find returns the look-ups of a shell line in the order of its commands.
-func find(ctx context.Context, line string, started shell) []lookup {
+func find(ctx context.Context, commands []command) []lookup {
 	var found []lookup
-	for _, command := range parseShell(line, started) {
+	for _, command := range commands {
 		if command.input {
 			continue // It filters the output of another command.
 		}
-		name := filepath.Base(command.words[0].text)
-		arguments := command.words[1:]
-		if name == "git" {
-			if name, arguments = gitGrep(&command); name == "" {
-				continue
-			}
-		}
+		name, arguments := program(&command)
 		var next lookup
 		ok := false
-		switch name {
-		case "grep", "egrep", "fgrep", "rg", "git grep":
+		switch {
+		case isSearch(name):
 			next, ok = grepLookup(name, arguments, command.dir)
-		case "sed":
+		case name == "sed":
 			next, ok = sedLookup(ctx, arguments, command.dir)
 		}
 		if ok && !slices.ContainsFunc(found, func(other lookup) bool { return other.equal(next) }) {
@@ -65,18 +103,23 @@ func (l lookup) equal(other lookup) bool {
 	return l.tool == other.tool && l.file == other.file && slices.Equal(l.symbols, other.symbols)
 }
 
-func gitGrep(c *command) (string, []word) {
-	arguments := c.words[1:]
+// program returns the name and the arguments of a command. For git, it moves the
+// command to the directory of -C.
+func program(c *command) (name string, arguments []word) {
+	name, arguments = filepath.Base(c.words[0].text), c.words[1:]
+	if name != "git" {
+		return name, arguments
+	}
 	for len(arguments) >= 2 && arguments[0].text == "-C" {
 		if c.dir = resolve(c.dir, arguments[1].text); arguments[1].open {
 			c.dir = ""
 		}
 		arguments = arguments[2:]
 	}
-	if len(arguments) == 0 || arguments[0].text != "grep" {
-		return "", nil
+	if len(arguments) != 0 && arguments[0].text == "grep" {
+		return "git grep", arguments[1:]
 	}
-	return "git grep", arguments[1:]
+	return name, arguments
 }
 
 // search is a call of grep or of a program with similar options.
@@ -162,7 +205,7 @@ func parseSearch(name string, arguments []word) search {
 			positional = append(positional, argument)
 		}
 	}
-	if len(s.patterns) == 0 && len(positional) != 0 {
+	if len(s.patterns) == 0 && !s.unknown && len(positional) != 0 {
 		s.patterns, positional = positional[:1], positional[1:]
 	}
 	s.paths = positional
@@ -178,7 +221,7 @@ func grepLookup(name string, arguments []word, dir string) (lookup, bool) {
 	for _, glob := range s.globs {
 		switch {
 		case strings.HasPrefix(glob, "!"):
-		case strings.HasSuffix(glob, ".go"):
+		case isGoGlob(glob):
 			goFiles = true
 		default:
 			others = true
@@ -322,13 +365,18 @@ const identifier = `[\pL_][\pL\pN_]*`
 
 var (
 	anyDeclarationForm = regexp.MustCompile(`^\^\x00?(?:(?:func|type|var|const)(?:\\?\|)?)+\x00?\s*[(\x00]?$`)
-	functionForm       = regexp.MustCompile(`^\^?\s*func\s*(?:\(([^()]*)\)\s*)?(` + identifier + `)\s*(?:[(\[].*)?$`)
+	functionForm       = regexp.MustCompile(`^\^?\s*func\s*(?:\(([^()]*)\)\s*)?(` + identifier + `)\s*([(\[].*)?$`)
+	endOfWord          = regexp.MustCompile(`\\[b>]$`)
 	partOfNameForm     = regexp.MustCompile(`^\^?\s*func\s*(?:\\?\()?(?:\.|\\w)[*+](` + identifier + `)(?:(?:\.|\\w)[*+])?$`)
 	methodForm         = regexp.MustCompile(`^\)\s*(` + identifier + `)\(.*$`)
 	declaredForm       = regexp.MustCompile(`^\^?\s*(?:type|var|const)\s+(` + identifier + `)(?:\s.*)?$`)
 	useForm            = regexp.MustCompile(`^\.?((?:` + identifier + `\.){0,2}` + identifier + `)[({:]?$`)
 	receiverForm       = regexp.MustCompile(`(` + identifier + `)(?:\[.*\])?$`)
 )
+
+// testPrefixes begin the names of the functions that go test runs. A search for
+// one of them wants all these functions.
+var testPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
 
 // meaning tells which symbol a part of a pattern searches.
 func (s search) meaning(part string) (string, meaning) {
@@ -342,6 +390,10 @@ func (s search) meaning(part string) (string, meaning) {
 	if match := functionForm.FindStringSubmatch(text); match != nil {
 		if receiver := receiverForm.FindStringSubmatch(strings.TrimSpace(match[1])); receiver != nil {
 			return receiver[1] + "." + match[2], declaration
+		}
+		// A search for "func Example(" wants the function with this name.
+		if slices.Contains(testPrefixes, match[2]) && match[3] == "" && !endOfWord.MatchString(part) {
+			return "", anyDeclaration
 		}
 		return match[2], declaration
 	}

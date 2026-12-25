@@ -23,6 +23,7 @@ type entry struct {
 	startupCancel    context.CancelFunc
 	startupWaiters   int
 	startupAbandoned bool
+	spare            bool // Only AcquireAhead has asked for it.
 	removed          bool // explicitly closed, even if a replacement now owns the key
 	hintsDone        chan struct{}
 	hintQueued       bool
@@ -179,25 +180,42 @@ func copySpec(spec Spec) (Spec, error) {
 // Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
 // complete supplied key; registry discovery alone never calls this method.
 func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, false)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.RequestTimeout})
 }
 
 // AcquireInitialization gives a connection's initial attachment the same
 // budget as the keeper build it is waiting for. Ordinary requests continue to
 // use Acquire and the shorter request budget.
 func (m *Manager) AcquireInitialization(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.InitializationTimeout, false)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.InitializationTimeout})
 }
 
 // AcquireForRequest shares keeper creation but cancels newly started work
 // when all of its waiters leave. Ordinary initialize retains its independent
 // budget so a first connection can retry without discarding useful work.
 func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, true)
+	return m.acquire(parent, spec, clientID, queuedBytes, demand{timeout: m.options.RequestTimeout, cancels: true})
 }
 
-func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, timeout time.Duration, requestStartup bool) (*Lease, error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
+// AcquireAhead loads a context before a client asks for it. It fails if that
+// needs the place of another context, even of an idle one, or if the context
+// has failed and still has clients. Like after
+// AcquireInitialization, the build goes on without the caller, because a client
+// can already wait for it. It also fails if limit builds go on for nobody else.
+func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string, limit int) (*Lease, error) {
+	return m.acquire(parent, spec, clientID, 0, demand{timeout: m.options.InitializationTimeout, spare: true, limit: limit})
+}
+
+// demand is what a caller of acquire may spend.
+type demand struct {
+	timeout time.Duration
+	cancels bool // A build that this caller starts ends with its last waiter.
+	spare   bool // No other context makes room.
+	limit   int  // of the unfinished spare builds
+}
+
+func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, demand demand) (*Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, demand.timeout)
 	defer cancel()
 	permit, err := m.admit(ctx, clientID, queuedBytes)
 	if err != nil {
@@ -230,9 +248,19 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
 		}
+		if e != nil && !demand.spare {
+			e.spare = false // The build is for this client now.
+		}
 		if e == nil {
+			if demand.spare && m.spareBuildsLocked() >= demand.limit {
+				m.mu.Unlock()
+				return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
+			}
 			if len(m.entries)+m.closing >= m.options.MaxContexts {
-				victim := m.victimLocked()
+				var victim *entry
+				if !demand.spare {
+					victim = m.victimLocked()
+				}
 				if victim == nil {
 					m.mu.Unlock()
 					return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
@@ -246,10 +274,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
 			m.nextInstance++
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
-			if requestStartup {
+			if demand.cancels {
 				startup, e.startupCancel = context.WithCancel(lifetime)
 			}
 			m.workers.Go(func() { m.initialize(startup, e) })
@@ -292,7 +320,11 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		}
 		if e.failure != nil && (e.session == nil || e.state == "failed") {
 			err, revision, retained := e.failure, e.inventory.Revision, e.session
+			used := len(e.leases) != 0
 			m.mu.Unlock()
+			if demand.spare && used {
+				return nil, err // Another try would end these leases.
+			}
 			if abandoned && retained != nil {
 				// The canceled build may still own a keeper whose Close timed out.
 				// A later caller joins its cleanup under its own request budget.
@@ -361,6 +393,29 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		m.mu.Unlock()
 		return lease, nil
 	}
+}
+
+// spareBuildsLocked counts the unfinished builds that no client has asked for.
+// A removed one can still need time to end.
+func (m *Manager) spareBuildsLocked() int {
+	count := 0
+	add := func(e *entry) {
+		if !e.spare {
+			return
+		}
+		select {
+		case <-e.ready:
+		default:
+			count++
+		}
+	}
+	for _, e := range m.entries {
+		add(e)
+	}
+	for e := range m.retiring {
+		add(e)
+	}
+	return count
 }
 
 func (m *Manager) finishStartupWait(e *entry) {

@@ -123,31 +123,29 @@ func (i imports) mean(name, file string, p place) bool {
 // can have several meanings.
 func (v *View) places(name string, content []byte, names map[string][]string) map[string][]place {
 	importPath, ok := v.importPath(filepath.Dir(name))
-	if !ok {
-		return nil
-	}
-	var mentioned []string
-	for wanted := range names {
-		if bytes.Contains(content, []byte(wanted[strings.LastIndexByte(wanted, '.')+1:])) {
-			mentioned = append(mentioned, wanted)
-		}
-	}
-	if len(mentioned) == 0 {
+	if !ok || !slices.ContainsFunc(slices.Collect(maps.Keys(names)), func(wanted string) bool { return bytes.Contains(content, []byte(lastName(wanted))) }) {
 		return nil
 	}
 	file := parse(name, content)
 	if file == nil {
 		return nil
 	}
+	return file.places(importPath, names)
+}
+
+// lastName returns Method for lib.T.Method.
+func lastName(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
+
+func (f *sourceFile) places(importPath string, names map[string][]string) map[string][]place {
 	found := make(map[string][]place)
-	for _, declared := range symbols(file.syntax) {
-		for _, wanted := range mentioned {
+	for _, declared := range symbols(f.syntax) {
+		for wanted := range names {
 			kind := fitNone
 			for _, meaning := range names[wanted] {
-				kind = min(kind, fitName(meaning, file.syntax.Name.Name, importPath, declared.name))
+				kind = min(kind, fitName(meaning, f.syntax.Name.Name, importPath, declared.name))
 			}
 			if kind != fitNone {
-				found[wanted] = append(found[wanted], place{declared, file, importPath, kind})
+				found[wanted] = append(found[wanted], place{declared, f, importPath, kind})
 			}
 		}
 	}
