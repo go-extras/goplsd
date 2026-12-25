@@ -273,6 +273,7 @@ The exact profile, fallback rules and error codes are in the
 | Install, update, roll back, remove | [docs/install.md](docs/install.md) |
 | Running the service, MCP launcher, profiles, freshness | [docs/runtime.md](docs/runtime.md) |
 | Live view of projects, sharing and limits | [docs/dashboard.md](docs/dashboard.md) |
+| What goplsd reads, stores and sends | [docs/privacy.md](docs/privacy.md) |
 | Editors and explicit attachment to unsaved state | [docs/editors.md](docs/editors.md) |
 | Releases, archive contents, verification | [docs/releases.md](docs/releases.md), [CHANGELOG.md](CHANGELOG.md) |
 | Design | [docs/architecture.md](docs/architecture.md), [docs/upstream-evidence.md](docs/upstream-evidence.md) |

@@ -8,6 +8,13 @@ must stand on its own and use absolute links.
 Versions before 1.0.0 follow the initial-development rule of semantic
 versioning: a minor version may change commands, flags, or protocol details.
 
+## Unreleased
+
+- The tools say that they only read, and have a title. A client can then use them
+  without a question for each call.
+- A page about
+  [data and privacy](https://github.com/go-extras/goplsd/blob/master/docs/privacy.md).
+
 ## v0.2.0 - 2026-12-25
 
 An agent now gets all Go tools from one shared service, in every worktree of
