@@ -335,8 +335,10 @@ func (c *connection) settle(ctx context.Context, partial bool) error {
 	if finished || err != nil {
 		return err
 	}
-	if source, ok := c.router.(SourceRouter); partial && !(ok && source.Loaded(target)) {
-		return nil
+	if partial {
+		if source, ok := c.router.(SourceRouter); !ok || !source.Loaded(target) {
+			return nil
+		}
 	}
 	if err := c.blockedAccess(ctx); err != nil {
 		return err

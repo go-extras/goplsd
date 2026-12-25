@@ -426,7 +426,7 @@ func shellQuery(asked []lookup, searched, dir string) string {
 	groups := []struct {
 		tool, flag string
 		arguments  []string
-	}{{symbolTool, "", nil}, {usesTool, " --refs", nil}, {searchTool, " --search", nil}}
+	}{{symbolTool, "", nil}, {usesTool, "--refs", nil}, {searchTool, "--search", nil}}
 	for _, l := range asked {
 		var arguments []string
 		switch {
@@ -454,16 +454,17 @@ func shellQuery(asked []lookup, searched, dir string) string {
 			}
 		}
 	}
-	line := "goplsd query"
+	words := []string{"goplsd query"}
 	if elsewhere {
-		line += " -C " + quote(filepath.ToSlash(dir))
+		words = append(words, "-C", quote(filepath.ToSlash(dir)))
 	}
 	for _, group := range groups {
-		if len(group.arguments) != 0 {
-			line += group.flag + " " + strings.Join(group.arguments, " ")
+		if group.flag != "" && len(group.arguments) != 0 {
+			words = append(words, group.flag)
 		}
+		words = append(words, group.arguments...)
 	}
-	return line
+	return strings.Join(words, " ")
 }
 
 // quote makes one word of the shell from a path or a name.

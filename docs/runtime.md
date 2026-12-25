@@ -714,7 +714,8 @@ call for five minutes is released.
 `go_workspace`, `go_search`, `go_symbol_source`, `go_package_api`,
 `go_file_context`, `go_symbol_references` and `go_call_hierarchy` do not wait
 that long. Five seconds after the start of the load they answer from the source
-files. Such an answer has two text parts. The first begins with
+files. If the project is loaded for another client already, only the new connection is
+slow, for example on a busy machine, and these tools wait like the others. A partial answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
 `_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
