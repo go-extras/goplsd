@@ -196,7 +196,7 @@ agents still search Go code as text, add this line to `CLAUDE.md` or `AGENTS.md`
 of the project, or to `~/.claude/CLAUDE.md` for all projects:
 
 ```markdown
-To find and read Go code, use `goplsd query`, or the MCP tool `go_query`, in place of `grep`, `rg`, `cat`, `head` and `sed -n`. `goplsd query --help` shows the forms. Search the text only for comments, strings and other files.
+To find and read Go declarations and their uses, use `goplsd query`, or the MCP tool `go_query`, in place of `grep`, `rg`, `cat`, `head` and `sed -n`. `goplsd query --help` shows the forms. For comments, strings, other patterns and the exact text of a whole file, search and read the text.
 ```
 
 #### A reminder during long sessions

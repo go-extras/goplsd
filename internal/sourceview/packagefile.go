@@ -45,12 +45,15 @@ func (v *View) fileOfPackage(ctx context.Context, arguments json.RawMessage) (An
 	var mu sync.Mutex
 	var files []declaring
 	importPath, _ := v.importPath(directory)
+	if _, vendored, ok := strings.Cut(importPath, "/vendor/"); ok {
+		importPath = vendored
+	}
 	err = found.each(ctx, func(file watch.GoFile, content []byte) {
 		parsed := parse(file.Path, content)
 		if parsed == nil {
 			return
 		}
-		next := declaring{sourceFile: parsed, selected: v.selected(file.Path, content), names: parsed.declares(importPath, params.Symbols)}
+		next := declaring{path: file.Path, pkg: parsed.syntax.Name.Name, selected: v.selected(file.Path, content), names: parsed.declares(importPath, params.Symbols)}
 		mu.Lock()
 		files = append(files, next)
 		mu.Unlock()
@@ -66,9 +69,11 @@ func (v *View) fileOfPackage(ctx context.Context, arguments json.RawMessage) (An
 	return Answer{Declared: declaredIn(files, importPath, params.Symbols)}, nil
 }
 
-// declaring is a file with those of the names that it declares.
+// declaring is a file with those of the names that it declares. It does not keep
+// the content, because a package can be large.
 type declaring struct {
-	*sourceFile
+	path     string
+	pkg      string
 	selected bool
 	names    map[string]bool
 }
@@ -90,20 +95,19 @@ func (f *sourceFile) declares(importPath string, names []string) map[string]bool
 func declaredIn(files []declaring, importPath string, names []string) []Declared {
 	packages := make(map[string]map[string]bool) // the names that each one declares
 	for _, file := range files {
-		pkg := file.syntax.Name.Name
-		if packages[pkg] == nil {
-			packages[pkg] = make(map[string]bool)
+		if packages[file.pkg] == nil {
+			packages[file.pkg] = make(map[string]bool)
 		}
 		for name := range file.names {
-			packages[pkg][name] = true
+			packages[file.pkg][name] = true
 		}
 	}
-	count := func(file declaring) int { return len(packages[file.syntax.Name.Name]) }
+	count := func(file declaring) int { return len(packages[file.pkg]) }
 	chosen := slices.MinFunc(files, func(a, b declaring) int {
 		return cmp.Or(cmp.Compare(count(b), count(a)), cmp.Compare(len(b.names), len(a.names)), cmp.Compare(testOrder(a.path), testOrder(b.path)),
 			cmp.Compare(buildOrder(a.selected), buildOrder(b.selected)), cmp.Compare(a.path, b.path))
 	})
-	own := chosen.syntax.Name.Name
+	own := chosen.pkg
 	declared := make([]Declared, len(names))
 	for i, name := range names {
 		declared[i] = Declared{File: chosen.path, Name: name}
@@ -118,7 +122,7 @@ func declaredIn(files []declaring, importPath string, names []string) []Declared
 				suffix = "_test"
 			}
 		}
-		declared[i].Name = importPath + suffix + "." + plainName(name)
+		declared[i].Name = importPath + suffix + "." + strings.TrimPrefix(plainName(name), own+".")
 	}
 	return declared
 }

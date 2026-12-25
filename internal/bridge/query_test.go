@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -166,6 +167,28 @@ func TestQueryAboutNamesInAPackage(t *testing.T) {
 			c.Check(answer(t, client, queryTool, map[string]any{"queries": []any{question}}), qt.Equals, test.want, qt.Commentf(test.name))
 		}
 		closeClient()
+	})
+}
+
+// The engine refuses a directory, so it must not get one while nobody knows the
+// project that can resolve it.
+func TestPackageOfAnUnknownProject(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		waiting := &connection{router: queryRouter{newCheckoutRouter()}, located: make(chan struct{})}
+		call := &mcp.CallToolParamsRaw{Name: usesTool, Arguments: json.RawMessage(`{"file":"lib/store","symbol":"Open"}`)}
+		_, result, err := waiting.withPackage(t.Context(), call)
+		c.Assert(result, qt.IsNil)
+		failure, ok := errors.AsType[*contract.Error](err)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+
+		close(waiting.located) // without a project
+		same, result, err := waiting.withPackage(t.Context(), call)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result, qt.IsNil)
+		c.Assert(same, qt.Equals, call)
 	})
 }
 

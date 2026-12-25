@@ -164,7 +164,7 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 	}
 	var named place
 	arguments := make(map[string]any)
-	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" {
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" && !c.isDirectory(named.File) {
 		return params, nil, nil // The engine explains wrong arguments.
 	}
 	var names []string
@@ -185,7 +185,12 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 	case err != nil:
 		return nil, nil, err
 	case found == nil:
-		return params, nil, nil // The caller explains that there is no project.
+		select {
+		case <-c.located:
+			return params, nil, nil // The caller explains that there is no project.
+		default:
+			return nil, nil, contract.NewError(contract.CodeNotReady, contract.Identity{}, errors.New("the project is not known yet"))
+		}
 	case found.Failed || len(found.Declared) != len(names):
 		return nil, problem(found.Text), nil
 	}
@@ -273,14 +278,32 @@ func (c *connection) withFiles(ctx context.Context, params *mcp.CallToolParamsRa
 
 // hasFile reports whether a relative path names a file of the project.
 func (c *connection) hasFile(name string) bool {
-	c.mu.Lock()
-	root := c.target.Root
-	c.mu.Unlock()
-	if root == "" {
+	path := c.inProject(name)
+	if path == "" {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
+	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// isDirectory reports whether a path names a directory. Its name can end with .go.
+func (c *connection) isDirectory(name string) bool {
+	path := absolutePath(name)
+	if path == "" {
+		path = c.inProject(name)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// inProject returns "" as long as the project is not known.
+func (c *connection) inProject(name string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.target.Root == "" {
+		return ""
+	}
+	return filepath.Join(c.target.Root, filepath.FromSlash(name))
 }
 
 // withNames replaces a position such as cli.go:133 by the declaration there.
