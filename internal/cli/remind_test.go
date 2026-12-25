@@ -39,14 +39,21 @@ func TestRemind(t *testing.T) {
 
 	code, stdout, stderr := remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
-	c.Assert(stdout, qt.Contains, `go_query {\"queries\":[{\"symbol\":\"NewLease\"}]}`)
+	c.Assert(stdout, qt.Contains, "`goplsd query NewLease`")
 	c.Assert(stderr, qt.Equals, "")
 	code, stdout, stderr = remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(stdout+stderr, qt.Equals, "")
 
+	// The search tool of Claude Code has no shell line. The session can have
+	// started elsewhere.
 	c.Setenv("CLAUDE_PROJECT_DIR", home)
-	code, stdout, _ = remind(c, strings.Replace(string(call), `"one"`, `"two"`, 1))
+	call, err = json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "session_id": "two", "cwd": project, "tool_name": "Grep",
+		"tool_input": map[string]string{"pattern": "func NewLease"},
+	})
+	c.Assert(err, qt.IsNil)
+	code, stdout, _ = remind(c, string(call))
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(stdout, qt.Contains, `{\"symbol\":\"NewLease\"}],\"dir\":`)
 }

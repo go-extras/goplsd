@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/version"
+)
+
+func TestQueryQuestions(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
+	c.Assert(os.MkdirAll(in("internal/store"), 0o700), qt.IsNil)
+	c.Assert(os.Mkdir(in("lease"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(in("internal/store/store.go"), nil, 0o600), qt.IsNil)
+	refs := []string{"references"}
+	for _, test := range []struct {
+		arguments string
+		want      []queryQuestion
+	}{
+		{"Lease.Release", []queryQuestion{{Symbol: "Lease.Release"}}},
+		{"Foo|T.Method lib.Foo", []queryQuestion{{Symbol: "Foo|T.Method"}, {Symbol: "lib.Foo"}}},
+		{"lease", []queryQuestion{{Symbol: "lease"}}}, // A name, although a directory has it, too.
+		{"./lease", []queryQuestion{{File: in("lease")}}},
+		{"internal/store", []queryQuestion{{File: in("internal/store")}}},
+		{".", []queryQuestion{{File: dir}}},
+		{"example.com/lib.Foo", []queryQuestion{{Symbol: "example.com/lib.Foo"}}},
+		{"internal/store/store.go", []queryQuestion{{File: in("internal/store/store.go")}}},
+		{"store.go", []queryQuestion{{File: "store.go"}}}, // The service knows where it is.
+		{"internal/store/store.go:Store.Open", []queryQuestion{{Symbol: "Store.Open", File: in("internal/store/store.go")}}},
+		{"store.go:Open|Close", []queryQuestion{{Symbol: "Open|Close", File: "store.go"}}},
+		{"internal/store/store.go:120", []queryQuestion{{Symbol: in("internal/store/store.go") + ":120"}}},
+		{"store.go:120-160", []queryQuestion{{Symbol: "store.go:120-160"}}},
+		{"Open --refs Close", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}}},
+		{"--callees --callers --source Open", []queryQuestion{{Symbol: "Open", Show: []string{"source", "callers", "callees"}}}},
+		{"internal/store/store.go --errors", []queryQuestion{{File: in("internal/store/store.go"), Show: []string{"diagnostics"}}}},
+		{"--search Lease open", []queryQuestion{{Search: "Lease"}, {Search: "open"}}},
+		{"--search --tests Lease", []queryQuestion{{Search: "Lease", Tests: true}}},
+		{"--package net/http", []queryQuestion{{Package: "net/http"}}},
+		{"-- -x", []queryQuestion{{Symbol: "-x"}}},
+	} {
+		t.Run(test.arguments, func(t *testing.T) {
+			c := qt.New(t)
+			opt, err := parseQuery(append([]string{"-C", dir}, strings.Fields(test.arguments)...))
+			c.Assert(err, qt.IsNil)
+			c.Assert(opt.dir, qt.Equals, dir)
+			var questions []queryQuestion
+			for _, argument := range opt.questions {
+				questions = append(questions, opt.question(argument))
+			}
+			c.Assert(questions, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+func TestQueryUsage(t *testing.T) {
+	c := qt.New(t)
+	for _, test := range []struct{ arguments, want string }{
+		{"", "query needs a name, a place or a file.*"},
+		{"--refs", "query needs a name, a place or a file.*"},
+		{"--unknown Open", "flag provided but not defined.*"},
+		{"--search --refs Open", "--search and --package cannot be combined.*"},
+		{"--search --package Open", "--search and --package cannot be combined.*"},
+		{"--package --source net/http", "--search and --package cannot be combined.*"},
+		{"--tests Open", "--tests requires --search.*"},
+	} {
+		_, err := parseQuery(strings.Fields(test.arguments))
+		c.Assert(err, qt.ErrorMatches, test.want, qt.Commentf(test.arguments))
+	}
+	_, err := parseQuery([]string{"Open", "--help"})
+	c.Assert(err, qt.ErrorIs, flag.ErrHelp)
+
+	var stdout, stderr strings.Builder
+	c.Assert(Run([]string{"query", "--help"}, &stdout, &stderr, version.Info{}), qt.Equals, exitOK)
+	c.Assert(stdout.String(), qt.Equals, queryHelp)
+	c.Assert(stderr.String(), qt.Equals, "")
+}
+
+func TestQueryWithoutService(t *testing.T) {
+	c := qt.New(t)
+	var stdout, stderr strings.Builder
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	missing := filepath.Join(parent, "run")
+	c.Assert(Run([]string{"query", "--runtime-dir", missing, "Open"}, &stdout, &stderr, version.Info{}), qt.Equals, exitFailure)
+	c.Assert(stdout.String(), qt.Equals, "")
+	c.Assert(stderr.String(), qt.Matches, "goplsd: goplsd is not running; goplsd daemon start .*\n")
+
+	c.Assert(withoutService(noService(&os.SyscallError{Syscall: "connect", Err: syscall.EPERM})), qt.ErrorMatches, "this shell must not connect to goplsd, .*; use go_query, .*")
+	other := errors.New("other")
+	c.Assert(withoutService(other), qt.Equals, other)
+}

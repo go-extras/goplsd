@@ -186,9 +186,11 @@ the model little about the tools from the start. The
 [plugin](#plugin-for-claude-code-and-codex) therefore looks at each shell command
 before it runs. If it recognizes
 the search for a Go declaration or for the uses of a name, the agent also gets
-one line with the goplsd call for it, such as
-`go_query {"queries":[{"symbol":"Lease.Release"}]}`. If a command looks for
-several things, the line has one call for all of them. The reminder knows the
+one line with the [shell command](#ask-in-a-shell-line) for it, such as
+`goplsd query Lease.Release`. If a command looks for several things, the line
+covers all of them. For the search tool of Claude Code and for Codex, whose
+sandbox keeps commands away from goplsd, it names a call such as
+`go_query {"queries":[{"symbol":"Lease.Release"}]}`. The reminder knows the
 usual forms of `grep`, `rg`, `git grep` and `sed -n`, also with variables that the
 command itself sets. Other searches, such as one for a text or for all functions
 of a directory, get no reminder.
@@ -418,6 +420,7 @@ If your client does not show this text, or an agent still searches Go code with
 For Go code, use the goplsd tools instead of grep, sed and cat. One call of
 go_query reads functions by name or line, lists files and packages, and finds
 all uses and callers. Put all that you want to know next into one call.
+In a shell line, goplsd query NAME|FILE|FILE:LINE [--refs] does the same.
 go_diagnostics shows the errors after an edit, and go_call_hierarchy the way
 from main to a function.
 ```
@@ -458,6 +461,43 @@ all are complete if the load ends in time. Otherwise, the call returns what the
 source files tell, and the other parts say that the project is still loading.
 
 Only a `--resilient` connection has this tool.
+
+## Ask in a shell line
+
+An agent often does several things in one shell line: it changes the directory,
+runs a test, searches some names and cuts the output. A tool call cannot be a part
+of that, but `goplsd query` can. It asks the same service and prints the answer
+of [`go_query`](#ask-several-questions-in-one-call) as text:
+
+```sh
+cd ../fix-lease && goplsd query Lease.Release store.go:Open internal/cli/cli.go:133
+goplsd query --refs Lease.Release | head -40
+```
+
+| Question | Answer |
+| --- | --- |
+| `Lease.Release`, `lib.Foo` | The source of the declaration. |
+| `store.go:Open` | The same for the name as this file means it. |
+| `store.go:120`, `store.go:120-160` | The declaration at a line, or those in a range. |
+| `store.go`, `./store` | What a file or the package in a directory declares. |
+
+`--refs`, `--callers`, `--callees`, `--source` and `--errors` select other answers
+for all questions of the command. `--search` finds parts of names, and `--package`
+shows the API of a package. `goplsd query --help` lists all flags.
+
+The project is the one of the current directory, or of `-C DIR`. A new worktree or
+clone needs no preparation: the command registers its project like an MCP client
+that starts there. While the project loads, the answer can be
+[partial](runtime.md#keep-the-connection-open-during-a-load-failure) and says so.
+The load goes on after the command ends. The exit status is 0 if at least one
+question has an answer. Otherwise, the reason is on the standard error output.
+
+The command needs a running service and does not start one. It changes no files of
+the project. To let Claude Code run it without a question, allow
+`Bash(goplsd query *)`. A shell in a sandbox may not be able to connect to the
+service. The command then says so, and the agent can use `go_query`. In Claude
+Code, you can also add `goplsd query *` to
+[`sandbox.excludedCommands`](https://code.claude.com/docs/en/sandboxing).
 
 ## Read code by name
 
@@ -712,7 +752,9 @@ the root of the Go project. `go_package_api` needs import paths. On a
 `--resilient` connection it also accepts the directory of a package.
 
 `go_symbol_source`, `go_symbol_references` and `go_call_hierarchy` need only the
-name of a symbol, such as `Type.Method`. If several symbols have the name, the answer lists them.
+name of a symbol, such as `Type.Method`. If several symbols have the name,
+`go_symbol_source` shows up to three of them, and `go_symbol_references` has the
+references of each for up to eight. Otherwise, the answer lists the symbols.
 Then put the package name or path before it, as in `store.Type.Method` or
 `example.com/app/store.Type.Method`. `go_symbol_source` and
 `go_symbol_references` also find symbols of a dependency or the standard

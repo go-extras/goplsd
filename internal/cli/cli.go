@@ -52,6 +52,7 @@ Commands:
   status      Inspect registry, contexts, limits and metrics
   dashboard   Show the same data as a live read-only web page
   doctor      Resolve and diagnose a workspace without activating it
+  query       Answer questions about Go code in a shell line
   remind      Name the goplsd call for a shell search in Go files (agent hook)
   support     Export a redacted JSON support bundle
   help        Show this help
@@ -113,6 +114,9 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	}
 	if command == "remind" {
 		return runRemind(ctx, args[1:], stdin, stdout, stderr)
+	}
+	if command == "query" {
+		return runQuery(ctx, args[1:], stdout, stderr, build)
 	}
 	operation := command
 	remaining := args[1:]

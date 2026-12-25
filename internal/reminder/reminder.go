@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/mod/modfile"
 
@@ -51,6 +52,7 @@ type call struct {
 	Event   string `json:"hook_event_name"`
 	Session string `json:"session_id"`
 	Agent   string `json:"agent_id"`
+	Turn    string `json:"turn_id"` // Only Codex has it.
 	Dir     string `json:"cwd"`
 	Tool    string `json:"tool_name"`
 	Input   struct {
@@ -116,7 +118,7 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 		return write(stdout, text) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
-	err = writeIfDue(stdout, remind(lookups, s.Project), c, s)
+	err = writeIfDue(stdout, c.remind(lookups, s.Project), c, s)
 	if s.Load != nil {
 		for _, module := range modules {
 			s.Load(ctx, module)
@@ -234,13 +236,25 @@ func (c call) search(ctx context.Context, environment func(string) (string, bool
 	return lookups, modules
 }
 
-func remind(lookups []lookup, started string) string {
-	call := query(lookups, started)
-	if call == "" {
+// remind names a shell command to a shell. An agent often asks several things in
+// one line and filters the output, which a tool call cannot do. The sandbox of
+// Codex keeps its shell away from the socket of goplsd.
+func (c call) remind(lookups []lookup, started string) string {
+	asked, searched := questions(lookups)
+	if len(asked) == 0 {
 		return ""
 	}
-	if !slices.ContainsFunc(lookups, func(l lookup) bool { return l.tool != searchTool }) {
-		// The pattern can also match a parameter or a result.
+	// The pattern can also match a parameter or a result.
+	partial := !slices.ContainsFunc(asked, func(l lookup) bool { return l.tool != searchTool })
+	if c.Tool == "Bash" && c.Turn == "" {
+		command := "`" + shellQuery(asked, searched, c.Dir) + "`"
+		if partial {
+			return "This shell command finds declarations by a part of their name: " + command + "."
+		}
+		return "This shell command answers it without a text search: " + command + ". It knows types, scopes and build tags."
+	}
+	call := toolQuery(asked, searched, started)
+	if partial {
 		return "goplsd finds declarations by a part of their name: go_query " + call + "."
 	}
 	return "goplsd can answer this without a text search: go_query " + call + ". It knows types, scopes and build tags."
@@ -270,15 +284,10 @@ type question struct {
 	Show   []string `json:"show,omitempty"`
 }
 
-// query returns the input of the one goplsd call that answers all look-ups, or
-// "" if there is none. A file selects its project itself. All others have to
+// questions returns the look-ups that one call can answer, and the module of
+// those without a file. A file selects its project itself. All others have to
 // be about the same one.
-func query(lookups []lookup, started string) string {
-	var input struct {
-		Queries []question `json:"queries"`
-		Dir     string     `json:"dir,omitempty"`
-	}
-	searched := "" // the module of the look-ups without a file
+func questions(lookups []lookup) (asked []lookup, searched string) {
 	for _, l := range lookups {
 		at := l.dir
 		file := cmp.Or(l.file, l.place)
@@ -286,7 +295,7 @@ func query(lookups []lookup, started string) string {
 			at = filepath.Dir(file)
 		}
 		module := moduleOf(at)
-		if module == "" || len(input.Queries) == maxQuestions {
+		if module == "" || len(asked) == maxQuestions {
 			continue
 		}
 		if file == "" {
@@ -295,6 +304,18 @@ func query(lookups []lookup, started string) string {
 			}
 			searched = module
 		}
+		asked = append(asked, l)
+	}
+	return asked, searched
+}
+
+// toolQuery returns the input of go_query.
+func toolQuery(asked []lookup, searched, started string) string {
+	var input struct {
+		Queries []question `json:"queries"`
+		Dir     string     `json:"dir,omitempty"`
+	}
+	for _, l := range asked {
 		next := question{File: l.file}
 		switch names := strings.Join(l.symbols, "|"); l.tool {
 		case usesTool:
@@ -306,9 +327,6 @@ func query(lookups []lookup, started string) string {
 		}
 		input.Queries = append(input.Queries, next)
 	}
-	if len(input.Queries) == 0 {
-		return ""
-	}
 	if searched != moduleOf(started) {
 		input.Dir = searched
 	}
@@ -317,6 +335,83 @@ func query(lookups []lookup, started string) string {
 		return ""
 	}
 	return string(data)
+}
+
+// shellQuery returns a shell line with goplsd query. The questions of one
+// command have the same flags. Paths are relative to the shell, or to the module
+// if that is another one.
+func shellQuery(asked []lookup, searched, dir string) string {
+	module := searched
+	if module == "" {
+		module = moduleOf(cmp.Or(asked[0].file, asked[0].place))
+	}
+	elsewhere := module != moduleOf(dir)
+	if elsewhere {
+		dir = module
+	}
+	near := func(file string) string {
+		if relative, err := filepath.Rel(dir, file); err == nil && moduleOf(file) == module {
+			file = relative
+		}
+		return filepath.ToSlash(file)
+	}
+	commands := []struct {
+		tool, flag string
+		arguments  []string
+	}{{symbolTool, "", nil}, {usesTool, " --refs", nil}, {searchTool, " --search", nil}}
+	for _, l := range asked {
+		var arguments []string
+		switch {
+		case l.place != "":
+			lines := strings.TrimPrefix(l.symbols[0], l.place)
+			arguments = []string{near(l.place) + lines}
+		case l.file != "" && len(l.symbols) == 0:
+			arguments = []string{near(l.file)}
+		default:
+			for _, symbol := range l.symbols {
+				if l.file != "" {
+					symbol = near(l.file) + ":" + symbol
+				}
+				arguments = append(arguments, symbol)
+			}
+		}
+		for i := range commands {
+			if commands[i].tool != l.tool {
+				continue
+			}
+			for _, argument := range arguments {
+				if argument = quote(argument); !slices.Contains(commands[i].arguments, argument) {
+					commands[i].arguments = append(commands[i].arguments, argument)
+				}
+			}
+		}
+	}
+	var line []string
+	for _, command := range commands {
+		if len(command.arguments) != 0 {
+			line = append(line, "goplsd query"+command.flag+" "+strings.Join(command.arguments, " "))
+		}
+	}
+	text := strings.Join(line, "; ")
+	if !elsewhere {
+		return text
+	}
+	place := quote(filepath.ToSlash(dir))
+	if len(line) == 1 {
+		return "goplsd query -C " + place + strings.TrimPrefix(text, "goplsd query")
+	}
+	return "cd " + place + " && { " + text + "; }"
+}
+
+// quote makes one word of the shell from a path or a name.
+func quote(text string) string {
+	special := func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_-./:,+@%~", r)
+	}
+	if !strings.HasPrefix(text, "~") && !strings.ContainsFunc(text, special) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // moduleOf returns the closest directory with a go.mod, or "". The path can

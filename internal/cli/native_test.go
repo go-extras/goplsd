@@ -169,7 +169,50 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		t.Run("worktrees", func(t *testing.T) {
 			exerciseAutomaticLSP(t, ctx, runtimeDir)
 		})
+		t.Run("query", func(t *testing.T) {
+			exerciseQuery(t, ctx, runtimeDir, root)
+		})
 	}
+}
+
+// exerciseQuery asks as an agent does in its shell.
+func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
+	c := qt.New(t)
+	query := func(args ...string) (code int, stdout, stderr string) {
+		var out, problems strings.Builder
+		code = runNativeCLI(ctx, append([]string{"query", "--runtime-dir", runtimeDir}, args...), strings.NewReader(""), &out, &problems, version.Info{})
+		return code, out.String(), problems.String()
+	}
+	code, stdout, stderr := query("-C", root, "CLISentinel", "api.go:2")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(strings.Count(stdout, "func CLISentinel() {}"), qt.Equals, 2, qt.Commentf(stdout))
+	c.Assert(stdout, qt.Not(qt.Contains), "PARTIAL")
+	c.Assert(stderr, qt.Equals, "")
+	code, stdout, stderr = query("CLISentinel", "--refs", "-C", root)
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(stdout, qt.Contains, "api.go")
+	code, stdout, stderr = query("-C", root, "NoSentinel")
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Contains, "NoSentinel")
+	c.Assert(stderr, qt.Contains, "-C sets dir")
+	code, stdout, stderr = query("-C", root)
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Contains, "goplsd query --help")
+
+	// Nobody has registered this module. A failed question leaves the partial
+	// answer of another one.
+	fresh, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(fresh, "store"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(fresh, "go.mod"), []byte("module example.com/fresh\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(fresh, "store", "store.go"), []byte("package store\n\n// Open opens it.\nfunc Open() {}\n"), 0o600), qt.IsNil)
+	code, stdout, stderr = query("-C", fresh, "store.go:Open", "./store", "Nothing")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(stdout, qt.Contains, "// Open opens it.")
+	c.Assert(stdout, qt.Contains, "Nothing")
+	c.Assert(stderr, qt.Equals, "")
 }
 
 func cliRuntimeDir(t *testing.T) string {
