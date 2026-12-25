@@ -595,10 +595,11 @@ five seconds is enough, except for the mounts above. `indexedInventoryScans`
 counts the comparisons and complete scans of a context with an index, and
 `diskScans` those of an editor session. A
 context whose requests use the observation of another context reports the
-reason of that observation. The field is absent while a journal is in use,
-and always on macOS and Windows. It is also absent when the journal is missing
-for a passing reason, such as a file that another program has open for
-writing. Raise `fs.inotify.max_user_watches`,
+reason of that observation. The field is absent while a journal with file
+events is in use, and always on macOS and Windows. A journal that has only the
+watches of the directories keeps `no-file-events`. The field is also absent when
+the journal is missing for a passing reason, such as a file that another program
+has open for writing. Raise `fs.inotify.max_user_watches`,
 `fs.inotify.max_user_instances` or `fs.fanotify.max_user_marks` for
 `watch-limit`. A container that reports `no-file-events` has to be allowed to
 call `fanotify_init`.

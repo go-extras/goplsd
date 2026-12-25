@@ -90,10 +90,12 @@ type journalSetup struct {
 	// declined is the reason why the system did not support a complete
 	// journal at the last attempt.
 	declined string
-	// directories permits a journal without file marks. marksAfter is the
-	// time of the next attempt to mark files.
-	directories bool
-	marksAfter  time.Time
+	// directories permits a journal without file marks. After the system
+	// refused marks for the reason in refusedMarks, marksAfter is the time of
+	// the next attempt.
+	directories  bool
+	refusedMarks string
+	marksAfter   time.Time
 }
 
 func (setup *journalSetup) allowDirectories() { setup.directories = true }
@@ -113,7 +115,7 @@ func (setup *journalSetup) backOffMarks(reason string) {
 		setup.backOff(reason)
 		return
 	}
-	setup.declined, setup.marksAfter = FullScansNoFileEvents, time.Now().Add(time.Minute)
+	setup.declined, setup.refusedMarks, setup.marksAfter = reason, reason, time.Now().Add(time.Minute)
 }
 
 // directoriesSuffice reports whether the watches of the directories see the
@@ -143,7 +145,7 @@ func (j *platformSnapshotJournal) refuseFilesystem() {
 // the watch limit of the user.
 func (setup *journalSetup) markFiles(options Options, idle func()) *fanotifyFileJournal {
 	if time.Now().Before(setup.marksAfter) {
-		setup.declined = FullScansNoFileEvents
+		setup.declined = setup.refusedMarks
 		return nil
 	}
 	files := setup.files(options.MaxFiles, idle)
@@ -221,9 +223,12 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	journal := &platformSnapshotJournal{setup: setup, walked: time.Now(), fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool)}
 	journal.files = setup.markFiles(options, journal.settleIdleOpens)
-	if journal.files == nil && !setup.directoriesSuffice(options, journal) {
-		_ = journal.close() //nolint:errcheck // The new inotify descriptor holds no watches yet.
-		return nil
+	if journal.files == nil {
+		if !setup.directoriesSuffice(options, journal) {
+			_ = journal.close() //nolint:errcheck // The new inotify descriptor holds no watches yet.
+			return nil
+		}
+		setup.declined = FullScansNoFileEvents
 	}
 	for _, binding := range options.bindings {
 		path := filepath.Clean(binding.physical)

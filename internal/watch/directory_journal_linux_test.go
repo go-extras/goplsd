@@ -166,14 +166,36 @@ func TestWalksFindWhatDirectoryWatchesMiss(t *testing.T) {
 			expected, err := Scan(t.Context(), o.options)
 			c.Assert(err, qt.IsNil)
 			c.Assert(expected.Revision, qt.Not(qt.Equals), before.Revision)
-			installed := o.installed
 			for range 3 {
 				c.Assert(o.check().Revision, qt.Equals, expected.Revision)
 			}
 			c.Assert(o.walks, qt.Equals, 2)
-			c.Assert(o.installed, qt.Equals, installed)
 		})
 	}
+}
+
+// A write that the directories miss can bring a new directory into the scope.
+func TestWalksWatchNewDirectories(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := directoryFixture(t)
+	data := filepath.Join(root, ".hidden", "data.txt")
+	c.Assert(os.Mkdir(filepath.Dir(data), 0o700), qt.IsNil)
+	write(t, data, "one")
+	o := observeDirectories(t, testOptions(root))
+	before := o.check()
+	write(t, data, "two")
+	c.Assert(o.check().Revision, qt.Equals, before.Revision)
+	embed := "package same\n\nimport \"embed\"\n\n//go:embed all:.hidden\nvar data embed.FS\n"
+	c.Assert(writeThroughLink(t, filepath.Join(root, "a.go"), embed), qt.IsNil)
+	o.expire()
+	embedded := o.check()
+	c.Assert(embedded.Revision, qt.Not(qt.Equals), before.Revision)
+	write(t, data, "three")
+	expected, err := Scan(t.Context(), o.options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(expected.Revision, qt.Not(qt.Equals), embedded.Revision)
+	c.Assert(o.check().Revision, qt.Equals, expected.Revision)
 }
 
 func writeThroughLink(t *testing.T, path, content string) error {
@@ -230,6 +252,27 @@ func TestDirectoryWatchesReplaceRefusedMarks(t *testing.T) {
 			c.Assert(fullScans(o.snapshotObservationState), qt.Equals, "")
 		})
 	}
+}
+
+// An exhausted quota is the reason only where the directories do not suffice.
+func TestRefusedMarksKeepTheirReason(t *testing.T) {
+	c := qt.New(t)
+	root := directoryFixture(t)
+	if !journalSupported(t, root) {
+		t.Skip("the system cannot mark files")
+	}
+	options := testOptions(root)
+	options.ShallowRoots = []string{t.TempDir()}
+	o := observeDirectories(t, options)
+	o.setup.files = nil
+	marks := 0
+	o.setup.mark = func(int, uint, uint64, int, string) error { marks++; return unix.ENOSPC }
+	for range 3 {
+		o.check()
+		c.Assert(o.journal, qt.IsNil)
+		c.Assert(fullScans(o.snapshotObservationState), qt.Equals, FullScansWatchLimit)
+	}
+	c.Assert(marks, qt.Equals, 1)
 }
 
 func TestScopesThatNeedFileMarks(t *testing.T) {

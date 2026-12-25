@@ -371,9 +371,9 @@ func foreignWindowsHelper(t *testing.T, role string) {
 const foreignWindowsDials = 3
 
 // foreignWindowsRefusals reports whether the owner sent nothing over all the
-// connections and closed them, as far as Windows tells.
+// connections and closed them. Windows can lose one of the closes.
 func foreignWindowsRefusals(listener net.Listener) error {
-	closed := false
+	closed := 0
 	for range foreignWindowsDials {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -391,10 +391,10 @@ func foreignWindowsRefusals(listener net.Listener) error {
 			return errors.New("owner sent application data to foreign server")
 		}
 		if timeout, ok := readErr.(net.Error); !ok || !timeout.Timeout() {
-			closed = true
+			closed++
 		}
 	}
-	if !closed {
+	if closed < foreignWindowsDials-1 {
 		return errors.New("owner did not promptly close the foreign server connections")
 	}
 	return nil

@@ -142,7 +142,9 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 	if s.journal != nil {
 		updated, current, err := s.journal.platform.observe(ctx, s.options, s.previous)
 		if err == nil && current && s.journal.platform.walkDue() {
-			return s.walkAgain(ctx, reuse)
+			if current, err = s.walkAgain(ctx, reuse); err != nil {
+				return Snapshot{}, err
+			}
 		}
 		if err == nil && current {
 			if updated.Entries != nil {
@@ -182,24 +184,23 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 }
 
 // walkAgain compares the complete scope although its directories reported no
-// change. The watches stay, even if they missed a write. An event during the
-// walk is still queued, and the next check sees it.
-func (s *snapshotObservationState) walkAgain(ctx context.Context, reuse snapshotReuse) (Snapshot, error) {
+// change. It returns false if they missed one. The scope can then have
+// directories without a watch, for example after a new embed directive, so the
+// caller needs a new journal. An event during the walk is still queued, and the
+// next check sees it.
+func (s *snapshotObservationState) walkAgain(ctx context.Context, reuse snapshotReuse) (bool, error) {
 	started := time.Now()
 	snapshot, err := scan(ctx, s.options, s.previous, nil, reuse)
-	if err != nil {
+	if err != nil || snapshot.Revision != s.previous.Revision {
 		s.options.checkoutCursors.clear()
-		return Snapshot{}, err
-	}
-	if snapshot.Revision != s.previous.Revision {
-		s.options.checkoutCursors.clear()
+		return false, err
 	}
 	s.journal.platform.walkedSince(started)
 	s.previous = snapshot
 	if s.onScan != nil {
 		s.onScan(snapshot)
 	}
-	return snapshot, nil
+	return true, nil
 }
 
 func (s *snapshotObservationState) close() {

@@ -34,10 +34,10 @@ const (
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
 	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
-	maxQueryRoot    = 4 << 10         // the longest path on Linux
-	maxQueryTitle   = 300             // with the names or the path of a question
-	maxQueryCall    = 160             // in the note about a part that is cut
-	queryCutNote    = 300             // with the call
+	maxQueryRoot    = maxQueryText / 2
+	maxQueryTitle   = 300 // with the names or the path of a question
+	maxQueryCall    = 160 // in the note about a part that is cut
+	queryCutNote    = 300 // with the call
 	allLines        = ":1-999999999"
 	queryExample    = `{"queries":[{"symbol":"Lease.Release","show":["source","references"]},{"symbol":"internal/cli/cli.go:133"},{"file":"internal/bridge"},{"search":"Open|Close"}]}`
 	queryArguments  = "Each query has one of symbol, file, package and search, as in " + queryExample
