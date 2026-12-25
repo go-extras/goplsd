@@ -46,6 +46,9 @@ func TestEnrollModule(t *testing.T) {
 		"sdk/src/go.mod":          "module std" + version,
 		"sdk/src/cmd/go.mod":      "module cmd" + version,
 		"sdk/src/cmd/x/y/go.mod":  "module cmd/x/y" + version,
+		"sdk/misc/go.mod":         "module misc" + version,
+		"beside/app/go.mod":       "module example.com/app" + version,
+		"beside/src/go.mod":       "module std" + version,
 		"registered/go.mod":       "module example.com/registered" + version,
 		"registered/sub/x/go.mod": "module example.com/x" + version,
 	})
@@ -70,6 +73,8 @@ func TestEnrollModule(t *testing.T) {
 		{"sdk/src", ""},
 		{"sdk/src/cmd", ""},
 		{"sdk/src/cmd/x/y", ""},
+		{"sdk/misc", ""},
+		{"beside/app", "beside/app"},
 	} {
 		note := qt.Commentf(test.path)
 		added, err := s.Enroll(ctx, in(test.path))
@@ -90,9 +95,9 @@ func TestEnrollModule(t *testing.T) {
 	for _, p := range projects {
 		roots[p.ResolvedRoot] = true
 	}
-	c.Assert(projects, qt.HasLen, 4)
+	c.Assert(projects, qt.HasLen, 5)
 	// One registration covers all modules of a checkout.
-	c.Assert(roots, qt.DeepEquals, map[string]bool{in("registered"): true, in("clone"): true, in("mono"): true, in("bare"): true})
+	c.Assert(roots, qt.DeepEquals, map[string]bool{in("registered"): true, in("clone"): true, in("mono"): true, in("bare"): true, in("beside/app"): true})
 }
 
 // A forgotten go.mod must not make goplsd watch all temporary files, and the

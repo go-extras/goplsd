@@ -27,6 +27,12 @@ const snapshotDirectoryMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_CRE
 	unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_UNMOUNT | unix.IN_DONT_FOLLOW |
 	unix.IN_EXCL_UNLINK | unix.IN_ONLYDIR
 
+// A journal without file marks trusts the watches of the directories for this
+// time. They do not report a write through a hard link in another directory,
+// nor one through a memory mapping before the mapping ends. The next check
+// after that time compares the metadata of the complete scope.
+const directoryWalkInterval = 5 * time.Second
+
 type platformSnapshotJournal struct {
 	setup   *journalSetup
 	mu      sync.Mutex
@@ -36,10 +42,13 @@ type platformSnapshotJournal struct {
 	// mountRoots resolves to, as read after mountFD was opened.
 	mounts     []string
 	mountRoots []string
-	files      *fanotifyFileJournal
-	maximum    int
-	roots      map[string]rootBinding
-	watched    map[string]int32
+	// files is nil if the journal has only the watches of the directories.
+	// walked is then the start of the last walk through the complete scope.
+	files   *fanotifyFileJournal
+	walked  time.Time
+	maximum int
+	roots   map[string]rootBinding
+	watched map[string]int32
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
 	// watches while no other use needs every entry. A watch that any use
@@ -78,10 +87,18 @@ type journalSetup struct {
 	install    func(int, string, uint32) (int, error)
 	files      func(int, func()) *fanotifyFileJournal
 	mark       func(int, uint, uint64, int, string) error
-	// declined is the reason why the system did not support a journal at
-	// the last attempt.
+	// declined is the reason why the system did not support a complete
+	// journal at the last attempt.
 	declined string
+	// directories permits a journal without file marks. After the system
+	// refused marks for the reason in refusedMarks, marksAfter is the time of
+	// the next attempt.
+	directories  bool
+	refusedMarks string
+	marksAfter   time.Time
 }
+
+func (setup *journalSetup) allowDirectories() { setup.directories = true }
 
 func (setup *journalSetup) fullScans() string { return setup.declined }
 
@@ -89,6 +106,24 @@ func (setup *journalSetup) fullScans() string { return setup.declined }
 // discard thousands of watches or marks again.
 func (setup *journalSetup) backOff(reason string) {
 	setup.declined, setup.retryAfter = reason, time.Now().Add(time.Minute)
+}
+
+// backOffMarks declines file marks for a minute. If the watches of the
+// directories are enough, the next check can still have a journal.
+func (setup *journalSetup) backOffMarks(reason string) {
+	if !setup.directories {
+		setup.backOff(reason)
+		return
+	}
+	setup.declined, setup.refusedMarks, setup.marksAfter = reason, reason, time.Now().Add(time.Minute)
+}
+
+// directoriesSuffice reports whether the watches of the directories see the
+// ordinary changes of a scope. A file that is a mount of its own belongs to a
+// directory elsewhere, and shallow roots are inputs outside the checkout.
+func (setup *journalSetup) directoriesSuffice(options Options, journal *platformSnapshotJournal) bool {
+	return setup.directories && len(options.ShallowRoots) == 0 && len(options.GoCandidates) == 0 &&
+		!mountsFile(journal.mounts, journal.mountRoots)
 }
 
 // refuseFilesystem backs off when the scope contains a filesystem whose changes
@@ -109,6 +144,10 @@ func (j *platformSnapshotJournal) refuseFilesystem() {
 // two journals keep invalidating each other, and a few large checkouts use up
 // the watch limit of the user.
 func (setup *journalSetup) markFiles(options Options, idle func()) *fanotifyFileJournal {
+	if time.Now().Before(setup.marksAfter) {
+		setup.declined = setup.refusedMarks
+		return nil
+	}
 	files := setup.files(options.MaxFiles, idle)
 	if files == nil {
 		setup.declined = FullScansNoFileEvents
@@ -181,12 +220,15 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 		owned = false
 		return nil
 	}
-	journal := &platformSnapshotJournal{setup: setup, fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
+	journal := &platformSnapshotJournal{setup: setup, walked: time.Now(), fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool)}
 	journal.files = setup.markFiles(options, journal.settleIdleOpens)
 	if journal.files == nil {
-		_ = journal.close() //nolint:errcheck // The new inotify descriptor holds no watches yet.
-		return nil
+		if !setup.directoriesSuffice(options, journal) {
+			_ = journal.close() //nolint:errcheck // The new inotify descriptor holds no watches yet.
+			return nil
+		}
+		setup.declined = FullScansNoFileEvents
 	}
 	for _, binding := range options.bindings {
 		path := filepath.Clean(binding.physical)
@@ -360,7 +402,7 @@ func transientDownload(directory downloadDirectory, mask uint32, name string) bo
 // a writable mapping. SIGWINCH is harmless if a conflicting open races the
 // short lease window; the default SIGIO action could terminate the daemon.
 func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root, name, path string, observed, expected fs.FileInfo, fingerprint Fingerprint) error {
-	if j.dirty {
+	if j.dirty || j.files == nil {
 		return nil
 	}
 	file, err := parent.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
@@ -406,9 +448,9 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 	if !j.dirty && !j.closed && !j.files.add(ctx, file, path, leased, fingerprint) {
 		j.dirty = true
 		if refused := j.files.refused; errors.Is(refused, unix.ENOSPC) {
-			j.setup.backOff(FullScansWatchLimit)
+			j.setup.backOffMarks(FullScansWatchLimit)
 		} else if refused != nil {
-			j.setup.backOff(FullScansNoFileEvents)
+			j.setup.backOffMarks(FullScansNoFileEvents)
 		}
 	}
 	j.mu.Unlock()
@@ -493,6 +535,20 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
 	return j.currentLocked(ctx, true, nil)
 }
 
+// walkDue reports whether the watches of the directories no longer suffice.
+func (j *platformSnapshotJournal) walkDue() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.files == nil && time.Since(j.walked) >= directoryWalkInterval
+}
+
+// walkedSince records a walk through the complete scope.
+func (j *platformSnapshotJournal) walkedSince(started time.Time) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.walked = started
+}
+
 // settleIdleOpens verifies the opens that were queued while no request
 // checked this journal, so that the next request does not wait for them. It
 // gives way to a request that holds the journal, which then sees the opens
@@ -543,6 +599,9 @@ func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeer
 	}
 	if changed, err := j.drain(ctx, edit); changed || err != nil {
 		return false, err
+	}
+	if j.files == nil {
+		return true, nil
 	}
 	if edit != nil && edit.name != "" {
 		if !j.refreshFile(ctx, edit) {
@@ -681,6 +740,18 @@ func selectRelevantMounts(table string, roots []string) []string {
 		}
 	}
 	return relevant
+}
+
+// mountsFile reports whether one of the mounts is a file below a root.
+func mountsFile(mounts, roots []string) bool {
+	return slices.ContainsFunc(mounts, func(line string) bool {
+		point := filepath.Clean(unescapeMountPath(strings.Split(line, " ")[4]))
+		if !slices.ContainsFunc(roots, func(root string) bool { return root != point && Within(root, point) }) {
+			return false
+		}
+		info, err := os.Lstat(point)
+		return err != nil || !info.IsDir()
+	})
 }
 
 // mountAffects reports whether a mount at point can change what one of the
@@ -880,5 +951,9 @@ func (j *platformSnapshotJournal) close() error {
 		return nil
 	}
 	j.closed = true
-	return errors.Join(unix.Close(j.fd), unix.Close(j.mountFD), j.files.close())
+	err := errors.Join(unix.Close(j.fd), unix.Close(j.mountFD))
+	if j.files != nil {
+		err = errors.Join(err, j.files.close())
+	}
+	return err
 }

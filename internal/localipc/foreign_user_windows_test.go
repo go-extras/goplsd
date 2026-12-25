@@ -129,15 +129,17 @@ func TestWindowsForeignUserBoundary(t *testing.T) {
 		// in the foreign account's process. Dial must still check the peer token.
 		foreignWindowsACL(t, runtimeDir, owner, nil)
 		foreignWindowsACL(t, path, owner, nil)
-		conn, err := Dial(ctx, path)
-		if conn != nil {
-			if closeErr := conn.Close(); closeErr != nil {
-				t.Error(closeErr)
+		for range foreignWindowsDials {
+			conn, err := Dial(ctx, path)
+			if conn != nil {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+				t.Fatal("foreign listener was admitted")
 			}
-			t.Fatal("foreign listener was admitted")
-		}
-		if err == nil {
-			t.Fatal("foreign listener must be rejected")
+			if err == nil {
+				t.Fatal("foreign listener must be rejected")
+			}
 		}
 		process.wait(t, ctx)
 	})
@@ -344,24 +346,7 @@ func foreignWindowsHelper(t *testing.T, role string) {
 			} else if err := writeForeignWindowsEvidence("GOPLSD_FOREIGN_READY", "ready"); err != nil {
 				outcome = err
 			} else {
-				conn, err := listener.Accept()
-				if err != nil {
-					outcome = err
-				} else {
-					if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-						outcome = err
-					} else {
-						var data [1]byte
-						n, readErr := conn.Read(data[:])
-						if n != 0 || readErr == nil {
-							outcome = errors.New("owner sent application data to foreign server")
-						}
-						if timeout, ok := readErr.(net.Error); ok && timeout.Timeout() {
-							outcome = errors.New("owner did not promptly close the foreign server connection")
-						}
-					}
-					outcome = errors.Join(outcome, conn.Close())
-				}
+				outcome = foreignWindowsRefusals(listener)
 			}
 			outcome = errors.Join(outcome, listener.Close())
 		}
@@ -378,6 +363,41 @@ func foreignWindowsHelper(t *testing.T, role string) {
 	if outcome != nil {
 		t.Fatal(outcome)
 	}
+}
+
+// foreignWindowsDials is the number of connections to the foreign server.
+// Windows rarely loses the close of a connection that ends while the server
+// accepts it: 2 of 5,000 connections of a program with only package net.
+const foreignWindowsDials = 3
+
+// foreignWindowsRefusals reports whether the owner sent nothing over all the
+// connections and closed them. Windows can lose one of the closes.
+func foreignWindowsRefusals(listener net.Listener) error {
+	closed := 0
+	for range foreignWindowsDials {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		var data [1]byte
+		n, readErr := 0, conn.SetDeadline(time.Now().Add(2*time.Second))
+		if readErr == nil {
+			n, readErr = conn.Read(data[:])
+		}
+		if err := conn.Close(); err != nil {
+			return err
+		}
+		if n != 0 || readErr == nil {
+			return errors.New("owner sent application data to foreign server")
+		}
+		if timeout, ok := readErr.(net.Error); !ok || !timeout.Timeout() {
+			closed++
+		}
+	}
+	if closed < foreignWindowsDials-1 {
+		return errors.New("owner did not promptly close the foreign server connections")
+	}
+	return nil
 }
 
 func writeForeignWindowsEvidence(key, value string) error {

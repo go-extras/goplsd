@@ -480,7 +480,7 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 			m.mu.Unlock()
 		} else if err == nil {
 			m.mu.Lock()
-			e.nativeInventory = watch.NewSnapshotObservation(e.watchOptions, e.inventory, nil)
+			e.nativeInventory = watch.NewNativeSnapshotObservation(e.watchOptions, e.inventory)
 			m.mu.Unlock()
 		}
 		if _, ok := e.session.(SnapshotReconciler); err == nil && e.spec.Indexed && ok {

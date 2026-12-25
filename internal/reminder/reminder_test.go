@@ -405,8 +405,10 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
 	}
 	const search = "mcp__goplsd__go_search"
-	elsewhere, err := json.Marshal(in("somewhere/a.go")) // Windows needs a drive in an absolute path.
+	quoted, err := json.Marshal(in("somewhere")) // Windows needs a drive in an absolute path.
 	c.Assert(err, qt.IsNil)
+	elsewhere := strings.Trim(string(quoted), `"`) + "/"
+	absolute := strings.NewReplacer(`"/somewhere/`, `"`+elsewhere, `|/somewhere/`, `|`+elsewhere)
 	for _, test := range []struct{ name, started, shell, tool, arguments, want string }{
 		{"same directory", "app", "app", search, `{}`, ""},
 		{"same module", "app", "app/lease", search, `{}`, ""},
@@ -450,7 +452,7 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 			if started != "" {
 				started = in(started)
 			}
-			arguments := strings.ReplaceAll(test.arguments, `"/somewhere/a.go"`, string(elsewhere))
+			arguments := absolute.Replace(test.arguments)
 			marks := c.TempDir()
 			for range 2 { // There is no pause.
 				var out strings.Builder

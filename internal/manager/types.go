@@ -244,8 +244,8 @@ type ContextStatus struct {
 	Active          int               `json:"active"`
 	Registrations   int               `json:"registrations"`
 	PhysicalWatches int               `json:"physicalWatches"`
-	// FullScans says why each request on Linux reads the whole checkout to
-	// prove it current: "watch-limit", "no-file-events" or
+	// FullScans says why requests on Linux read the whole checkout to prove it
+	// current: "watch-limit", "no-file-events" or
 	// "unsupported-filesystem".
 	FullScans        string            `json:"fullScans,omitempty"`
 	InventoryFiles   int               `json:"inventoryFiles"`

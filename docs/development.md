@@ -3406,8 +3406,15 @@ recovery. Only watch installation backs off. A missing path and an
 unrelated observation still get an immediate attempt.
 `TestRefusedFileMarksLeaveNoJournal` does the same for a refused fanotify
 mark, and `TestDeniedFanotifyInstallsNoWatches` checks that a system without
-fanotify installs no watches at all. The journal tests skip on such a system.
-Set `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to make them fail instead.
+fanotify installs no watches for a scope that needs the file marks. The journal
+tests skip on such a system. Set `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to make them
+fail instead.
+
+The observation of a checkout works without the file marks, too. Then it relies
+on the watches of the directories and compares the whole scope at most every
+five seconds. The tests in `internal/watch/directory_journal_linux_test.go`
+cover this mode and need no fanotify. `BenchmarkUnchangedCheckout` compares a
+check with and without the watches.
 
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can

@@ -309,21 +309,42 @@ func TestQueryEndsBeforeTheRequest(t *testing.T) {
 func TestLongQueryAnswerSharesTheRoom(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
+	a, other := absolute(t, "/a"), absolute(t, "/b")
 	long := func(lines int) string { return strings.Repeat("a line with some text in it\n", lines) }
 	parts := []queryPart{
-		{title: "1. short", texts: []string{"Paths are relative to /a\n\nshort"}},
-		{title: "2. long", tool: usesTool, arguments: map[string]any{"symbol": "F"}, texts: []string{"note", "Paths are relative to /a\n" + long(3000)}},
-		{title: "3. code", tool: outlineTool, arguments: map[string]any{"symbols": []string{"F"}}, texts: []string{"note", "Paths are relative to /b\n```go\n" + long(3000) + "```"}},
+		{title: "1. short", texts: []string{"Paths are relative to " + a + "\n\nshort"}},
+		{title: "2. long", tool: usesTool, arguments: map[string]any{"symbol": "F"}, texts: []string{"note", "Paths are relative to " + a + "\n" + long(3000)}},
+		{title: "3. code", tool: outlineTool, arguments: map[string]any{"symbols": []string{"F"}}, texts: []string{"note", "Paths are relative to " + other + "\n```go\n" + long(3000) + "```"}},
 	}
 	text := writeParts(parts)
 	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
 	c.Assert(len(text) > maxQueryText-2<<10, qt.IsTrue, qt.Commentf("%d", len(text)))
-	c.Assert(strings.Count(text, "Paths are relative to /a\n"), qt.Equals, 1)
-	c.Assert(strings.Count(text, "Paths are relative to /b\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "Paths are relative to "+a+"\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "Paths are relative to "+other+"\n"), qt.Equals, 1)
 	c.Assert(strings.Count(text, "note\n"), qt.Equals, 1)
 	c.Assert(text, qt.Contains, "# 1. short\nshort\n")
 	c.Assert(text, qt.Matches, "(?s).*it\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_references \\{\"symbol\":\"F\"\\}\n\n# 3.*")
 	c.Assert(text, qt.Matches, "(?s).*it\n```\nCut, because the whole answer is long\\. [0-9]+ more lines are in the answer of go_symbol_source \\{\"symbols\":\\[\"F\"\\]\\}\n")
+}
+
+// Code can have the sentence about the paths, too.
+func TestQueryAnswerKeepsTheCode(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root, other := absolute(t, "/a"), absolute(t, "/b")
+	code := "```go\nconst text = `\nPaths are relative to " + other + "\nPaths are relative to " + root + "`\n\nPaths are relative to " + root + "\n```"
+	uses := "  a.go:3 // Paths are relative to " + root
+	text := writeParts([]queryPart{
+		{title: "1. first", texts: []string{code + "\nIt uses these declarations. Paths are relative to " + root + "\n" + uses}},
+		{title: "2. second", texts: []string{"2 references, relative to " + root + "\n" + uses}},
+	})
+	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. first", code, "It uses these declarations.", uses, "", "# 2. second", "2 references", uses))
+}
+
+// absolute returns the path on the volume of the test, with slashes.
+func absolute(t *testing.T, path string) string {
+	t.Helper()
+	return filepath.ToSlash(filepath.VolumeName(t.TempDir())) + path
 }
 
 // Headings and notes count, too.
@@ -331,17 +352,20 @@ func TestQueryAnswerHasALimit(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	name := strings.Repeat("é", maxQueryText)
+	root := absolute(t, "/"+strings.Repeat("a", maxQueryRoot-len(absolute(t, "/"))))
 	parts := make([]queryPart, maxQueryParts)
 	for i := range parts {
 		parts[i] = queryPart{
 			title: fmt.Sprintf("%d. source of %s", i+1, name), tool: outlineTool, arguments: map[string]any{"symbols": []string{name}},
-			texts: []string{"Paths are relative to /a", "```go\n" + strings.Repeat("a line\n", 5000) + "```"}, failed: i%2 == 0,
+			texts: []string{"Paths are relative to " + root, "```go\n" + strings.Repeat("a line\n", 5000) + "```"}, failed: i%2 == 0,
 		}
 	}
+	parts[0].texts[0] = "No symbols match x, relative to " + absolute(t, "/"+name)
 	text := writeParts(parts)
 	c.Assert(len(text) <= maxQueryText, qt.IsTrue, qt.Commentf("%d", len(text)))
+	c.Assert(strings.HasPrefix(text, "Paths are relative to "+root+"\n\n# 1. "), qt.IsTrue, qt.Commentf(text[:100]))
 	c.Assert(utf8.ValidString(text), qt.IsTrue)
-	c.Assert(strings.Count(text, "é (failed)\n```go\na line\n"), qt.Equals, maxQueryParts/2)
+	c.Assert(strings.Count(text, "é (failed)\n```go\na line\n"), qt.Equals, maxQueryParts/2-1)
 	c.Assert(strings.Count(text, "more lines are in the answer of go_symbol_source\n"), qt.Equals, maxQueryParts)
 }
 

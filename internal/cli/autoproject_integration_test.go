@@ -39,6 +39,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	second := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	for _, launch := range []automaticLauncher{first, second} {
 		client := launch.connect(t, ctx)
+		// On a slow computer, the first answers would be partial.
+		checkAutomaticStatus(t, ctx, client, "attached")
 		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
 		c.Assert(err, qt.IsNil)
 		c.Assert(res.IsError, qt.IsFalse)

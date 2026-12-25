@@ -34,9 +34,10 @@ const (
 	maxOverloads    = 40
 	maxQueryText    = 60 << 10
 	queryMargin     = 2 * time.Second // to write the answer if a part takes too long
-	maxQueryTitle   = 300             // with the names or the path of a question
-	maxQueryCall    = 160             // in the note about a part that is cut
-	queryCutNote    = 300             // with the call
+	maxQueryRoot    = maxQueryText / 2
+	maxQueryTitle   = 300 // with the names or the path of a question
+	maxQueryCall    = 160 // in the note about a part that is cut
+	queryCutNote    = 300 // with the call
 	allLines        = ":1-999999999"
 	queryExample    = `{"queries":[{"symbol":"Lease.Release","show":["source","references"]},{"symbol":"internal/cli/cli.go:133"},{"file":"internal/bridge"},{"search":"Open|Close"}]}`
 	queryArguments  = "Each query has one of symbol, file, package and search, as in " + queryExample
@@ -449,9 +450,23 @@ func (q asked) aboutFile(show []string) []queryPart {
 	return parts
 }
 
-// relativeRoot is the sentence with which the answers begin or which ends
-// their first line.
-var relativeRoot = regexp.MustCompile(`(?m)(?: ?Paths are|,) relative to ([^\n]+)$`)
+// relativeRoot is the sentence with which the answers begin or which ends one
+// of their headings.
+var relativeRoot = regexp.MustCompile(`(?: ?Paths are|,) relative to (.+)$`)
+
+// editHeadings edits the lines of an answer that are not code or results.
+func editHeadings(text string, edit func(string) string) string {
+	lines := strings.Split(text, "\n")
+	code := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "```") {
+			code = !code
+		} else if !code && strings.TrimLeft(line, " \t") == line {
+			lines[i] = edit(line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
 
 // writeParts joins the answers. What they have in common comes once.
 func writeParts(parts []queryPart) string {
@@ -459,9 +474,14 @@ func writeParts(parts []queryPart) string {
 	root, reason := "", ""
 	for _, part := range parts {
 		for _, text := range part.texts {
-			if match := relativeRoot.FindStringSubmatch(text); match != nil && root == "" {
-				root = match[1]
-			}
+			editHeadings(text, func(line string) string {
+				// The text of a question can look like the sentence, too.
+				if match := relativeRoot.FindStringSubmatch(line); match != nil && root == "" &&
+					len(match[1]) <= maxQueryRoot && filepath.IsAbs(filepath.FromSlash(match[1])) {
+					root = match[1]
+				}
+				return line
+			})
 		}
 		if part.canMiss != "" && reason == "" {
 			reason = part.reason
@@ -486,11 +506,11 @@ func writeParts(parts []queryPart) string {
 		}
 		for j, text := range part.texts {
 			if root != "" {
-				text = relativeRoot.ReplaceAllStringFunc(text, func(sentence string) string {
-					if strings.HasSuffix(sentence, " "+root) {
-						return ""
+				text = editHeadings(text, func(line string) string {
+					if match := relativeRoot.FindStringSubmatchIndex(line); match != nil && line[match[2]:] == root {
+						return line[:match[0]]
 					}
-					return sentence
+					return line
 				})
 			}
 			text = strings.Trim(text, "\n")
