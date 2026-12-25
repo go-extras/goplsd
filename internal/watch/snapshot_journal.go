@@ -84,7 +84,8 @@ type snapshotObservationState struct {
 	journal  *SnapshotJournal
 	onScan   func(Snapshot)
 	closed   bool
-	// fullScans holds the reason while there is no journal. Status reads it.
+	// fullScans holds the reason while there is no complete journal. Status
+	// reads it.
 	fullScans atomic.Pointer[string]
 }
 
@@ -93,7 +94,19 @@ type snapshotObservationState struct {
 // proof for later callers. Unsupported or invalidated journals fail closed to
 // a new complete tracked scan.
 func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	return observeSnapshot(&snapshotObservationState{options: options, previous: initial, onScan: onScan})
+}
+
+// NewNativeSnapshotObservation is NewSnapshotObservation for a checkout
+// without an index. Like NewCheckoutSnapshotObservation, it can rely on the
+// watches of the directories where the system reports no file events.
+func NewNativeSnapshotObservation(options Options, initial Snapshot) *Observation[Snapshot] {
+	state := &snapshotObservationState{options: options, previous: initial}
+	state.setup.allowDirectories()
+	return observeSnapshot(state)
+}
+
+func observeSnapshot(state *snapshotObservationState) *Observation[Snapshot] {
 	observation := newObservationWithCleanup(state.scanner(reuseUnchangedSnapshot), state.close)
 	observation.fullScans = &state.fullScans
 	return observation
@@ -106,6 +119,7 @@ func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan fu
 		options.checkoutCursors = newCheckoutDirectoryCursors()
 	}
 	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	state.setup.allowDirectories()
 	observation := newObservationWithCleanup(state.scanner(reuseCheckoutSnapshot), state.close)
 	observation.pollScan = state.scanner(reusePolledCheckout)
 	observation.fullScans = &state.fullScans
@@ -127,6 +141,9 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 	}
 	if s.journal != nil {
 		updated, current, err := s.journal.platform.observe(ctx, s.options, s.previous)
+		if err == nil && current && s.journal.platform.walkDue() {
+			return s.walkAgain(ctx, reuse)
+		}
 		if err == nil && current {
 			if updated.Entries != nil {
 				s.previous = updated
@@ -154,10 +171,31 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 	}
 	s.previous, s.journal = snapshot, journal
 	var missing *string
-	if reason := s.setup.fullScans(); journal == nil && reason != "" {
+	if reason := s.setup.fullScans(); reason != "" {
 		missing = &reason
 	}
 	s.fullScans.Store(missing)
+	if s.onScan != nil {
+		s.onScan(snapshot)
+	}
+	return snapshot, nil
+}
+
+// walkAgain compares the complete scope although its directories reported no
+// change. The watches stay, even if they missed a write. An event during the
+// walk is still queued, and the next check sees it.
+func (s *snapshotObservationState) walkAgain(ctx context.Context, reuse snapshotReuse) (Snapshot, error) {
+	started := time.Now()
+	snapshot, err := scan(ctx, s.options, s.previous, nil, reuse)
+	if err != nil {
+		s.options.checkoutCursors.clear()
+		return Snapshot{}, err
+	}
+	if snapshot.Revision != s.previous.Revision {
+		s.options.checkoutCursors.clear()
+	}
+	s.journal.platform.walkedSince(started)
+	s.previous = snapshot
 	if s.onScan != nil {
 		s.onScan(snapshot)
 	}

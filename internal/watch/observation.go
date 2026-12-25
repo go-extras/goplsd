@@ -37,19 +37,20 @@ type Observation[T any] struct {
 
 // The reasons that FullScans reports.
 const (
-	// FullScansWatchLimit: the user has no inotify instances or watches, or no
-	// fanotify marks left.
+	// FullScansWatchLimit: the user has no inotify instances or watches left, or
+	// no fanotify marks for a scope that needs them.
 	FullScansWatchLimit = "watch-limit"
 	// FullScansNoFileEvents: fanotify cannot report changes of the files,
-	// for example because the container denies it.
+	// for example because the container denies it. For most checkouts, a scan
+	// every few seconds is enough then.
 	FullScansNoFileEvents = "no-file-events"
 	// FullScansFilesystem: part of the checkout is on a filesystem other than
 	// ext4, XFS, Btrfs or tmpfs, or is reached through a link.
 	FullScansFilesystem = "unsupported-filesystem"
 )
 
-// FullScans says why each observation has to read the whole scope although
-// this system can report changes. It names only reasons that last. It is
+// FullScans says why observations have to read the whole scope although this
+// system can report changes. It names only reasons that last. It is
 // empty when kernel events can prove that nothing changed, after a passing
 // failure such as a file open for writing, and on systems where goplsd always
 // scans.

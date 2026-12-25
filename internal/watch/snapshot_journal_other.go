@@ -6,6 +6,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"time"
 )
 
 type platformSnapshotJournal struct{}
@@ -14,6 +15,9 @@ type journalSetup struct{}
 
 func (*journalSetup) open(Options) *platformSnapshotJournal       { return nil }
 func (*journalSetup) fullScans() string                           { return "" }
+func (*journalSetup) allowDirectories()                           {}
+func (*platformSnapshotJournal) walkDue() bool                    { return false }
+func (*platformSnapshotJournal) walkedSince(time.Time)            {}
 func (*platformSnapshotJournal) watchDirectory(string)            {}
 func (*platformSnapshotJournal) watchDirectoryFor(string, string) {}
 func (*platformSnapshotJournal) invalidate()                      {}

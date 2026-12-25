@@ -564,23 +564,36 @@ symbolic link, the journal also watches every directory that the link passes. A
 link that leaves the checkout's read roots ends the journal. The
 public journal only proves the absence of changes.
 
-If Linux reports an exhausted quota of inotify watches or fanotify marks
-during installation, the broker discards the incomplete journal. For one
-minute that observation uses the portable file checks on every poll and
-request. The next check after the minute tries again. Other observations
-can still establish or use their own journals.
+If Linux reports an exhausted quota of inotify watches during installation,
+the broker discards the incomplete journal. For one minute that observation
+uses the portable file checks on every poll and request. The next check after
+the minute tries again. Other observations can still establish or use their own
+journals. If only the quota of fanotify marks is exhausted, the observation
+works for at least a minute like one without fanotify.
 
 The journal needs fanotify to watch the files. Docker's default seccomp
 profile denies it, and older kernels and some filesystems do not report file
-identifiers. There every request compares the metadata of the whole checkout
-with the last snapshot, which takes tens of milliseconds for a checkout of
-10,000 files. The broker does not put an inotify watch on every file
-instead. Reading a file to verify it wakes every other observer of that
-file, so two observations of one checkout would keep invalidating each
-other, and a few large checkouts would use up the watch limit of the user.
+identifiers. There the broker relies on the inotify watches of the
+directories, which Docker permits. They report every ordinary change: a write,
+a replacement, a new, moved or deleted file. They miss two rare cases: a write
+through a hard link that is in a directory outside the checkout, and a write
+through a memory mapping before the mapping ends. To find these, the first
+request after five seconds compares the metadata of the whole checkout with the
+last snapshot, which takes tens of milliseconds for a checkout of 10,000 files.
+A file inside the checkout that is a mount of its own also needs this
+comparison, for every request.
 
-`goplsd status --json` reports the reason in the `fullScans` field of a
-context: `watch-limit`, `no-file-events` or `unsupported-filesystem`. A
+The broker does not put an inotify watch on every file. Reading a file to
+verify it wakes every other observer of that file, so two observations of one
+checkout would keep invalidating each other, and a few large checkouts would
+use up the watch limit of the user.
+
+`goplsd status --json` reports the reason for comparisons of the whole checkout
+in the `fullScans` field of a context. With `watch-limit` and
+`unsupported-filesystem`, every request needs one. With `no-file-events`, one in
+five seconds is enough, except for the mounts above. `indexedInventoryScans`
+counts the comparisons and complete scans of a context with an index, and
+`diskScans` those of an editor session. A
 context whose requests use the observation of another context reports the
 reason of that observation. The field is absent while a journal is in use,
 and always on macOS and Windows. It is also absent when the journal is missing
