@@ -431,7 +431,7 @@ var symbolIn = regexp.MustCompile(`^([^|]+):([\pL_].*)$`)
 // SymbolIn splits a name such as store.go:Open or internal/store:Open.
 func SymbolIn(symbol string) (place, name string, ok bool) {
 	match := symbolIn.FindStringSubmatch(symbol)
-	if match == nil || filepath.Ext(match[1]) != ".go" && !strings.ContainsAny(match[1], "/"+string(filepath.Separator)) && match[1] != "." {
+	if match == nil || filepath.Ext(match[1]) != ".go" && !strings.ContainsAny(match[1], "/"+string(filepath.Separator)) && match[1] != "." && match[1] != ".." {
 		return "", "", false
 	}
 	return match[1], match[2], true

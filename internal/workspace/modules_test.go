@@ -85,30 +85,6 @@ func TestModuleOfPath(t *testing.T) {
 	}
 }
 
-func TestImportPathOfDirectory(t *testing.T) {
-	t.Parallel()
-	root := tree(t, "a/main.go", "a/lib/deep/x.go", "a/empty/x.go", "sdk/src/net/http/x.go", "sdk/src/cmd/go/x.go", "outside/x.go")
-	for name, content := range map[string]string{
-		"a": "module example.com/a // the first\n", "a/empty": "", "sdk/src": "module std\n", "sdk/src/cmd": "module cmd\n",
-	} {
-		qt.New(t).Assert(os.WriteFile(filepath.Join(root, filepath.FromSlash(name), "go.mod"), []byte(content), 0o600), qt.IsNil)
-	}
-	for _, test := range []struct{ directory, want string }{
-		{"a", "example.com/a"},
-		{"a/lib/deep", "example.com/a/lib/deep"},
-		{"a/empty", ""},
-		{"sdk/src/net/http", "net/http"},
-		{"sdk/src/cmd/go", "cmd/go"},
-		{"outside", ""},
-	} {
-		t.Run(test.directory, func(t *testing.T) {
-			t.Parallel()
-			c := qt.New(t)
-			c.Assert(workspace.ImportPath(filepath.Join(root, filepath.FromSlash(test.directory))), qt.Equals, test.want)
-		})
-	}
-}
-
 func TestCheckoutAroundDirectory(t *testing.T) {
 	c := qt.New(t)
 	root := tree(t, ".git", "home/.git", "home/repo/.git", "home/repo/pkg/go.mod", "home/loose/a.go", "elsewhere/a.go")

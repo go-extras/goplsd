@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,6 +33,16 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 	var named place
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return SourceAnswer{}, err
+	}
+	if tool == sourceview.PackageFile {
+		if strings.HasSuffix(named.File, "absent") {
+			return SourceAnswer{Text: "`absent` does not exist.\n", Failed: true}, nil
+		}
+		var found SourceAnswer
+		for _, name := range named.Symbols {
+			found.Declared = append(found.Declared, sourceview.Declared{File: "found.go", Name: "its." + name})
+		}
+		return found, nil
 	}
 	answer := SourceAnswer{Text: "Paths are relative to " + selection.Root + "\n\nfiles " + tool + " " + string(arguments) + "\n"}
 	positions := sourceview.Positions(named.Symbols)
@@ -127,37 +136,28 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 	})
 }
 
-// The engine knows a package by its import path, and an agent by its directory.
+// The engine takes a file, and an agent often knows only the directory.
 func TestQueryAboutNamesInAPackage(t *testing.T) {
 	t.Parallel()
 	_, roots := checkouts(t, "main", "other")
-	setup := qt.New(t)
-	for _, root := range roots {
-		setup.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/"+filepath.Base(root)+"\n"), 0o600), qt.IsNil)
-		setup.Assert(os.MkdirAll(filepath.Join(root, "lib", "store"), 0o700), qt.IsNil)
-	}
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots...)}, Selection{Root: roots[0]})
-		there := filepath.Join(roots[1], "lib", "store")
 		for _, test := range []struct {
 			name, symbol, file string
 			show               []string
 			want               string
 		}{
 			{"all answers", "T.M | G", "lib/store", []string{"source", "references", "callers"}, askedFor(
-				`# 1. source of T.M|G`, `main {"symbols":["example.com/main/lib/store.T.M","example.com/main/lib/store.G"]}`, ``,
-				`# 1. references of T.M|G`, `main {"symbol":"example.com/main/lib/store.T.M|example.com/main/lib/store.G"}`, ``,
-				`# 1. callers of T.M`, `main {"direction":"callers","symbol":"example.com/main/lib/store.T.M"}`, ``,
-				`# 1. callers of G`, `main {"direction":"callers","symbol":"example.com/main/lib/store.G"}`)},
-			{"in one text", "lib/store:G|F", "", nil, askedFor(
-				`# 1. source of G|F`, `main {"symbols":["example.com/main/lib/store.G","example.com/main/lib/store.F"]}`)},
+				`# 1. source of T.M|G`, `main {"file":"found.go","symbols":["its.T.M","its.G"]}`, ``,
+				`# 1. references of T.M|G`, `main {"file":"found.go","symbol":"its.T.M|its.G"}`, ``,
+				`# 1. callers of T.M`, `main {"direction":"callers","file":"found.go","symbol":"its.T.M"}`, ``,
+				`# 1. callers of G`, `main {"direction":"callers","file":"found.go","symbol":"its.G"}`)},
+			{"in one text", "lib/store:G|F", "", nil, askedFor(`# 1. source of G|F`, `main {"file":"found.go","symbols":["its.G","its.F"]}`)},
+			{"directory above", "..:G", "", nil, askedFor(`# 1. source of G`, `main {"file":"found.go","symbols":["its.G"]}`)},
 			{"file in one text", "a.go:G", "", nil, askedFor(`# 1. source of G`, `main {"file":"a.go","symbols":["G"]}`)},
-			{"with the name of the package", "store.G", "./lib/store/", nil, askedFor(
-				`# 1. source of store.G`, `main {"symbols":["example.com/main/lib/store.G"]}`)},
-			{"root of the module", "G", ".", nil, askedFor(`# 1. source of G`, `main {"symbols":["example.com/main.G"]}`)},
-			{"another project", "G", there, nil, askedFor(`# 1. source of G`, `other {"symbols":["example.com/other/lib/store.G"]}`)},
-			{"absent directory", "G", "lib/absent", nil, askedFor(`# 1. source of G`, `main {"file":"lib/absent","symbols":["G"]}`)},
+			{"another project", "G", roots[1], nil, askedFor(`# 1. source of G`, `other {"file":"found.go","symbols":["its.G"]}`)},
+			{"absent directory", "G", "lib/absent", nil, askedFor(`# 1. source of G (failed)`, "`absent` does not exist.")},
 		} {
 			question := map[string]any{"symbol": test.symbol, "show": test.show}
 			if test.file != "" {

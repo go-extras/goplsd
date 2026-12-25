@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -96,12 +98,21 @@ func (s *Service) isDependency(module string) bool {
 			return true
 		}
 	}
+	declares := func(directory, path string) bool {
+		name := filepath.Join(directory, "go.mod")
+		// Reading something else than a file, such as a pipe, could block.
+		if info, err := os.Stat(name); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		data, err := os.ReadFile(name) // #nosec G304 -- Only the module path is used.
+		return err == nil && modfile.ModulePath(data) == path
+	}
 	// The SDK has more modules below std and cmd, for example as test data, and
 	// one in the directory misc beside src.
 	for directory := module; ; directory = filepath.Dir(directory) {
 		source := filepath.Join(directory, "src")
-		if slices.Contains([]string{"std", "cmd"}, workspace.ModulePath(directory)) ||
-			workspace.ModulePath(source) == "std" && workspace.ModulePath(filepath.Join(source, "cmd")) == "cmd" {
+		if declares(directory, "std") || declares(directory, "cmd") ||
+			declares(source, "std") && declares(filepath.Join(source, "cmd"), "cmd") {
 			return true
 		}
 		if directory == filepath.Dir(directory) {

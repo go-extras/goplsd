@@ -64,13 +64,13 @@ const (
 goplsd query Lease.Release lease.go:NewLease ./store:Open (source by name, without a search for the line)
 goplsd query --refs Lease.Release (all uses, also through interfaces; --callers and --callees show calls)
 goplsd query lease.go:120-160 (the declarations in these lines)
-goplsd query store.go --source (a whole file)
+goplsd query store.go --source (the source of all declarations in a file)
 goplsd query ./store store.go (what a package or a file declares)
 goplsd query --search Lease (parts of names)
 goplsd query NewLease --refs Lease.Release --search Pool (several questions; each flag is for the ones after it)
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`
 	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go files, its MCP tool go_query is the simpler route: use it wherever you would search with grep or rg, or read with cat, head or sed -n. One call takes several questions:
-{"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
+{"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"internal/store"},{"file":"store.go","show":["source"]}]}
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the call later. For another worktree, set dir. Comments, strings and other files still need a text search.`
 )
 

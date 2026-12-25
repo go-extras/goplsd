@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/sourceview"
-	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 // goAnswer is the answer of one Go tool on a resilient connection, with what
@@ -105,7 +103,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	if serving, params, answer.leave, err = c.projectOf(ctx, asked); err != nil {
 		return answer, err
 	}
-	params = serving.withPackage(params)
+	if params, answer.result, err = serving.withPackage(ctx, params); err != nil || answer.result != nil {
+		return answer, err
+	}
 	if params, answer.result, err = serving.withFiles(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
@@ -155,61 +155,55 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 // packageTools take the directory of a package in place of a file.
 var packageTools = []string{outlineTool, usesTool, callsTool}
 
-// withPackage replaces such a directory by its import path before each name.
-// The engine takes only a file there.
-func (c *connection) withPackage(params *mcp.CallToolParamsRaw) *mcp.CallToolParamsRaw {
+// withPackage replaces such a directory by a file of the package that declares
+// the names. The engine takes only a file there. The result tells what is wrong
+// with the directory.
+func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolParamsRaw, *mcp.CallToolResult, error) {
 	if !slices.Contains(packageTools, params.Name) || asksForOutline(params) {
-		return params
+		return params, nil, nil
 	}
 	var named place
 	arguments := make(map[string]any)
-	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" {
-		return params // The engine explains wrong arguments.
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil || named.File == "" || filepath.Ext(named.File) == ".go" {
+		return params, nil, nil // The engine explains wrong arguments.
 	}
-	directory := absolutePath(named.File)
-	if directory == "" {
-		c.mu.Lock()
-		root := c.target.Root
-		c.mu.Unlock()
-		if root == "" {
-			return params
+	var names []string
+	for _, name := range append(strings.Split(named.Symbol, "|"), named.Symbols...) {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
 		}
-		directory = filepath.Join(root, filepath.FromSlash(named.File))
 	}
-	if info, err := os.Stat(directory); err != nil || !info.IsDir() {
-		return params
+	if len(names) == 0 {
+		return params, nil, nil
 	}
-	importPath := workspace.ImportPath(directory)
-	if importPath == "" {
-		return params
+	question, err := json.Marshal(map[string]any{"file": named.File, "symbols": names})
+	if err != nil {
+		return nil, nil, err
 	}
-	inPackage := func(name string) string {
-		if name = strings.TrimSpace(name); name == "" || isPosition(name) {
-			return name
-		}
-		return importPath + "." + strings.TrimPrefix(name, path.Base(importPath)+".")
+	found, err := c.sourceAnswer(ctx, &mcp.CallToolParamsRaw{Name: sourceview.PackageFile, Arguments: question})
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case found == nil:
+		return params, nil, nil // The caller explains that there is no project.
+	case found.Failed || len(found.Declared) != len(names):
+		return nil, problem(found.Text), nil
 	}
-	if len(named.Symbols) != 0 {
-		for i, name := range named.Symbols {
-			named.Symbols[i] = inPackage(name)
-		}
-		arguments["symbols"] = named.Symbols
+	for i, declared := range found.Declared {
+		names[i], arguments["file"] = declared.Name, declared.File
 	}
 	if named.Symbol != "" {
-		names := strings.Split(named.Symbol, "|")
-		for i, name := range names {
-			names[i] = inPackage(name)
-		}
 		arguments["symbol"] = strings.Join(names, "|")
+	} else {
+		arguments["symbols"] = names
 	}
-	delete(arguments, "file")
 	data, err := json.Marshal(arguments)
 	if err != nil {
-		return params
+		return nil, nil, err
 	}
-	replaced := *params
-	replaced.Arguments = data
-	return &replaced
+	next := *params
+	next.Arguments = data
+	return &next, nil, nil
 }
 
 // withFiles replaces a file name without its directory, such as cli.go, by the

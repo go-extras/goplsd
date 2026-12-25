@@ -196,7 +196,7 @@ agents still search Go code as text, add this line to `CLAUDE.md` or `AGENTS.md`
 of the project, or to `~/.claude/CLAUDE.md` for all projects:
 
 ```markdown
-To search and read Go files, use `goplsd query` in place of `grep`, `rg`, `cat`, `head` and `sed -n`. `goplsd query --help` shows the forms.
+To find and read Go code, use `goplsd query`, or the MCP tool `go_query`, in place of `grep`, `rg`, `cat`, `head` and `sed -n`. `goplsd query --help` shows the forms. Search the text only for comments, strings and other files.
 ```
 
 #### A reminder during long sessions
@@ -556,9 +556,9 @@ than 60 lines. If two or three declarations have the name, the answer shows all
 of them. If there are more, it lists them. A declaration with more than 400
 lines is cut, and an answer has at most 60 KB. Both cases are marked.
 
-If several packages have the name, set `file` to a Go file that uses the right one or to
-the directory of its package. `go_symbol_references` and `go_call_hierarchy` take
-such a directory, too.
+If several packages have the name, set `file` to a Go file that uses the right one,
+or to the directory of its package. `go_symbol_references` and
+`go_call_hierarchy` take such a directory, too.
 
 The tool also finds declarations in imported packages, such as
 `http.Client.Do`. It answers while the project is still loading, and for files

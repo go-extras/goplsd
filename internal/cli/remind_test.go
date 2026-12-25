@@ -181,7 +181,7 @@ func TestCommandsForTheStartOfAnAgent(t *testing.T) {
 		}
 	}
 	c.Assert(decoder.Decode(&query), qt.IsNil)
-	c.Assert(query.Queries, qt.HasLen, 5)
+	c.Assert(query.Queries, qt.HasLen, 6)
 }
 
 func readPlugin(c *qt.C, elements ...string) []byte {
