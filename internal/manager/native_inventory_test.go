@@ -139,8 +139,22 @@ func TestNativeSweepSharesObservationUntilDelivery(t *testing.T) {
 		t.Fatalf("after a notification got %d observations, want three including the delivery fence", got)
 	}
 	m.sweep()
-	if got := scans.Load(); got != 4 {
-		t.Fatalf("unchanged sweep after delivery brought the total to %d, want four", got)
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("a sweep of a changed context brought the total to %d, want three", got)
+	}
+	// The next request looks itself. After it, the sweeps go on.
+	if _, _, err := search(t, lease); err != nil {
+		t.Fatal(err)
+	}
+	e.nativeInventory.Close()
+	e.nativeInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		scans.Add(1)
+		return watch.Scan(ctx, e.watchOptions)
+	})
+	before := scans.Load()
+	m.sweep()
+	if got := scans.Load() - before; got != 1 {
+		t.Fatalf("a sweep after a request made %d observations, want one", got)
 	}
 }
 

@@ -90,7 +90,7 @@ func (p *deliveryPin) release() {
 		m.mu.Lock()
 		delete(e.deliveries, p)
 		e.active--
-		e.lastUsed = m.now()
+		e.use(m.now(), false)
 		m.deliveries--
 		m.clientDeliveries[p.clientID]--
 		if m.clientDeliveries[p.clientID] == 0 {

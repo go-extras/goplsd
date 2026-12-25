@@ -59,7 +59,8 @@ type entry struct {
 	failure          error
 	active           int
 	leases           map[*Lease]struct{}
-	lastUsed         time.Time
+	lastUsed         time.Time // also by a load ahead, which keeps the entry
+	asked            time.Time // last use by a client, or the last build
 	observed         time.Time // last background observation
 	instance         uint64
 	recoveryAttempts int
@@ -74,6 +75,14 @@ type entry struct {
 	retireOnce       sync.Once
 	retireErr        error
 	cleanupFinished  bool
+}
+
+// use notes a use of the entry. A load ahead only keeps it. It requires m.mu.
+func (e *entry) use(now time.Time, ahead bool) {
+	e.lastUsed = now
+	if !ahead {
+		e.asked = now
+	}
 }
 
 type equivalentCheckoutScanner func(context.Context, watch.Options, watch.Snapshot, string, string, string, string) (watch.Snapshot, bool, error)
@@ -274,7 +283,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
 			m.nextInstance++
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), asked: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if demand.cancels {
@@ -379,9 +388,9 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			return nil, err
 		}
 		lifetime, stop := context.WithCancel(e.ctx)
-		lease := &Lease{manager: m, entry: e, clientID: clientID, ctx: lifetime, cancel: stop}
+		lease := &Lease{manager: m, entry: e, clientID: clientID, ahead: demand.spare, ctx: lifetime, cancel: stop}
 		e.leases[lease] = struct{}{}
-		e.lastUsed = m.now()
+		e.use(m.now(), lease.ahead)
 		if e.state == "idle" {
 			e.state = "ready"
 		}
@@ -673,7 +682,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			e.failure = nil
 			e.fresh = true
 			e.state = "ready"
-			e.lastUsed = m.now()
+			e.use(m.now(), false)
 			m.recordAnalysisLocked(e)
 			m.mu.Unlock()
 			return nil
@@ -1062,13 +1071,18 @@ func (m *Manager) sweep() {
 }
 
 // restingLocked tells whether the next background observation of an entry can
-// wait because no request has used it for a while. It requires m.mu.
+// wait. The observation only finds out that the entry has changed, and the next
+// request looks at the files itself. So one change is enough, and the pause grows
+// while no client asks. It requires m.mu.
 func (m *Manager) restingLocked(e *entry) bool {
 	if e.active > 0 {
 		return false
 	}
+	if e.state == "degraded" {
+		return true
+	}
 	now := m.now()
-	pause := watch.IdlePause(now.Sub(e.lastUsed), m.options.PollInterval)
+	pause := watch.IdlePause(now.Sub(e.asked), m.options.PollInterval)
 	return pause > m.options.PollInterval && now.Sub(e.observed) < pause
 }
 
@@ -1389,8 +1403,8 @@ func (m *Manager) LastUse() (time.Time, bool) {
 		if e.active > 0 || e.state == "creating" || e.state == "initializing" {
 			return time.Time{}, false
 		}
-		if e.lastUsed.After(last) {
-			last = e.lastUsed
+		if e.asked.After(last) {
+			last = e.asked
 		}
 	}
 	quiet := !m.closed && len(m.retiring) == 0 && m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0

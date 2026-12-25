@@ -20,6 +20,7 @@ type Lease struct {
 	manager     *Manager
 	entry       *entry
 	clientID    string
+	ahead       bool // no client holds it
 	ctx         context.Context
 	cancel      context.CancelFunc
 	mu          sync.Mutex
@@ -52,7 +53,7 @@ func (l *Lease) Release() error {
 		m, e := l.manager, l.entry
 		m.mu.Lock()
 		delete(e.leases, l)
-		e.lastUsed = m.now()
+		e.use(m.now(), l.ahead)
 		if len(e.leases) == 0 && e.state == "ready" {
 			e.state = "idle"
 		}
@@ -179,7 +180,7 @@ func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence 
 	finish := func() {
 		m.mu.Lock()
 		e.active--
-		e.lastUsed = m.now()
+		e.use(m.now(), false)
 		m.mu.Unlock()
 		permit.release()
 		cleanup()
@@ -482,7 +483,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	e.fresh = true
 	e.failure = nil
 	e.state = "ready"
-	e.lastUsed = m.now()
+	e.use(m.now(), false)
 	m.recordAnalysisLocked(e)
 	return nil
 }

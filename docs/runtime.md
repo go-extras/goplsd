@@ -791,7 +791,8 @@ has limits:
   one of two or three. With a limit of one there is no such load.
 - It loads each module at most once a minute. With an `--idle-ttl` of more than a
   minute, this also keeps a project open while the agent works there without
-  goplsd.
+  goplsd. It does not count as a question, so the background checks of the files
+  slow down as in any project that nobody asks about.
 
 ### Work with a project that has missing dependencies
 
@@ -1153,7 +1154,10 @@ classes, which add up to `totalBytes`. `heapReleasedBytes` has been returned to
 the operating system. `metadataBytes` (span, cache and other runtime metadata)
 mostly stays sized for the largest heap the process has reached; parts of it,
 such as the collector's work buffers, can shrink again.
-Idle unleased keepers expire after five minutes. Shards also have a cumulative
+Idle unleased keepers expire after five minutes. A background check looks for
+changed files every second after a request, and every 30 seconds after five
+minutes without one. When it has found a change, it stops until the next request,
+which looks at the files itself. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
 An indexed `CallTool` read releases its active-operation slot before the
