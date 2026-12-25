@@ -113,10 +113,16 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 			}
 		}()
 	}
-	if purpose == attachAhead && s.replacesContext(*resolved) {
-		return nil, nil // Its clients have not asked for the new one.
+	if purpose == attachAhead {
+		// Only a client replaces the older contexts.
+		if s.hasOlderContext(*resolved) {
+			return nil, nil
+		}
+		err = s.checkResolution(ctx, *resolved)
+	} else {
+		err = s.retireSuperseded(ctx, *resolved, beforeClose)
 	}
-	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	if specErr != nil {
@@ -202,9 +208,9 @@ func (s *Service) supersededLocked(resolved workspace.Context) (ids []string) {
 	return ids
 }
 
-// replacesContext reports whether an attach would close a context that can have
-// clients.
-func (s *Service) replacesContext(resolved workspace.Context) bool {
+// hasOlderContext reports whether a superseded context can have clients. They
+// keep it until they ask again.
+func (s *Service) hasOlderContext(resolved workspace.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	superseded := s.supersededLocked(resolved)

@@ -23,6 +23,8 @@ const (
 	maxChoices = 1024 // that an answer can have
 	// Each lookup starts a few short Git and Go processes.
 	maxChoiceWorkers = 8
+	// The user can change the registrations while Git runs.
+	registrationAttempts = 3
 )
 
 type choiceTarget struct {
@@ -181,19 +183,22 @@ func (s *Service) targetsAt(ctx context.Context, projects []project.Project, pat
 	if err != nil {
 		return nil, err
 	}
-	targets, unknown := s.targetsOf(ctx, projects, directory, ahead)
-	if codeOf(unknown) != contract.CodeUnknownContext {
-		return targets, unknown
-	}
-	added, err := s.addWorktree(ctx, projects, directory, !ahead)
-	if err != nil {
-		return nil, err
-	}
-	if !added {
-		return nil, unknown
-	}
-	if projects, err = s.registry.List(ctx); err != nil {
-		return nil, err
+	for range registrationAttempts {
+		targets, unknown := s.targetsOf(ctx, projects, directory, ahead)
+		if codeOf(unknown) != contract.CodeUnknownContext {
+			return targets, unknown
+		}
+		added, err := s.addWorktree(ctx, projects, directory, !ahead)
+		switch {
+		case codeOf(err) == contract.CodeStaleGeneration: // The registrations have changed meanwhile.
+		case err != nil:
+			return nil, err
+		case !added:
+			return nil, unknown
+		}
+		if projects, err = s.registry.List(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return s.targetsOf(ctx, projects, directory, ahead)
 }

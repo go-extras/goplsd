@@ -74,13 +74,18 @@ func (r *Registry) Add(ctx context.Context, config Config) (Project, error) {
 	return r.add(ctx, config, nil, nil)
 }
 
-// AddFrom adds a registration with the settings of another one. It fails if
-// that one has changed or is gone. With a worktree, it is like AddWorktree.
-func (r *Registry) AddFrom(ctx context.Context, source Project, config Config, worktree *Worktree) (Project, error) {
-	return r.add(ctx, config, worktree, &source)
+// AddAfter adds a registration that follows from all the others, as List has
+// returned them. It fails if one of them has changed or is new. With a worktree,
+// it is like AddWorktree.
+func (r *Registry) AddAfter(ctx context.Context, known []Project, config Config, worktree *Worktree) (Project, error) {
+	return r.add(ctx, config, worktree, func(projects []diskProject) bool {
+		return len(projects) == len(known) && !slices.ContainsFunc(projects, func(p diskProject) bool {
+			return !slices.ContainsFunc(known, func(k Project) bool { return k.ID == p.ID && k.Revision == p.Revision })
+		})
+	})
 }
 
-func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, source *Project) (result Project, err error) {
+func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, current func([]diskProject) bool) (result Project, err error) {
 	config, err = Validate(config)
 	if err != nil {
 		return Project{}, err
@@ -90,9 +95,6 @@ func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, s
 		return Project{}, registryError(contract.CodeInvalidConfiguration, err)
 	}
 	err = r.transaction(ctx, func(state *diskState) (bool, error) {
-		if source != nil && !slices.ContainsFunc(state.Projects, func(p diskProject) bool { return p.ID == source.ID && p.Revision == source.Revision }) {
-			return false, registryError(contract.CodeStaleGeneration, nil)
-		}
 		for _, existing := range state.Projects {
 			if samePath(existing.ResolvedRoot, resolved) {
 				comparison := config
@@ -106,6 +108,9 @@ func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree, s
 				}
 				return false, nil
 			}
+		}
+		if current != nil && !current(state.Projects) {
+			return false, registryError(contract.CodeStaleGeneration, nil)
 		}
 		if len(state.Projects) >= projectLimit {
 			return false, registryError(contract.CodeResourceExhausted, nil)

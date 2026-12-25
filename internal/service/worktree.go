@@ -35,13 +35,13 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 	if err != nil || len(relatives) == 0 {
 		return false, err
 	}
-	config, source := project.Config{Discovery: "none"}, (*project.Project)(nil)
+	config := project.Config{Discovery: "none"}
 	original, err := closestRelative(relatives, directory)
 	switch {
 	case err != nil:
 		return false, err
 	case original != nil:
-		config, source = inWorktree(original.project.Config, original.project.ResolvedRoot, original.root), &original.project
+		config = inWorktree(original.project.Config, original.project.ResolvedRoot, original.root)
 	case !newProjects:
 		return false, nil
 	default:
@@ -50,7 +50,7 @@ func (s *Service) addWorktree(ctx context.Context, projects []project.Project, d
 			return false, nil
 		}
 	}
-	_, err = s.register(ctx, config, source)
+	_, err = s.register(ctx, config, projects)
 	if codeOf(err) == contract.CodeConflict {
 		return true, nil // Another client was faster.
 	}
@@ -137,13 +137,13 @@ func closestRelative(relatives []relative, directory string) (*relative, error) 
 
 // register adds a registration that no user asked for. In a linked worktree it
 // goes with the worktree. Nothing is lost then: the next session there makes a
-// new one. The settings can come from source, which the user can have changed
-// while Git ran.
-func (s *Service) register(ctx context.Context, config project.Config, source *project.Project) (project.Project, error) {
+// new one. If the settings follow from the known registrations, these must still
+// be the same, because the user can have changed one while Git ran.
+func (s *Service) register(ctx context.Context, config project.Config, known []project.Project) (project.Project, error) {
 	add := func(worktree *project.Worktree) (project.Project, error) {
 		switch {
-		case source != nil:
-			return s.registry.AddFrom(ctx, *source, config, worktree)
+		case known != nil:
+			return s.registry.AddAfter(ctx, known, config, worktree)
 		case worktree != nil:
 			return s.registry.AddWorktree(ctx, config, *worktree)
 		}

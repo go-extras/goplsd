@@ -177,7 +177,7 @@ func TestLoadAheadKeepsAnOlderContext(t *testing.T) {
 	clear(s.ahead.asked)
 	c.Assert(codeOf(s.LoadAhead(t.Context(), in("app"))), qt.Equals, contract.CodeBackendFailure)
 	_, known := s.contexts[old.ID]
-	c.Assert(known, qt.IsFalse)
+	c.Assert(known, qt.IsTrue) // Only a client replaces it.
 
 	// A failed context without clients does not count.
 	c.Assert(os.WriteFile(in("app/go.mod"), []byte("module example.com/again\n\ngo 1.26.11\n"), 0o600), qt.IsNil)

@@ -198,7 +198,8 @@ func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID 
 }
 
 // AcquireAhead loads a context before a client asks for it. It fails if that
-// needs the place of another context, even of an idle one. Like after
+// needs the place of another context, even of an idle one, or if the context
+// has failed and still has clients. Like after
 // AcquireInitialization, the build goes on without the caller, because a client
 // can already wait for it. It also fails if limit builds go on for nobody else.
 func (m *Manager) AcquireAhead(parent context.Context, spec Spec, clientID string, limit int) (*Lease, error) {
@@ -319,7 +320,11 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		}
 		if e.failure != nil && (e.session == nil || e.state == "failed") {
 			err, revision, retained := e.failure, e.inventory.Revision, e.session
+			used := len(e.leases) != 0
 			m.mu.Unlock()
+			if demand.spare && used {
+				return nil, err // Another try would end these leases.
+			}
 			if abandoned && retained != nil {
 				// The canceled build may still own a keeper whose Close timed out.
 				// A later caller joins its cleanup under its own request budget.
@@ -391,17 +396,24 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 }
 
 // spareBuildsLocked counts the unfinished builds that no client has asked for.
+// A removed one can still need time to end.
 func (m *Manager) spareBuildsLocked() int {
 	count := 0
-	for _, e := range m.entries {
+	add := func(e *entry) {
 		if !e.spare {
-			continue
+			return
 		}
 		select {
 		case <-e.ready:
 		default:
 			count++
 		}
+	}
+	for _, e := range m.entries {
+		add(e)
+	}
+	for e := range m.retiring {
+		add(e)
 	}
 	return count
 }
