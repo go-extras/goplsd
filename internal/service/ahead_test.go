@@ -107,6 +107,7 @@ func TestLoadAheadOfTheFirstQuestion(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 1)
 	c.Assert(status.Contexts[0].ContextID, qt.Equals, choices[0].ContextID)
+	c.Assert(s.Loaded(bridge.Selection{Root: in("app-fix")}), qt.IsFalse) // It failed.
 	c.Assert(choices[0].Root, qt.Equals, in("app-fix"))
 }
 

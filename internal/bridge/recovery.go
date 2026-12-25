@@ -320,19 +320,23 @@ func patience(ctx context.Context) time.Duration {
 }
 
 // settle waits for the running load, if any. With a partial answer at hand, it
-// waits only during the first part of the load. After that part it also returns
-// if the load cannot end without the user.
+// waits only during the first part of the load, unless the project is loaded
+// already and just this connection is slow on a busy machine. After that part it
+// also returns if the load cannot end without the user.
 func (c *connection) settle(ctx context.Context, partial bool) error {
 	c.mu.Lock()
-	loading, started := c.loading, c.loadStarted
+	loading, started, target := c.loading, c.loadStarted, c.target
 	c.mu.Unlock()
 	if loading == nil {
 		return nil
 	}
 	end := time.Now().Add(patience(ctx))
 	finished, err := settled(ctx, loading, min(time.Until(end), time.Until(started.Add(partialWait))))
-	if finished || partial || err != nil {
+	if finished || err != nil {
 		return err
+	}
+	if source, ok := c.router.(SourceRouter); partial && !(ok && source.Loaded(target)) {
+		return nil
 	}
 	if err := c.blockedAccess(ctx); err != nil {
 		return err

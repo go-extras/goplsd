@@ -137,12 +137,20 @@ func runSavedNavigationMatchesPinnedLSP(t *testing.T, setup editorFixtureSetup) 
 	const source = "package fixture\r\n\r\nfunc Marker() {}\r\nfunc Use() { /* 🌕 */ Marker() }\r\n"
 	path := filepath.Join(f.root, "api.go")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	c.Assert(f.s.Loaded(bridge.Selection{Root: f.root}), qt.IsFalse)
 	binding, err := f.s.Attach(ctx, bridge.Selection{Root: f.root}, "saved-navigation")
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
 	checked, ok := binding.(*checkedBinding)
 	c.Assert(ok, qt.IsTrue)
 	lease := checked.lease
+	id := lease.Metadata().Identity.ContextID
+	for _, selection := range []bridge.Selection{{Root: f.root}, {ContextID: id}, {Root: f.root, ContextID: id}} {
+		c.Check(f.s.Loaded(selection), qt.IsTrue, qt.Commentf("%+v", selection))
+	}
+	for _, selection := range []bridge.Selection{{Root: filepath.Dir(f.root)}, {ContextID: "c-other"}, {Root: f.root, ContextID: "c-other"}, {}} {
+		c.Check(f.s.Loaded(selection), qt.IsFalse, qt.Commentf("%+v", selection))
+	}
 	c.Assert(checked.resolved.Profile.GOOS, qt.Equals, "linux")
 	oracle, closeOracle := openDifferentialOracle(t, ctx, f, f.root)
 	defer closeOracle()

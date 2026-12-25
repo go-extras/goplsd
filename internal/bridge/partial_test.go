@@ -21,7 +21,10 @@ type sourceRouter struct {
 	*testRouter
 	asked  atomic.Int32
 	refuse bool
+	loaded bool // for other clients
 }
+
+func (r *sourceRouter) Loaded(selection Selection) bool { return r.loaded && selection.Root == "/a" }
 
 func (*sourceRouter) SourceTools() []string { return []string{"go_native"} }
 
@@ -237,6 +240,39 @@ func TestShortLoadHasNoPartialAnswer(t *testing.T) {
 		c.Assert(router.asked.Load(), qt.Equals, int32(0))
 		closeClient()
 	})
+}
+
+// On a busy machine, the checks of a new connection can take longer than the
+// first part of a load. The project itself is ready.
+func TestSlowConnectionToALoadedProject(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name          string
+		checks, waits time.Duration
+		partial       bool
+	}{
+		{"slow", partialWait + 3*time.Second, partialWait + 3*time.Second, false},
+		{"too slow", time.Minute, loadWait, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				router := &sourceRouter{loaded: true, testRouter: &testRouter{onInitialize: func(ctx context.Context) error {
+					wait(ctx, test.checks)
+					return ctx.Err()
+				}}}
+				client, closeClient := partialClient(t, router)
+				start := time.Now()
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
+				c.Assert(err, qt.IsNil)
+				c.Assert(time.Since(start), qt.Equals, test.waits)
+				details, _ := partialDetails(t, result)
+				c.Assert(details.Basis != "", qt.Equals, test.partial)
+				closeClient()
+			})
+		})
+	}
 }
 
 // If the source files have no answer, the call waits like any other.

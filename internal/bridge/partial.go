@@ -43,6 +43,9 @@ type SourceAnswer struct {
 type SourceRouter interface {
 	SourceTools() []string
 	SourceAnswer(ctx context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error)
+	// Loaded reports whether the project of a selection is ready for other
+	// clients. A new connection then only waits for its checks.
+	Loaded(selection Selection) bool
 }
 
 // BuildBinding tells what an answer of the engine leaves out, because the

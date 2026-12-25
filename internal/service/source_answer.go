@@ -27,6 +27,26 @@ const maxSourceAnswers = 2
 // SourceTools returns the Go tools that SourceAnswer can answer.
 func (*Service) SourceTools() []string { return sourceview.Tools() }
 
+// Loaded reports whether a context for the directory of a selection is ready.
+func (s *Service) Loaded(selection bridge.Selection) bool {
+	root, err := project.CanonicalPath(selection.Root)
+	if err != nil && selection.ContextID == "" {
+		return false
+	}
+	ready := make(map[string]bool)
+	for _, status := range s.manager.Status().Contexts {
+		ready[status.ContextID] = status.State == "ready"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, record := range s.contexts {
+		if ready[id] && (id == selection.ContextID || selection.ContextID == "" && record.Context.Root == root) {
+			return true
+		}
+	}
+	return false
+}
+
 // SourceAnswer answers a Go tool from the source files of a project that is
 // not loaded. It needs the registration and the build of the project, but no
 // inventory, index or engine, and it does not create a context.
