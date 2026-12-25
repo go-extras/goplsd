@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -119,6 +120,45 @@ func TestAnswersOfGoFollowTheCompiler(t *testing.T) {
 	again, asked := s.resolve(t, p, root)
 	c.Assert(asked, qt.IsTrue)
 	c.Assert(again.ID, qt.Equals, without.ID)
+}
+
+// Go rejects a compiler from a relative directory in PATH and then has none.
+func TestAnswersOfGoFollowARelativeDirectory(t *testing.T) {
+	c := qt.New(t)
+	s := newGoSession(t)
+	root := canonical(t, t.TempDir())
+	singleModule(t, root, "example.com/plain")
+	p := plainProject(t, root)
+	addCompiler := func(path string) {
+		writeFixture(t, path, "")
+		// #nosec G302 -- The test's compiler must be executable, but nothing runs it.
+		c.Assert(os.Chmod(path, 0o700), qt.IsNil)
+	}
+	addCompiler(s.compiler)
+	search := func(directories ...string) {
+		environment := environmentMap(s.resolver.environment)
+		environment["PATH"] = strings.Join(directories, string(filepath.ListSeparator))
+		s.resolver.environment = environmentList(environment)
+	}
+	absolute := filepath.Dir(s.compiler)
+
+	search(absolute, "tools")
+	resolved, _ := s.resolve(t, p, root)
+	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
+	_, asked := s.resolve(t, p, root)
+	c.Assert(asked, qt.IsFalse) // It does not get as far as the relative one.
+
+	search("tools", absolute)
+	resolved, _ = s.resolve(t, p, root)
+	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
+	c.Assert(os.Mkdir(filepath.Join(root, "tools"), 0o700), qt.IsNil)
+	relative := filepath.Join(root, "tools", filepath.Base(s.compiler))
+	addCompiler(relative)
+	resolved, _ = s.resolve(t, p, root)
+	c.Assert(resolved.Profile.CGO, qt.Equals, "0")
+	c.Assert(os.Remove(relative), qt.IsNil)
+	resolved, _ = s.resolve(t, p, root)
+	c.Assert(resolved.Profile.CGO, qt.Equals, "1")
 }
 
 func TestAnswersOfGoFollowTheWorkspaceFile(t *testing.T) {

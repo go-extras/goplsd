@@ -55,6 +55,9 @@ func TestQueryQuestions(t *testing.T) {
 		{"--search --tests Lease", []queryQuestion{{Search: "Lease", Tests: true}}},
 		{"--package net/http", []queryQuestion{{Package: "net/http"}}},
 		{"-- -x", []queryQuestion{{Symbol: "-x"}}},
+		{"Open --refs -- -x --callers", []queryQuestion{{Symbol: "Open"}, {Symbol: "-x", Show: refs}, {Symbol: "--callers", Show: refs}}},
+		{"--search Lease --search", []queryQuestion{{Search: "Lease"}}},
+		{"--refs Open --callers --refs", []queryQuestion{{Symbol: "Open", Show: []string{"references", "callers"}}}},
 	} {
 		t.Run(test.arguments, func(t *testing.T) {
 			c := qt.New(t)

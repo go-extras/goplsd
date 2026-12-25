@@ -3,13 +3,16 @@ package reminder_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,6 +53,7 @@ func project(c *qt.C) string {
 		"app/go.mod":           "module example.com/app\n",
 		"app/lease/lease.go":   leaseFile,
 		"app/lease/broken.go":  "package lease\n\nfunc Half() {\n",
+		"app/-flag.go":         "package app\n",
 		"other/go.mod":         "module example.com/other\n",
 		"other/other.go":       "package other\n",
 		"scripts/generated.go": "package scripts\n",
@@ -240,6 +244,7 @@ func TestShellCommands(t *testing.T) {
 		{"lines in the wrong order", `sed -n '13,10p' lease/lease.go`, ""},
 		{"lines without a declaration", `sed -n '2,4p' lease/lease.go`, ""},
 		{"lines of a broken file", `sed -n '3,4p' lease/broken.go`, `goplsd query lease/broken.go:3-4`},
+		{"file like a flag", `grep -n '^func ' -- ./-flag.go`, `goplsd query ./-flag.go`},
 		{"lines of a missing file", `sed -n '3,4p' lease/absent.go`, ""},
 		{"edit", `sed -i '' 's/a/b/' lease/lease.go`, ""},
 		{"other command", `go build ./...`, ""},
@@ -442,7 +447,6 @@ func TestStartOfAnAgent(t *testing.T) {
 		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
 		c.Assert(os.WriteFile(in(name), nil, 0o600), qt.IsNil)
 	}
-	c.Assert(os.Symlink(in("app"), in("link")), qt.IsNil)
 	const shell, tool = "goplsd query --refs Lease.Release", `{"queries":[{"symbol":"Lease.Release"}`
 	for _, test := range []struct {
 		name, event, shell string
@@ -467,6 +471,13 @@ func TestStartOfAnAgent(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
+			if test.shell == "link" {
+				err := os.Symlink(in("app"), in("link"))
+				if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+					t.Skip("Windows symlink privilege is unavailable")
+				}
+				c.Assert(err, qt.IsNil)
+			}
 			start := map[string]any{"hook_event_name": test.event, "session_id": "one", "cwd": in(test.shell), "source": "startup"}
 			session := reminder.Session{Project: in("app"), Marks: c.TempDir(), Now: time.Now()}
 			switch {

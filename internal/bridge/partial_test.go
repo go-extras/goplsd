@@ -24,7 +24,9 @@ type sourceRouter struct {
 	loaded bool // for other clients
 }
 
-func (r *sourceRouter) Loaded(selection Selection) bool { return r.loaded && selection.Root == "/a" }
+func (r *sourceRouter) Loaded(_ context.Context, selection Selection) bool {
+	return r.loaded && selection.Root != "/cold"
+}
 
 func (*sourceRouter) SourceTools() []string { return []string{"go_native"} }
 
@@ -269,6 +271,37 @@ func TestSlowConnectionToALoadedProject(t *testing.T) {
 				c.Assert(time.Since(start), qt.Equals, test.waits)
 				details, _ := partialDetails(t, result)
 				c.Assert(details.Basis != "", qt.Equals, test.partial)
+				closeClient()
+			})
+		})
+	}
+}
+
+// The launcher finds the project while the first call waits already.
+func TestLoadedProjectIsTheOneOfTheLookup(t *testing.T) {
+	t.Parallel()
+	for root, waits := range map[string]time.Duration{"/a": loadWait, "/cold": partialWait} {
+		t.Run(root, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				router := &sourceRouter{loaded: true, testRouter: &testRouter{onInitialize: func(ctx context.Context) error {
+					wait(ctx, time.Minute)
+					return ctx.Err()
+				}}}
+				lookup := make(chan Lookup, 1)
+				client, closeClient := connectClientTestWithLookup(t, router, Selection{Multi: true, Resilient: true}, lookup,
+					mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
+				start := time.Now()
+				go func() {
+					time.Sleep(time.Second)
+					lookup <- Lookup{Root: root}
+				}()
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
+				c.Assert(err, qt.IsNil)
+				c.Check(time.Since(start), qt.Equals, waits)
+				details, _ := partialDetails(t, result)
+				c.Assert(details.Basis, qt.Not(qt.Equals), "")
 				closeClient()
 			})
 		})

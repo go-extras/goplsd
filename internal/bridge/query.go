@@ -583,10 +583,12 @@ func writeParts(parts []queryPart, shell bool) (answer string, cut int) {
 	}
 	titles := make([]string, len(parts))
 	room := size - head.Len()
+	// A title can have several paths, as in "source of /a/b.go:3|/a/c.go:4".
+	below := regexp.MustCompile(`(^|[ |])` + regexp.QuoteMeta(strings.TrimSuffix(root, "/")+"/"))
 	for i, part := range parts {
 		title := part.title
 		if root != "" {
-			title = strings.ReplaceAll(title, strings.TrimSuffix(root, "/")+"/", "")
+			title = below.ReplaceAllString(title, "$1")
 		}
 		titles[i] = "\n# " + shortened(title, maxQueryTitle)
 		if part.failed {

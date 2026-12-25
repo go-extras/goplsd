@@ -435,8 +435,10 @@ func TestQueryTitlesAreBelowTheProject(t *testing.T) {
 	text, _ := writeParts([]queryPart{
 		{title: "1. source of " + root + "/lease/lease.go:1-20", texts: []string{"Paths are relative to " + root + "\n\ncode"}},
 		{title: "2. declarations of " + root + "else/a.go", texts: []string{"others"}},
+		{title: "3. source of " + root + "/b" + root + "/c.go:3|" + root + "/d.go:4", texts: []string{"more"}},
 	}, false)
-	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. source of lease/lease.go:1-20", "code", "", "# 2. declarations of "+root+"else/a.go", "others"))
+	c.Assert(text, qt.Equals, askedFor("Paths are relative to "+root, "", "# 1. source of lease/lease.go:1-20", "code", "", "# 2. declarations of "+root+"else/a.go", "others",
+		"", "# 3. source of b"+root+"/c.go:3|d.go:4", "more"))
 }
 
 // Code can have the sentence about the paths, too.

@@ -325,7 +325,7 @@ func patience(ctx context.Context) time.Duration {
 // also returns if the load cannot end without the user.
 func (c *connection) settle(ctx context.Context, partial bool) error {
 	c.mu.Lock()
-	loading, started, target := c.loading, c.loadStarted, c.target
+	loading, started := c.loading, c.loadStarted
 	c.mu.Unlock()
 	if loading == nil {
 		return nil
@@ -336,7 +336,10 @@ func (c *connection) settle(ctx context.Context, partial bool) error {
 		return err
 	}
 	if partial {
-		if source, ok := c.router.(SourceRouter); !ok || !source.Loaded(target) {
+		c.mu.Lock()
+		target := c.target // A look-up can have found it only now.
+		c.mu.Unlock()
+		if source, ok := c.router.(SourceRouter); !ok || !target.selected() || !source.Loaded(ctx, target) {
 			return nil
 		}
 	}

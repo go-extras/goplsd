@@ -56,16 +56,16 @@ const (
 // The texts for the start of an agent. A shell line of an agent has several
 // steps, and a command can be one of them.
 const (
-	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use this shell command in place of grep, rg and sed. It is exact, and one command takes several questions:
+	shellIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use this shell command in place of grep, rg and sed. One command takes several questions:
 goplsd query Lease.Release lease.go:NewLease lease.go:120-160 (source of declarations)
 goplsd query --refs Lease.Release (all uses; --callers and --callees show calls)
 goplsd query --search Lease (parts of names)
 goplsd query ./store store.go (what a package or a file declares)
 goplsd query NewLease --refs Lease.Release --search Pool (each flag is for the questions after it)
-It works in each worktree. Comments, strings and other files still need a text search.`
-	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. It is exact, and one call takes several questions:
+The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`
+	toolIntroduction = `goplsd knows the Go code of this project with its types, scopes and build tags. For Go code, use its MCP tool go_query in place of grep, rg and sed. One call takes several questions:
 {"queries":[{"symbol":"Lease.Release"},{"symbol":"lease.go:120-160"},{"symbol":"NewLease","show":["references"]},{"search":"Lease"},{"file":"store/store.go"}]}
-For another worktree, set dir. Comments, strings and other files still need a text search.`
+The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the call later. For another worktree, set dir. Comments, strings and other files still need a text search.`
 )
 
 // call is what Claude Code and Codex tell a hook about a tool call. Codex
@@ -420,6 +420,9 @@ func shellQuery(asked []lookup, searched, dir string) string {
 	near := func(file string) string {
 		if relative, err := filepath.Rel(dir, file); err == nil && moduleOf(file) == module {
 			file = relative
+		}
+		if strings.HasPrefix(file, "-") {
+			file = "./" + file // It would be a flag.
 		}
 		return filepath.ToSlash(file)
 	}

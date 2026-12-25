@@ -162,7 +162,7 @@ func parseQuery(args []string) (queryOptions, error) {
 		choose(s.flag)
 	}
 	first := 0 // of the questions with the same flags
-	for rest := args; ; rest = fs.Args()[1:] {
+	for rest, plain := args, false; !plain; rest = fs.Args()[1:] {
 		if err := fs.Parse(rest); err != nil {
 			return opt, err
 		}
@@ -173,12 +173,23 @@ func parseQuery(args []string) (queryOptions, error) {
 			flags, next, first = next, nil, len(opt.questions)
 		}
 		opt.questions = append(opt.questions, queryArgument{fs.Arg(0), flags})
+		if parsed := len(rest) - fs.NArg(); parsed > 0 && rest[parsed-1] == "--" {
+			plain = true // All others are questions, too.
+			for _, text := range fs.Args()[1:] {
+				opt.questions = append(opt.questions, queryArgument{text, flags})
+			}
+		}
 	}
 	if len(opt.questions) == 0 {
 		return opt, errors.New("query needs a name, a place or a file; run goplsd query --help")
 	}
-	for i := range opt.questions[first:] { // Flags at the end have no question after them.
-		opt.questions[first+i].flags = slices.Concat(flags, next)
+	for _, name := range next { // Flags at the end have no question after them.
+		if !slices.Contains(flags, name) {
+			flags = append(slices.Clip(flags), name)
+		}
+	}
+	for i := range opt.questions[first:] {
+		opt.questions[first+i].flags = flags
 	}
 	searches := false
 	for _, question := range opt.questions {

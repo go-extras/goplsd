@@ -41,11 +41,19 @@ const (
 type compilerEvidence struct {
 	name, path string
 	found      bool
+	sure       bool // It does not depend on the current directory.
 }
 
 func searchCompiler(name, path string) compilerEvidence {
-	_, err := executablePath(name, map[string]string{"PATH": path})
-	return compilerEvidence{name: name, path: path, found: err == nil}
+	// Go also looks into relative directories, but does not use a compiler from
+	// there. If one comes first, it has no compiler at all.
+	directories := filepath.SplitList(path)
+	relative := slices.IndexFunc(directories, func(directory string) bool { return !filepath.IsAbs(directory) })
+	if relative >= 0 {
+		directories = directories[:relative]
+	}
+	_, err := executablePath(name, map[string]string{"PATH": strings.Join(directories, string(filepath.ListSeparator))})
+	return compilerEvidence{name: name, path: path, found: err == nil, sure: err == nil || relative < 0}
 }
 
 func (e compilerEvidence) same() bool {
@@ -288,7 +296,7 @@ func cgoDecision(environment, effective map[string]string) (compiler compilerEvi
 		return compilerEvidence{}, effective["CGO_ENABLED"] == "0"
 	}
 	compiler = searchCompiler(effective["CC"], environment["PATH"])
-	return compiler, compiler.found == (effective["CGO_ENABLED"] == "1")
+	return compiler, compiler.sure && compiler.found == (effective["CGO_ENABLED"] == "1")
 }
 
 func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, module string, capture func() (profileResolution, error)) (profileResolution, error) {

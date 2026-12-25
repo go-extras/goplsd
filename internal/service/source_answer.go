@@ -28,22 +28,38 @@ const maxSourceAnswers = 2
 func (*Service) SourceTools() []string { return sourceview.Tools() }
 
 // Loaded reports whether a selection means a project that can answer already.
-func (s *Service) Loaded(selection bridge.Selection) bool {
+func (s *Service) Loaded(ctx context.Context, selection bridge.Selection) bool {
 	root, err := project.CanonicalPath(selection.Root)
 	if err != nil && selection.ContextID == "" {
 		return false
 	}
 	contexts := s.manager.Status().Contexts
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var states []string
 	for _, status := range contexts {
-		record, known := s.contexts[status.ContextID]
-		if status.ContextID == selection.ContextID || selection.ContextID == "" && known && record.Context.Root == root {
+		if status.ContextID == selection.ContextID || selection.ContextID == "" && s.isContextOf(ctx, status.ContextID, root, selection.Profile) {
 			states = append(states, status.State)
 		}
 	}
 	return anyLoaded(states)
+}
+
+// isContextOf reports whether a context belongs to a directory and a profile.
+// Without a name, it is the default profile of the project.
+func (s *Service) isContextOf(ctx context.Context, id, root, profile string) bool {
+	s.mu.Lock()
+	record, known := s.contexts[id]
+	s.mu.Unlock()
+	if !known || record.Context.Root != root {
+		return false
+	}
+	if profile == "" {
+		selected, err := s.registry.Get(ctx, record.Context.ProjectID)
+		if err != nil {
+			return false
+		}
+		profile = selected.DefaultProfile
+	}
+	return record.Context.Profile.Name == profile
 }
 
 // anyLoaded reports whether one of the contexts of a directory is loaded and
