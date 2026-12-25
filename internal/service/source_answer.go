@@ -27,24 +27,31 @@ const maxSourceAnswers = 2
 // SourceTools returns the Go tools that SourceAnswer can answer.
 func (*Service) SourceTools() []string { return sourceview.Tools() }
 
-// Loaded reports whether a context for the directory of a selection is ready.
+// Loaded reports whether a selection means a project that can answer already.
 func (s *Service) Loaded(selection bridge.Selection) bool {
 	root, err := project.CanonicalPath(selection.Root)
 	if err != nil && selection.ContextID == "" {
 		return false
 	}
-	ready := make(map[string]bool)
-	for _, status := range s.manager.Status().Contexts {
-		ready[status.ContextID] = status.State == "ready"
-	}
+	contexts := s.manager.Status().Contexts
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for id, record := range s.contexts {
-		if ready[id] && (id == selection.ContextID || selection.ContextID == "" && record.Context.Root == root) {
-			return true
+	var states []string
+	for _, status := range contexts {
+		record, known := s.contexts[status.ContextID]
+		if status.ContextID == selection.ContextID || selection.ContextID == "" && known && record.Context.Root == root {
+			states = append(states, status.State)
 		}
 	}
-	return false
+	return anyLoaded(states)
+}
+
+// anyLoaded reports whether one of the contexts of a directory is loaded and
+// none of them loads. After a change of go.mod, the old one stays for a while.
+func anyLoaded(states []string) bool {
+	loads := []string{"creating", "initializing", "loading"}
+	return (slices.Contains(states, "ready") || slices.Contains(states, "idle")) &&
+		!slices.ContainsFunc(states, func(state string) bool { return slices.Contains(loads, state) })
 }
 
 // SourceAnswer answers a Go tool from the source files of a project that is

@@ -140,7 +140,10 @@ func runSavedNavigationMatchesPinnedLSP(t *testing.T, setup editorFixtureSetup) 
 	c.Assert(f.s.Loaded(bridge.Selection{Root: f.root}), qt.IsFalse)
 	binding, err := f.s.Attach(ctx, bridge.Selection{Root: f.root}, "saved-navigation")
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+	t.Cleanup(func() {
+		c.Check(binding.Release(), qt.IsNil)
+		c.Check(f.s.Loaded(bridge.Selection{Root: f.root}), qt.IsTrue) // without a client
+	})
 	checked, ok := binding.(*checkedBinding)
 	c.Assert(ok, qt.IsTrue)
 	lease := checked.lease
