@@ -85,7 +85,7 @@ func (b *checkedBinding) OtherBuilds(ctx context.Context, meta manager.Metadata,
 		}
 	}
 	supplement, err := files.Supplement(ctx, read, tool, arguments, outcome)
-	other := bridge.OtherBuilds{Text: supplement.Text}
+	other := bridge.OtherBuilds{Text: supplement.Text, Replaces: supplement.Replaces}
 	if supplement.Partial != nil {
 		other.Partial = &bridge.SourceAnswer{Text: supplement.Partial.Text, CanMiss: supplement.Partial.CanMiss}
 	}

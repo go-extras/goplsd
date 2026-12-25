@@ -12,6 +12,9 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 - The tools say that they only read, and have a title. A client can then use them
   without a question for each call.
+- For a name that a package does not have, as in `goplsd query ./store:OpenStore`, the
+  answer says so and lists similar names of the package. Before, it blamed the form
+  of the question.
 - A page about
   [data and privacy](https://github.com/go-extras/goplsd/blob/master/docs/privacy.md).
 

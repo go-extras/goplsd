@@ -94,6 +94,17 @@ func TestSupplementExplainsAWrongCall(t *testing.T) {
 	}, {
 		name: "unknown symbol without a file", tool: "go_symbol_references", arguments: map[string]any{"symbol": "Close"}, outcome: refused,
 	}, {
+		name: "source of an unknown method", tool: "go_symbol_source", arguments: map[string]any{"file": "store/store.go", "symbols": []string{"example.com/app/store.Set.Close"}}, outcome: refused,
+		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Set.Close\".\nSet declares these fields and methods. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n",
+	}, {
+		name: "source of a similar name", tool: "go_symbol_source", arguments: map[string]any{"file": "store/store.go", "symbols": []string{"(*Set).EncodeAll", "Set.Encode"}}, outcome: refused,
+		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Set.EncodeAll\".\nIt declares these symbols with a similar name. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n",
+	}, {
+		name: "source of a known name", tool: "go_symbol_source", arguments: map[string]any{"file": "store/store.go", "symbols": []string{"Close"}},
+	}, {
+		name: "callers of an unknown function", tool: "go_call_hierarchy", arguments: symbol("Close"), outcome: refused,
+		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Close\".\ngo_search finds the symbols of all packages.\n",
+	}, {
 		name: "own package name", tool: "go_symbol_references", arguments: symbol("store.Open"), outcome: refused,
 		want: "In its own package, the name of this symbol is \"Open\".\n",
 	}, {
@@ -121,6 +132,38 @@ func TestSupplementExplainsAWrongCall(t *testing.T) {
 				}
 			}
 			c.Assert(text, qt.Equals, test.want)
+		})
+	}
+}
+
+// The engine blames the form of a name that goplsd has completed itself.
+func TestMissingNameReplacesTheErrorOfTheEngine(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{"go.mod": "module example.com/app\n", "store/store.go": "package store\n\nfunc Open() {}\n"})
+	tree := &savedTree{t: t}
+	tree.scan(root)
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	missing := "The package \"example.com/app/store\" declares no symbol \"Shut\".\n"
+	for _, test := range []struct {
+		name, said, symbol, want string
+		replaces                 bool
+	}{
+		{name: "hyphen in the import path", said: "\"symbol\" failed to parse: 1:12: expected operand, found 'go'", symbol: "Shut", want: missing + "go_search finds the symbols of all packages.\n", replaces: true},
+		{name: "long import path", said: "invalid qualified symbol: expected a.b or a.b.c", symbol: "Shut", want: missing + "go_search finds the symbols of all packages.\n", replaces: true},
+		{name: "similar names elsewhere", said: "failed to resolve name \"Shut\". Similar names:\n- door.Shut door/door.go:7", symbol: "Shut", want: missing + "Similar names:\n- door.Shut door/door.go:7\n", replaces: true},
+		{name: "another error", said: "the project is gone", symbol: "Shut", want: missing + "go_search finds the symbols of all packages.\n"},
+		{name: "known name", said: "failed to resolve name \"Open\"", symbol: "Open"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			arguments, err := json.Marshal(map[string]any{"file": "store/store.go", "symbols": []string{test.symbol}})
+			c.Assert(err, qt.IsNil)
+			got, err := files.Supplement(t.Context(), tree.read, "go_symbol_source", arguments, sourceview.Outcome{Failed: true, Texts: []string{test.said}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Text, qt.Equals, test.want)
+			c.Assert(got.Replaces, qt.Equals, test.replaces)
 		})
 	}
 }

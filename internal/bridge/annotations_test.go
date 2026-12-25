@@ -17,14 +17,21 @@ func TestToolsSayThatTheyOnlyRead(t *testing.T) {
 	defer closeClient()
 	listed, err := client.ListTools(t.Context(), nil)
 	c.Assert(err, qt.IsNil)
-	c.Assert(len(listed.Tools) > 10, qt.IsTrue)
-	for _, tool := range append(listed.Tools, annotated([]*mcp.Tool{searchTool()})...) {
+	seen := make(map[string]bool)
+	for _, tool := range append(listed.Tools, annotated(append(nativeTools(), searchTool()))...) {
+		if tool.Name == "go_native" || tool.Name == "go_vulncheck" {
+			continue // a tool of the test, and one that goplsd neither lists nor runs
+		}
+		seen[tool.Name] = true
 		data, err := json.Marshal(tool.Annotations)
 		c.Assert(err, qt.IsNil)
 		c.Check(tool.Title, qt.Not(qt.Equals), "", qt.Commentf(tool.Name))
 		c.Check(string(data), qt.JSONEquals, map[string]any{
 			"title": tool.Title, "readOnlyHint": true, "idempotentHint": true, "destructiveHint": false, "openWorldHint": false,
 		}, qt.Commentf(tool.Name))
+	}
+	for name := range toolTitles {
+		c.Check(seen[name], qt.IsTrue, qt.Commentf(name))
 	}
 }
 

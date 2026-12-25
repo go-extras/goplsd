@@ -52,6 +52,8 @@ type Supplement struct {
 	Text string
 	// Partial replaces the answer about a file that the engine does not know.
 	Partial *Answer
+	// Replaces is set if Text takes the place of an error that misleads.
+	Replaces bool
 
 	// found has the names of the call that files outside the build declare, so
 	// no other module has to be searched for them.
@@ -185,6 +187,7 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		return supplement, err
 	}
 	hint, err := l.hint(ctx, read, tool, params, outcome)
+	hint, supplement.Replaces = outcome.replaces(hint)
 	supplement.Text += hint
 	said := Outcome{Texts: append(slices.Clone(outcome.Texts), hint)}
 	if tool == "go_workspace" {
