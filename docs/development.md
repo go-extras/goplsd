@@ -344,7 +344,10 @@ check for a single module without a `go.work` file in which no package needs cgo
 For any other load it does, as before, and reports the packages that are missing.
 Resolution writes `GOWORK=off` to the environment of such a module, also if the
 profile does not mention it. The connection of the manager then uses `ServeKeeper`:
-the engine diagnoses the packages when a tool asks, not after the load.
+the engine diagnoses the packages when a tool asks, neither after the load nor
+after a saved edit. An edit that affects at most 64 packages is an exception: the
+engine checks them at once, so that a small module stays prepared. An editor
+session gets its diagnostics as from gopls.
 
 With cgo enabled on macOS, the engine first tries the list without the build
 cache, because `net` and `os/user` need no cgo there. If a package does need
