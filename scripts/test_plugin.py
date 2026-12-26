@@ -17,8 +17,8 @@ PLUGIN = ROOT / "integrations/claude-code/goplsd"
 
 
 class PluginTests(unittest.TestCase):
-    def files(self):
-        return [Path(directory, name) for directory, _, names in os.walk(PLUGIN) for name in names]
+    def entries(self):
+        return [Path(directory, name) for directory, below, names in os.walk(PLUGIN) for name in below + names]
 
     def test_manifest(self):
         manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
@@ -43,11 +43,13 @@ class PluginTests(unittest.TestCase):
                 self.assertTrue((ROOT / page[1]).is_file(), target)
 
     def test_files(self):
-        files = self.files()
-        self.assertLessEqual(len(files), 512)
-        for path in files:
+        entries = self.entries()
+        self.assertLessEqual(len(entries), 512)
+        for path in entries:
             with self.subTest(path=path):
                 self.assertFalse(path.is_symlink())
+                if path.is_dir():
+                    continue
                 self.assertNotIn(path.name, (".DS_Store", "Thumbs.db", "desktop.ini"))
                 self.assertLess(path.stat().st_size, 256 << 10)
                 path.read_text(encoding="utf-8")
@@ -69,7 +71,8 @@ class PluginTests(unittest.TestCase):
         if listed.returncode:
             self.skipTest("needs a Git checkout")
         files = [ROOT / name.decode() for name in listed.stdout.split(b"\0") if name]
-        self.assertLess(len(files), 9_000)  # of 10,000 with the directories
+        folders = {folder for path in files for folder in path.parents if folder.is_relative_to(ROOT)}
+        self.assertLess(len(files) + len(folders), 10_000)
         self.assertLess(sum(path.lstat().st_size for path in files if path.exists()), 230 << 20)  # of 256 MiB
 
 

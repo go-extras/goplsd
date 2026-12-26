@@ -308,6 +308,9 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 	if !l.complete || parsed != len(files) {
 		return "", nil // A file without an answer can declare it.
 	}
+	if !symbolForm.MatchString(own) {
+		return "", nil // The engine explains what is wrong with the form.
+	}
 	subject := "The package"
 	if build != "" {
 		subject = build + "the package"
@@ -333,6 +336,9 @@ const (
 	searchAllPackages = "go_search finds the symbols of all packages.\n"
 	similarNames      = "Similar names:"
 )
+
+// symbolForm matches Name, Type.Member and package.Type.Member.
+var symbolForm = regexp.MustCompile(`^[\pL_][\pL\pN_]*(\.[\pL_][\pL\pN_]*){0,2}$`)
 
 // wrongQuestion has the errors of the engine for a name that it does not find in
 // the scope of a file. They say that the form of the name is wrong, even if

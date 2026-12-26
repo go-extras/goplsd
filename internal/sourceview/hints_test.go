@@ -154,6 +154,7 @@ func TestMissingNameReplacesTheErrorOfTheEngine(t *testing.T) {
 		{name: "long import path", said: "invalid qualified symbol: expected a.b or a.b.c", symbol: "Shut", want: missing + "go_search finds the symbols of all packages.\n", replaces: true},
 		{name: "similar names elsewhere", said: "failed to resolve name \"Shut\". Similar names:\n- door.Shut door/door.go:7", symbol: "Shut", want: missing + "Similar names:\n- door.Shut door/door.go:7\n", replaces: true},
 		{name: "another error", said: "the project is gone", symbol: "Shut", want: missing + "go_search finds the symbols of all packages.\n"},
+		{name: "wrong form", said: "\"symbol\" failed to parse: 1:6: expected ')', found 'EOF'", symbol: "Shut("},
 		{name: "known name", said: "failed to resolve name \"Open\"", symbol: "Open"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
