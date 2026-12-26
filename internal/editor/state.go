@@ -470,6 +470,18 @@ func (s *session) commitRefresh(ctx context.Context, observation refreshObservat
 	return s.commitRefreshTraced(ctx, observation, nil)
 }
 
+// settleLoad tells the upstream with the first observation whether the files
+// are still those from before its load.
+func (s *session) settleLoad(before, after watch.Snapshot) {
+	s.mu.Lock()
+	settled, upstream := s.loadSettled, s.upstream
+	s.loadSettled = true
+	s.mu.Unlock()
+	if settler, ok := upstream.(manager.LoadSettler); ok && !settled {
+		settler.SettleLoad(before, after)
+	}
+}
+
 func (s *session) commitRefreshTraced(ctx context.Context, observation refreshObservation, trace *refreshTrace) error {
 	previous := observation.previous
 	observed := observation.observed
@@ -495,6 +507,7 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
 	}
+	s.settleLoad(previous, snapshot)
 	// An unchanged stable observation has nothing to synchronize with native.
 	// Avoid holding the semantic lane for a protocol fence and a second scan.
 	if !observation.unstable && observed.Revision == snapshot.Revision {

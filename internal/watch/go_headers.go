@@ -28,8 +28,14 @@ type GoHeader [sha256.Size]byte
 // declaration is beyond the bound or later bytes can affect the loader,
 // the caller must use ordinary metadata discovery.
 func ProveGoHeader(data []byte) (GoHeader, bool) {
+	return proveGoHeader(data, false)
+}
+
+// proveGoHeader also accepts a file that imports embed if the caller looks for
+// the embed directives itself.
+func proveGoHeader(data []byte, embed bool) (GoHeader, bool) {
 	data = data[:min(len(data), maxSourceHeaderBytes)]
-	file, end := parseGoHeader(data)
+	file, end := parseGoHeader(data, embed)
 	if end == 0 {
 		return GoHeader{}, false
 	}
@@ -119,18 +125,18 @@ func (o Options) goHeaderLimit(path string) int {
 }
 
 func goHeaderLength(data []byte) int {
-	_, length := parseGoHeader(data)
+	_, length := parseGoHeader(data, false)
 	return length
 }
 
 // parseGoHeader proves a complete package/import header and the first token
 // after it, and returns the length of both. Qualified Go loaders look past the
 // header for embed directives only when embed is imported. Ambiguous syntax
-// and embeds have no proof, and the length is zero.
-func parseGoHeader(data []byte) (*ast.File, int) {
+// has no proof, and the length is zero. An embed has one only if allowed.
+func parseGoHeader(data []byte, embed bool) (*ast.File, int) {
 	set := token.NewFileSet()
 	file, err := parser.ParseFile(set, "", data, parser.ImportsOnly|parser.SkipObjectResolution)
-	if err != nil || importsSpecialPackage(file.Imports) {
+	if err != nil || importsSpecialPackage(file.Imports, embed) {
 		return nil, 0
 	}
 	offset := set.File(file.End()).Offset(file.End())
@@ -153,12 +159,12 @@ func parseGoHeader(data []byte) (*ast.File, int) {
 	return nil, 0
 }
 
-func importsSpecialPackage(imports []*ast.ImportSpec) bool {
+func importsSpecialPackage(imports []*ast.ImportSpec, embed bool) bool {
 	for _, spec := range imports {
 		// Unusual string escapes fall back so the import's decoded form cannot
 		// conceal a package that changes how much input the Go loader reads.
 		literal := spec.Path.Value
-		if !strings.HasPrefix(literal, "\"") || literal == `"embed"` || literal == `"C"` || strings.ContainsAny(literal, "\\\r") {
+		if !strings.HasPrefix(literal, "\"") || literal == `"embed"` && !embed || literal == `"C"` || strings.ContainsAny(literal, "\\\r") {
 			return true
 		}
 	}

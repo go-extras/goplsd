@@ -96,6 +96,7 @@ type session struct {
 	documents      map[string]editguard.Document
 	inventory      watch.Snapshot
 	diskUnstable   bool
+	loadSettled    bool           // the upstream knows about changes during its load
 	fencedDisk     watch.Snapshot // last fenced inventory while a stable observation is pending
 	watchOptions   watch.Options
 	refreshInputs  *watch.Observation[watch.Snapshot]
@@ -263,7 +264,10 @@ func (s *session) forwardInitialize(ctx context.Context, message envelope) error
 	}
 	s.initID = message.key
 	identity := s.identity()
-	upstream, err := s.registry.backend.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	s.mu.Lock()
+	inventory := s.inventory
+	s.mu.Unlock()
+	upstream, err := s.registry.backend.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration, Inventory: inventory, InventoryScope: s.watchOptions})
 	if err != nil {
 		return err
 	}

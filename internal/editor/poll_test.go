@@ -19,7 +19,12 @@ import (
 
 func refreshingProxy(t *testing.T) *proxyFixture {
 	t.Helper()
-	f := proxy(t)
+	return refreshingProxyWith(t, nil)
+}
+
+func refreshingProxyWith(t *testing.T, prepare func(*session)) *proxyFixture {
+	t.Helper()
+	f := newProxyFixture(t, nil, prepare)
 	s := f.session
 	s.editorRoot = s.spec.Root
 	s.watchOptions = watch.Options{Roots: []string{s.spec.Root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8}
@@ -31,6 +36,35 @@ func answerFence(t *testing.T, f *proxyFixture, request envelope) {
 	t.Helper()
 	qt.New(t).Assert(request.Method, qt.Equals, "gopls/sessions")
 	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": map[string]any{"currentClientID": ""}})
+}
+
+type settlingUpstream struct {
+	Upstream
+	settled chan bool // whether the files were unchanged
+}
+
+func (u settlingUpstream) SettleLoad(before, after watch.Snapshot) {
+	u.settled <- before.Revision == after.Revision
+}
+
+// An editor session that loaded what another one has found learns that a file
+// differs before it learns about the change itself, and only once.
+func TestEditorSettlesItsLoadBeforeChanges(t *testing.T) {
+	c := qt.New(t)
+	settled := make(chan bool, 2)
+	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled} })
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	for _, content := range []string{"package first\n", "package second\n"} {
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+		refreshed := make(chan error, 1)
+		go func() { refreshed <- s.refresh(t.Context()) }()
+		c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+		c.Assert(settled, qt.HasLen, 1)
+		answerFence(t, f, receive(t, f.backend, f.backendReader))
+		c.Assert(<-refreshed, qt.IsNil)
+	}
+	c.Assert(<-settled, qt.IsFalse)
 }
 
 func TestEditorRefreshInvalidatesDeliveryAfterConcurrentDiskWrite(t *testing.T) {

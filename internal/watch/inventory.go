@@ -655,6 +655,14 @@ func (f Fingerprint) SameObservation(other Fingerprint) bool {
 	return f == other
 }
 
+// Untouched reports whether nothing was written between two inventories of the
+// same scope. Where the platform records it, this includes a file with its old
+// content again and a file that existed only for a moment. A revision cannot
+// show either of them.
+func Untouched(before, after Snapshot) bool {
+	return before.Revision == after.Revision && maps.Equal(before.Entries, after.Entries)
+}
+
 func failure(code contract.Code, cause error) error {
 	return contract.NewError(code, contract.Identity{}, cause)
 }

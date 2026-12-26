@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/tools/gopls/goplsdengine"
+
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/gosdk"
@@ -127,7 +129,13 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		watcher = subscriptions
 	}
 
-	serveCtx, stop := context.WithCancel(context.Background())
+	var lists *goplsdengine.PackageLists
+	if f.options.Sharing && subscriptions != nil {
+		if scope, inventory, ok := subscriptions.Startup(); ok {
+			lists = engine.lists.forSession(scope, inventory, true)
+		}
+	}
+	serveCtx, stop := context.WithCancel(goplsdengine.WithPackageLists(context.Background(), lists))
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
 	serve := engine.ServeLSP
@@ -135,22 +143,19 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
 		serve = core.ServeKeeper
 	}
-	go func() {
-		leave := engine.sources.enter(spec.Root)
-		serveErr := serve(serveCtx, server)
-		leave()
-		served <- serveErr
-	}()
+	go func() { served <- serve(serveCtx, server) }()
 	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
+		lists.Settle(false)
 		stop()
 		return nil, errors.Join(err, server.Close(), cgo.release(), release())
 	}
-	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir,
+	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir, lists: lists,
 		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo, releaseOverlay: release}
-	s.sessionID, err = s.initialize(ctx, f.options.Sharing && subscriptions != nil, environment)
+	s.sessionID, err = client.InitializeInProcess(ctx)
 	if err != nil {
+		lists.Settle(false)
 		client.Abort()
 		stop()
 		// Wait until the core stops using the cache. The connection ended
@@ -195,10 +200,10 @@ type engineSession struct {
 	// cgo is nil when disabled in the session profile.
 	cgo            *cgoInputs
 	releaseOverlay func() error
+	lists          *goplsdengine.PackageLists // nil without sharing
 
 	mu       sync.Mutex
 	identity contract.Identity
-	early    initialLoadChecker
 	gaps     *supervisor.Gaps // packages that did not load completely, or nil
 
 	closeOnce sync.Once
@@ -263,66 +268,10 @@ func (s *engineSession) CheckoutOnly() bool {
 	return s.cgo == nil
 }
 
-// Only cores that can attest to the actual initial module load can
-// use an earlier workspace check. Older cores use the ordinary barrier.
-type initialLoadChecker interface {
-	CleanInitialLoad(sessionID, root string) bool
-}
-
 // A private saved-file keeper reads diagnostics through MCP. Editor streams
 // always use ServeLSP and receive their normal push notifications.
 type keeperServer interface {
 	ServeKeeper(context.Context, net.Conn) error
-}
-
-// initialize overlaps the independent go list with the keeper's initial
-// load for a single watched pure-Go module. The manager still compares
-// checkout revisions before publishing the session. Join on every exit so
-// no command outlives Open or uses the runtime directory during cleanup.
-func (s *engineSession) initialize(ctx context.Context, sharedWatch bool, environment map[string]string) (string, error) {
-	checker, ok := any(s.engine.core).(initialLoadChecker)
-	if !ok || !sharedWatch || s.cgo != nil || !s.spec.WorkspaceDisabled ||
-		len(s.spec.ModuleRoots) != 1 || s.spec.ModuleRoots[0] != s.spec.Root {
-		return s.keeper.InitializeInProcess(ctx)
-	}
-	probe, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan bool, 1)
-	go func() {
-		if canProbeMainModule(s.spec, environment) {
-			done <- supervisor.ProbeMainModule(probe, s.spec.GoExecutable, s.spec.Root, s.spec.Environment)
-			return
-		}
-		gaps, err := s.inspect(probe, s.identity)
-		done <- err == nil && gaps == nil
-	}()
-	id, err := s.keeper.InitializeInProcess(ctx)
-	if err != nil {
-		cancel()
-	}
-	if passed := <-done; passed && err == nil {
-		s.early = checker
-	}
-	return id, err
-}
-
-// Restrict work to the qualified source loader and a single explicit
-// read-only profile. In particular, work also selects dependencies in
-// vendor mode. Barrier still requires the core's clean initial load.
-func canProbeMainModule(spec manager.Spec, env map[string]string) bool {
-	if (spec.GoVersion != "go1.27.4" && spec.GoVersion != "go1.27.5") ||
-		env["GOENV"] != "off" || env["GOTOOLCHAIN"] != "local" || env["GOWORK"] != "off" ||
-		env["CGO_ENABLED"] != "0" || env["GO111MODULE"] == "off" || env["GOFLAGS"] != "-mod=readonly" ||
-		env["GOEXPERIMENT"] != "" || strings.Contains(spec.Root, "...") {
-		return false
-	}
-	switch flags := spec.Configuration["buildFlags"].(type) {
-	case []string:
-		return len(flags) == 1 && flags[0] == "-mod=readonly"
-	case []any: // The manager copies settings through JSON.
-		return len(flags) == 1 && flags[0] == "-mod=readonly"
-	}
-	return false
 }
 
 // Incomplete describes the packages that did not load completely.
@@ -342,13 +291,21 @@ func (s *engineSession) inspect(ctx context.Context, identity contract.Identity)
 		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
 }
 
-// Barrier always waits for initial load completion. Only a clean load
-// of the original snapshot can use a successful concurrent check once.
+// SettleLoad shares the package list with other sessions if nobody has written
+// to the checkout during the load.
+func (s *engineSession) SettleLoad(before, after watch.Snapshot) { settleLists(s.lists, before, after) }
+
+// cleanLoad reports whether the core has a complete package list without
+// errors for the only module of the session, and no package needs cgo. A
+// second list from the go command would then show nothing new.
+func (s *engineSession) cleanLoad() bool {
+	return s.spec.WorkspaceDisabled && len(s.spec.ModuleRoots) == 1 && s.spec.ModuleRoots[0] == s.spec.Root &&
+		s.engine.core.CleanInitialLoad(s.sessionID, s.spec.Root)
+}
+
+// Barrier waits for the end of the initial load and checks its packages.
 func (s *engineSession) Barrier(ctx context.Context) error {
-	s.mu.Lock()
-	identity, early := s.identity, s.early
-	s.early = nil
-	s.mu.Unlock()
+	identity := s.Identity()
 	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
 		code := contract.CodeWorkspaceLoadFailed
 		if errors.Is(err, keeper.ErrInitialLoadInterrupted) {
@@ -357,7 +314,7 @@ func (s *engineSession) Barrier(ctx context.Context) error {
 		return contract.NewError(code, identity, err)
 	}
 	err := ctx.Err()
-	if err == nil && (early == nil || !early.CleanInitialLoad(s.sessionID, s.spec.Root)) {
+	if err == nil && !s.cleanLoad() {
 		var gaps *supervisor.Gaps
 		gaps, err = s.inspect(ctx, identity)
 		if err == nil {
@@ -492,6 +449,7 @@ func (s *engineSession) Close(ctx context.Context) error {
 			defer close(s.closed)
 			cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			defer cancel()
+			s.lists.Settle(false)
 			err := s.keeper.Close(cleanup)
 			s.stop()
 			select {

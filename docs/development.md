@@ -295,77 +295,93 @@ mention in a quoted message or after a comment prefix no longer prevents
 the package and its importers from sharing. A block directive can start
 inside a line and still requires the local path.
 
-On Linux, two sibling worktrees can use the same initial package list
-when the source driver, build settings, SDK and module cache agree. The
-first load must have a stable tree before and after the Go command. The
-second checkout needs matching relative names and contents, including
-embedded data. Up to eight ordinary, non-test Go files may differ after
-the package clause and imports if their build directives also match.
-The server reads both versions again and checks their digests before
-comparing their headers. Each session still checks its own changes.
-The engine runs a local load for cgo, overlays, incomplete observations
-and ambiguous changes. The header comparison accepts changed files up
-to 1 MiB.
+The engine keeps the package lists of clean loads, so a new worktree and a
+project that was closed in between start without `go list`. This works for a
+single module with `-mod=readonly` and `GOWORK=off` on Go 1.27.4 and 1.27.5.
+The key of a list is a digest of what decides it, not its directory:
 
-For a single read-only module, local replacements or symlinks require a
-local load. The comparison covers up to 16,384 entries and 64 MiB in
-total, with a 4 MiB limit on individual files.
+- `watch.PackageListInputs` describes the module from the inventory that the
+  manager or the editor has taken before the session starts. A Go file counts
+  with its package clause, build constraints, imports and embed patterns. For a
+  test file, it also matters whether it has a `TestMain` function and whether
+  the go command can make a test binary from it. If that is not clear, the whole
+  file counts, like `go.mod`, `go.sum` and the other build inputs. The digest
+  has the names of embedded files from the disk, because the inventory can leave
+  them out.
+- `packageLists` in `internal/engine` adds the standard library of the Go SDK
+  by name, size and time. It keeps that digest for up to ten minutes, but looks
+  at the `VERSION` file each time.
+- The engine itself adds the target, the build flags and the other variables of
+  the go command, and compares the directories of the dependencies in the module
+  cache.
 
-An explicit vendored workspace on Linux needs a complete inventory even
+The engine runs the go command if a package has an error or needs cgo, for a
+module with a local `replace` directive, for a root reached through a link, and
+if the inventory cannot decide the list. A package in a directory whose name
+begins with a period, or that the directory filters exclude, is not described.
+The list of a module that imports one stays with its session.
+
+`SettleLoad` ends the use of the lists after the second look at the files. If
+nothing was written since the first inventory, other sessions get the list. If
+the files differ, the list is dropped, and a session that reused one loads the
+packages of each changed file again with its first change event, even if it has
+read only the new content. Sessions that start in the meantime with the same
+content wait for the list. The engine keeps up to 16 lists and 32,768 packages,
+about 90 MB. The list of a module with 3,676 packages takes 10 MB.
+`Stats.ReusedLists` counts the loads without a go command.
+
+After a load without errors for its only module, the barrier does not run
+goplsd's own `go list` check. For any other load it does, as before, and reports
+the packages that are missing.
+
+With cgo enabled on macOS, the engine first tries the list without the build
+cache, because `net` and `os/user` need no cgo there. If a package does need
+it, the go command runs again, and that directory does not try it a second time.
+On Linux, `net` uses cgo, so a profile with cgo enabled always runs the complete
+list.
+
+An explicit vendored workspace on Linux has its own check, because its list
+depends on several modules. It needs a complete inventory even
 when two sessions use the same root. The root's `go.work` must select
 physical modules inside the checkout. Every local replacement must point
 to one of those modules. The verifier checks each declaration against
 the bytes it saw in the walk. It records a relative link only if it can
 identify the target directly in the inventory, without following a link
 or leaving the link's parent tree. Go sources, module declarations and
-vendor metadata cannot be links. The workspace limits are 65,536 entries,
+vendor metadata cannot be links. The limits are 65,536 entries,
 384 MiB total and 8 MiB per file. A mismatch or a limit sends the load
 through the ordinary package driver. Only a fresh, successful load can
-supply a list to another worktree.
+supply a list to another worktree, and only while its session is open.
+In that worktree, up to eight ordinary, non-test Go files may differ after
+the package clause and imports if their build directives also match.
+The server reads both versions again and checks their digests before
+comparing their headers. The header comparison accepts changed files up
+to 1 MiB.
 
-When two sessions on one engine use the same single module, the Linux verifier
-still checks the full checkout, SDK and module cache. It skips reading
-file contents for the optional comparison with another worktree. The
-session can take a verified list from the same root. If no such list
-matches, the normal Go command loads the packages.
-
-During an initial load, the source verifier can divide sibling directories
-among up to three readers per tree on Linux and five on macOS. A worker never
-assigns its own children to more readers. The checkout, SDK and module
-cache have independent walks. Within a walk the readers share the entry
-limit and, for the checkout, the inventory limits above. The parent stays
+The workspace verifier divides sibling directories among up to three readers per
+tree. A worker never assigns its own children to more readers. The checkout, SDK
+and module cache have independent walks. Within a walk the readers share the
+entry limit and, for the checkout, the inventory limits above. The parent stays
 open until all readers finish. Their digests enter the result in directory
-order before the final check of the descriptor and its name.
+order before the final check of the descriptor and its name. It checks the
+source tree a second time while the engine builds snapshot metadata. No other
+session can reuse the package list until both checks agree.
 
 The embedded engine uses the broker's verified executable digest to
 initialize the gopls file cache. A conflicting identity limits saved index
-reuse to this process. A verified module load can check its source tree a
-second time while building snapshot metadata. No other session can reuse
-the package list until both checks agree.
+reuse to this process.
 
 When a second worktree opens, background preparation of dependency facts
 checks one package at a time. Foreground analysis keeps its usual worker
 limit. A request can reuse the facts as soon as they are available.
 
-The shared engine can run the keeper's independent package
-check during initialization for a watched pure-Go module with `GOWORK=off`.
-This requires a core that confirms a complete, error-free source list for
-the same module on its original snapshot. The broker still waits for the
-initial load. If the concurrent check failed, the load needed compiler
-inputs, or the core lacks that confirmation, the broker runs the check
-after initialization. Later barriers always run a new check. The manager
-compares checkout revisions before publishing the session in either case.
-
-On Go 1.27.4 and 1.27.5, an explicit `-mod=readonly` profile with the
-local toolchain can use `go list work` for that concurrent check. With
-`GOWORK=off` this selects the main module. The experimental shared loader
-can also use `work` for the whole-module and `builtin` query without
-overlays. This avoids a second serial import of each directory. The Go
+With an explicit `-mod=readonly` profile and `GOWORK=off`, the shared loader
+uses `work` for the whole-module and `builtin` query without overlays. This
+avoids a second serial import of each directory. The Go
 command can omit a directory whose only source has a malformed build
 constraint. The loader checks uncovered source directories with the
 original filesystem patterns and `go list -find`. An error or an extra
-package discards the shortcut and repeats the original load. A successful
-probe alone never admits a session. Later barriers use `go list ./...`.
+package discards the shortcut and repeats the original load.
 
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend

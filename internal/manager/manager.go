@@ -657,7 +657,11 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			after, err = watch.ScanReuse(ctx, e.watchOptions, before)
 			if err == nil && !declarationsMatch(e, after) {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
-			} else if err == nil && before.Revision != after.Revision {
+			}
+			if settler, ok := session.(LoadSettler); ok && err == nil {
+				settler.SettleLoad(before, after)
+			}
+			if err == nil && before.Revision != after.Revision {
 				err = passEditsOfLoad(ctx, e, session, subscriptions, before, after)
 			}
 		}

@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package engine
 
 import (
@@ -18,7 +16,7 @@ import (
 type sourceReaders struct {
 	remaining int
 	budget    *atomic.Int64
-	children  [5]*sourceTree
+	children  [3]*sourceTree
 
 	prefix    string
 	inventory *sourceInventoryBudget
@@ -48,11 +46,8 @@ func (t *sourceTree) visitBranches(ctx context.Context, fd, depth int, branches 
 	var budget, next atomic.Int64
 	budget.Store(int64(t.remaining))
 	var workers sync.WaitGroup
-	count := min(len(branches), len(t.children))
-	if runtime.GOOS == "linux" {
-		// The checkout, SDK and module cache can all be walking at once.
-		count = min(count, 3, max(1, runtime.GOMAXPROCS(0)/2))
-	}
+	// The checkout, SDK and module cache can all be walking at once.
+	count := min(len(branches), len(t.children), max(1, runtime.GOMAXPROCS(0)/2))
 	for slot := range count {
 		workers.Go(func() {
 			// Each host finishes before we start the next. Reuse each
@@ -94,14 +89,11 @@ func (t *sourceTree) visitBranches(ctx context.Context, fd, depth int, branches 
 		return false
 	}
 	t.remaining = int(budget.Load())
-	// Prefixes are disjoint. A partial set cannot authorize a sibling
-	// checkout, even if its own contents match every other worker.
+	// Prefixes are disjoint.
 	for _, child := range t.children[:count] {
-		if t.files == nil || child.files == nil {
-			t.files = nil
-			break
+		if t.files != nil {
+			maps.Copy(t.files, child.files)
 		}
-		maps.Copy(t.files, child.files)
 		child.files = nil
 	}
 	for i := range branches {

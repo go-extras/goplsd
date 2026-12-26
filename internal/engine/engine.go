@@ -15,8 +15,8 @@ import (
 
 // Engine serves LSP sessions without a backend process.
 type Engine struct {
-	core    *goplsdengine.Engine
-	sources *sourceVerifier
+	core  *goplsdengine.Engine
+	lists packageLists
 }
 
 // Options configure the embedded engine and its session factory.
@@ -57,8 +57,9 @@ func New(options Options) *Engine {
 	}
 	goplsdengine.SetSharingRetentionBytes(max(retention, 0))
 	e := &Engine{core: goplsdengine.New()}
+	e.lists.core = e.core
 	if options.Sharing {
-		e.sources = enableSourceVerification(e.core)
+		enableSourceVerification(e.core)
 	}
 	return e
 }

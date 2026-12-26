@@ -37,7 +37,7 @@ func sourceFilesystem(fd int) bool {
 func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Stat_t, depth int) bool {
 	// Split below the top-level source directories of a checkout or
 	// SDK, and below each module host (including its download cache).
-	// Only the root reader can split, regardless of inventory eligibility.
+	// Only the root reader can split.
 	split := t.budget == nil && (depth == 1 && (!t.moduleCache || t.top[0] != "cache") ||
 		t.moduleCache && depth == 3 && t.top == [2]string{"cache", "download"})
 	var branches []sourceBranch
@@ -50,15 +50,12 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 			}
 			t.write([]byte(name), &st, depth)
 			if t.files != nil && !t.record(fd, name, &st) {
-				if t.inventory.workspace {
-					return false
-				}
-				t.files = nil
+				return false
 			}
 			switch st.Mode & unix.S_IFMT {
 			case unix.S_IFREG:
 			case unix.S_IFLNK:
-				if t.files == nil || !t.inventory.workspace {
+				if t.files == nil {
 					return false
 				}
 			case unix.S_IFDIR:
@@ -91,21 +88,22 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 	return false
 }
 
-// The separate, optional checkout inventory has tighter limits than the
-// metadata walk. Readers reserve entries and bytes before opening a file.
+// The inventory of a checkout has tighter limits than the metadata walk.
+// Readers reserve entries and bytes before opening a file.
 type sourceInventoryBudget struct {
 	entries, bytes atomic.Int64
-	workspace      bool
 }
 
+const (
+	maxSourceEntries   = 65536
+	maxSourceFileBytes = 8 << 20
+	maxSourceBytes     = 384 << 20
+)
+
 // record binds names in the checkout to the file data observed through
-// their parent descriptors. A miss only disables cross-checkout use.
+// their parent descriptors.
 func (t *sourceTree) record(dir int, name string, st *unix.Stat_t) (ok bool) {
-	entries, file, bytes := int64(16384), int64(4<<20), int64(64<<20)
-	if t.inventory.workspace {
-		entries, file, bytes = 65536, 8<<20, 384<<20
-	}
-	if t.inventory.entries.Add(1) > entries || len(t.prefix)+len(name) > 1024 {
+	if t.inventory.entries.Add(1) > maxSourceEntries || len(t.prefix)+len(name) > 1024 {
 		return false
 	}
 	if t.prefix == "" && name == ".git" {
@@ -121,10 +119,10 @@ func (t *sourceTree) record(dir int, name string, st *unix.Stat_t) (ok bool) {
 		t.files[t.prefix+name+"/"] = [32]byte{}
 		return true
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFLNK && t.inventory.workspace {
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return t.recordLink(dir, name, st)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 || st.Size > file || t.inventory.bytes.Add(st.Size) > bytes {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 || st.Size > maxSourceFileBytes || t.inventory.bytes.Add(st.Size) > maxSourceBytes {
 		return false
 	}
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)

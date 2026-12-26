@@ -388,8 +388,13 @@ func TestStartupRegistrationRechecksPlanAndReleasesIt(t *testing.T) {
 	defer set.Close()
 	drop := set.SeedStartup(before)
 	c.Assert(set.startup != nil, qt.Equals, parallelReuseSupported())
+	_, inventory, ok := set.Startup()
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(inventory.Revision, qt.Equals, before.Revision)
 	drop()
 	c.Assert(set.startup, qt.IsNil)
+	_, _, ok = set.Startup()
+	c.Assert(ok, qt.IsFalse)
 
 	drop = set.SeedStartup(before)
 	name := filepath.Join(root, "first.go")

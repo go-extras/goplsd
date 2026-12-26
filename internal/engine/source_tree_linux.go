@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package engine
 
 import (
@@ -10,10 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 
-	"golang.org/x/mod/modfile"
 	"golang.org/x/sys/unix"
 	"golang.org/x/tools/gopls/goplsdengine"
 
@@ -21,17 +17,18 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
+// sourceVerifier proves that the package list of a vendored workspace still
+// holds for a later session, also in a sibling checkout. Single modules use
+// packageLists in its place.
 type sourceVerifier struct {
-	mu       sync.Mutex
-	scans    map[sourceRoot]*sourceScan
-	sessions map[string]int
+	mu    sync.Mutex
+	scans map[sourceRoot]*sourceScan
 }
 
 type sourceRoot struct {
 	path        string
 	moduleCache bool
 	checkout    bool
-	workspace   bool
 }
 
 type sourceDigest struct {
@@ -46,51 +43,12 @@ type sourceScan struct {
 	users       int
 }
 
-func enableSourceVerification(core *goplsdengine.Engine) *sourceVerifier {
+func enableSourceVerification(core *goplsdengine.Engine) {
 	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
-	if runtime.GOOS == "linux" {
-		core.SetModuleVerifier(v.verifyModule, readModuleSource)
-		core.SetWorkspaceVerifier(v.verifyWorkspace)
-		return v
-	}
-	core.SetSourceVerifier(v.verify)
-	return nil
+	core.SetWorkspaceVerifier(v.verifyWorkspace, readSourceFile)
 }
 
-// enter tracks live editor and disk sessions on this engine. A second
-// session may consume a package list for the very same root. Collecting
-// file contents only helps another checkout. When roots overlap, skip
-// that optional inventory but still walk every name and check the SDK,
-// module cache and checkout. A wrong prediction can only cost a load.
-func (v *sourceVerifier) enter(root string) func() {
-	if v == nil {
-		return func() {}
-	}
-	v.mu.Lock()
-	if v.sessions == nil {
-		v.sessions = make(map[string]int)
-	}
-	v.sessions[root]++
-	v.mu.Unlock()
-	return func() {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		v.sessions[root]--
-		if v.sessions[root] == 0 {
-			delete(v.sessions, root)
-		}
-	}
-}
-
-// verify runs on cold module loads only. A complete walk also sees
-// directories that didn't contain packages last time, missing modules
-// that became available, and new files selected by embed patterns.
-func (v *sourceVerifier) verify(ctx context.Context, root, sdk, modcache string) (inputs, fence [sha256.Size]byte, ok bool) {
-	sum, _, ok := v.verifyAll(ctx, sourceRoot{path: root}, sdk, modcache)
-	return sum.inputs, sum.fence, ok
-}
-
-func readModuleSource(ctx context.Context, root, name string) ([]byte, bool) {
+func readSourceFile(ctx context.Context, root, name string) ([]byte, bool) {
 	if !filepath.IsLocal(name) || ctx.Err() != nil {
 		return nil, false
 	}
@@ -102,21 +60,13 @@ func readModuleSource(ctx context.Context, root, name string) ([]byte, bool) {
 	return data, r.Close() == nil && err == nil
 }
 
-func (v *sourceVerifier) verifyModule(ctx context.Context, root, sdk, modcache string) ([32]byte, [32]byte, [32]byte, map[string][32]byte, bool) {
-	v.mu.Lock()
-	collect := v.sessions[root] < 2
-	v.mu.Unlock()
-	sum, external, ok := v.verifyAll(ctx, sourceRoot{path: root, checkout: collect}, sdk, modcache)
-	return sum.inputs, sum.fence, external, sum.files, ok
-}
-
-func (v *sourceVerifier) verifyAll(ctx context.Context, checkout sourceRoot, sdk, modcache string) (sourceDigest, [sha256.Size]byte, bool) {
+func (v *sourceVerifier) verifyAll(ctx context.Context, checkout, sdk, modcache string) (sourceDigest, [sha256.Size]byte, bool) {
 	var zero [sha256.Size]byte
 	goPath, err := exec.LookPath("go")
 	if err != nil || goPath != filepath.Join(sdk, "bin", "go") {
 		return sourceDigest{}, zero, false
 	}
-	scopes := [...]sourceRoot{checkout, {path: sdk}, {path: modcache, moduleCache: true}}
+	scopes := [...]sourceRoot{{path: checkout, checkout: true}, {path: sdk}, {path: modcache, moduleCache: true}}
 	for _, scope := range scopes {
 		path := scope.path
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == "/" {
@@ -143,11 +93,7 @@ func (v *sourceVerifier) verifyAll(ctx context.Context, checkout sourceRoot, sdk
 	if scan.Err() != nil {
 		return sourceDigest{}, zero, false
 	}
-	if checkout.workspace {
-		if !results[0].files.selfContainedWorkspace(ctx, checkout.path) {
-			return sourceDigest{}, zero, false
-		}
-	} else if !selfContainedModule(ctx, checkout.path) {
+	if !results[0].files.selfContainedWorkspace(ctx, checkout) {
 		return sourceDigest{}, zero, false
 	}
 	h, guard := sha256.New(), sha256.New()
@@ -161,36 +107,11 @@ func (v *sourceVerifier) verifyAll(ctx context.Context, checkout sourceRoot, sdk
 	// A sibling has its own checkout identity. The SDK and module
 	// cache, including lookup candidates, must still match exactly.
 	var external [sha256.Size]byte
-	if sum.files != nil {
-		h.Reset()
-		h.Write(results[1].inputs[:])
-		h.Write(results[2].inputs[:])
-		h.Sum(external[:0])
-	}
+	h.Reset()
+	h.Write(results[1].inputs[:])
+	h.Write(results[2].inputs[:])
+	h.Sum(external[:0])
 	return sum, external, true
-}
-
-// Local replacements can put candidate import providers outside all
-// three trees even when they supply no packages in the current graph.
-func selfContainedModule(ctx context.Context, root string) bool {
-	dir, err := safefs.OpenRoot(root)
-	if err != nil {
-		return false
-	}
-	b, _, err := safefs.ReadFile(ctx, dir, "go.mod", 1<<20)
-	if dir.Close() != nil || err != nil {
-		return false
-	}
-	mod, err := modfile.Parse("go.mod", b, nil)
-	if err != nil || mod.Module == nil {
-		return false
-	}
-	for _, replace := range mod.Replace {
-		if replace.New.Version == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // Concurrent sessions can use the same SDK and module cache. A caller
@@ -259,7 +180,7 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 	}
 	if scope.checkout {
 		tree.files = make(sourceFiles)
-		tree.inventory = &sourceInventoryBudget{workspace: scope.workspace}
+		tree.inventory = new(sourceInventoryBudget)
 	}
 	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {
@@ -307,7 +228,7 @@ func sameSourceStat(a, b *unix.Stat_t) bool {
 
 // Bind each descent to the observed child and recheck the descriptor
 // and its live name after the subtree. Reject special files, nested devices,
-// resource limits and errors. Only a workspace can record internal links.
+// resource limits and errors. Only a checkout can record internal links.
 func (t *sourceTree) walk(ctx context.Context, parent int, name string, want *unix.Stat_t, depth int) bool {
 	if depth >= maxSourceDepth || ctx.Err() != nil {
 		return false

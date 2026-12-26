@@ -114,6 +114,13 @@ type SnapshotObserver interface {
 
 type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error
 
+// LoadSettler is a session that can load what an earlier session has found for
+// the same files. SettleLoad gets the inventories before and after the load.
+// The session learns about the differences only afterward.
+type LoadSettler interface {
+	SettleLoad(before, after watch.Snapshot)
+}
+
 // SnapshotInputEquivalence proves that a complete observation preserves the
 // inputs of a session even when unrelated files changed. An indexed session
 // compares all of its inputs. For another session, the manager itself compares
