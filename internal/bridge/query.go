@@ -79,6 +79,8 @@ type queryPart struct {
 	texts     []string
 	canMiss   string // of a partial answer
 	reason    string // for a partial answer
+	note      string // before an answer that is not exactly what the question asks for
+	advice    string // after a failure
 	failed    bool
 	loading   bool // It failed because the project is not loaded yet.
 	forget    func()
@@ -100,7 +102,7 @@ func queryDefinition() *mcp.Tool {
 						"file":          text("a Go file or the directory of a package"),
 						"package":       text("an import path"),
 						"search":        text("a part of a name"),
-						"include_tests": map[string]any{"type": "boolean", "description": "also search _test.go files"},
+						"include_tests": map[string]any{"type": "boolean", "description": "for search, callers and callees: also look in _test.go files"},
 						"show": map[string]any{
 							"type": "array", "description": "for a symbol: source (default), references, callers, callees; for a file: outline (default), source, diagnostics",
 							"items": map[string]any{"type": "string", "enum": []string{showSource, showReferences, showCallers, showCallees, showOutline, showDiagnostics}},
@@ -309,6 +311,9 @@ func (p *queryPart) fail(text string) { p.failed, p.texts = true, []string{text}
 
 func (p *queryPart) take(result *mcp.CallToolResult) {
 	p.failed = result.IsError
+	if !p.failed && p.note != "" {
+		p.texts = append(p.texts, p.note)
+	}
 	details, isPartial := result.Meta[PartialMetadataKey].(partial)
 	for i, content := range result.Content {
 		text, ok := content.(*mcp.TextContent)
@@ -321,6 +326,9 @@ func (p *queryPart) take(result *mcp.CallToolResult) {
 			continue
 		}
 		p.texts = append(p.texts, text.Text)
+	}
+	if p.failed && p.advice != "" {
+		p.texts = append(p.texts, p.advice)
 	}
 }
 
@@ -380,13 +388,37 @@ func (q asked) clear() asked {
 	case q.File == "" && filepath.Ext(q.Symbol) == ".go":
 		next.Symbol, next.File = "", q.Symbol
 		return next
+	case q.File == "" && IsPath(q.Symbol):
+		next.Symbol, next.File = "", q.Symbol
+		return next
 	case q.File == "":
 		if place, name, ok := SymbolIn(q.Symbol); ok {
 			next.File, next.Symbol = place, name
+		} else if match := symbolIn.FindStringSubmatch(q.Symbol); match != nil {
+			// Without a separator, store in store:Open|Close is the name of a package.
+			next.Symbol = match[1] + "." + strings.ReplaceAll(match[2], "|", "|"+match[1]+".")
 		}
 		return next
 	}
 	return q
+}
+
+// IsPath reports whether a question can only mean a path, whether it exists or
+// not. A symbol with an import path has a dot after the last separator.
+func IsPath(question string) bool {
+	if question == "." || question == ".." {
+		return true
+	}
+	if _, _, ok := SymbolIn(question); ok || isPosition(question) || strings.Contains(question, "|") {
+		return false
+	}
+	directory, last := filepath.Split(question)
+	return directory != "" && (!strings.Contains(last, ".") || onlyPath(question))
+}
+
+// onlyPath reports whether a path cannot be an import path.
+func onlyPath(path string) bool {
+	return filepath.IsAbs(path) || strings.HasPrefix(path, ".")
 }
 
 func (q asked) parts() []queryPart {
@@ -480,7 +512,11 @@ func (q asked) aboutSymbol(show []string) []queryPart {
 			}
 		default:
 			for _, name := range slices.Concat(names, places) {
-				add(callsTool, kind+" of", name, map[string]any{"symbol": name, "direction": kind})
+				arguments := map[string]any{"symbol": name, "direction": kind}
+				if q.Tests {
+					arguments["include_tests"] = true
+				}
+				add(callsTool, kind+" of", name, arguments)
 			}
 		}
 	}
@@ -492,21 +528,35 @@ func (q asked) aboutSymbol(show []string) []queryPart {
 
 func (q asked) aboutFile(show []string) []queryPart {
 	var parts []queryPart
+	var unnamed []string // kinds of answers that need a symbol
+	outline := -1
 	for _, kind := range show {
 		switch kind {
 		case showOutline:
+			outline = len(parts)
 			parts = append(parts, queryPart{title: "declarations of " + q.File, tool: outlineTool, arguments: map[string]any{"file": q.File}})
 		case showDiagnostics:
 			parts = append(parts, queryPart{title: "diagnostics of " + q.File, tool: "go_diagnostics", arguments: map[string]any{"files": []string{q.File}}})
 		case showSource:
 			if filepath.Ext(q.File) != ".go" {
-				parts = append(parts, wrongQuestion("show source needs a Go file or a symbol.")...)
+				unnamed = append(unnamed, kind)
 				continue
 			}
 			parts = append(parts, queryPart{title: "source of " + q.File, tool: outlineTool, arguments: map[string]any{"symbols": []string{q.File + allLines}}})
 		default:
-			parts = append(parts, wrongQuestion("For a file, show has outline, source and diagnostics. For "+kind+", name a symbol.")...)
+			unnamed = append(unnamed, kind)
 		}
+	}
+	if len(unnamed) != 0 {
+		// The declarations have the names for the next question.
+		if outline < 0 {
+			outline = len(parts)
+			parts = append(parts, q.aboutFile([]string{showOutline})...)
+		}
+		parts[outline].note = "For " + strings.Join(unnamed, " and ") + ", name a symbol, such as one of these."
+	}
+	if outline >= 0 && filepath.Ext(q.File) != ".go" && !onlyPath(q.File) {
+		parts[outline].advice = "If this is an import path, ask for it as a package."
 	}
 	return parts
 }

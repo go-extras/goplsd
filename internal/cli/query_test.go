@@ -40,6 +40,9 @@ func TestQueryQuestions(t *testing.T) {
 		{"internal/store:Store.Open|Close", []queryQuestion{{Symbol: "Store.Open|Close", File: in("internal/store")}}},
 		{"./lease:Open --refs", []queryQuestion{{Symbol: "Open", File: in("lease"), Show: refs}}},
 		{"other/store:Open", []queryQuestion{{Symbol: "Open", File: "other/store"}}},
+		{"lease:Open", []queryQuestion{{Symbol: "Open", File: in("lease")}}},
+		{"other:Open", []queryQuestion{{Symbol: "other:Open"}}}, // The service takes other as the name of a package.
+		{"./absent internal/absent ../absent", []queryQuestion{{File: "./absent"}, {File: "internal/absent"}, {File: "../absent"}}},
 		{"store.go:Open|Close", []queryQuestion{{Symbol: "Open|Close", File: "store.go"}}},
 		{"internal/store/store.go:120", []queryQuestion{{Symbol: in("internal/store/store.go") + ":120"}}},
 		{"store.go:120-160", []queryQuestion{{Symbol: "store.go:120-160"}}},
@@ -61,6 +64,14 @@ func TestQueryQuestions(t *testing.T) {
 		{"Open --refs -- -x --callers", []queryQuestion{{Symbol: "Open"}, {Symbol: "-x", Show: refs}, {Symbol: "--callers", Show: refs}}},
 		{"--search Lease --search", []queryQuestion{{Search: "Lease"}}},
 		{"--refs Open --callers --refs", []queryQuestion{{Symbol: "Open", Show: []string{"references", "callers"}}}},
+		// The names of the tool.
+		{"--references Open --diagnostics internal/store/store.go", []queryQuestion{{Symbol: "Open", Show: refs}, {File: in("internal/store/store.go"), Show: []string{"diagnostics"}}}},
+		{"--show callers,refs Open --show=outline|errors store.go", []queryQuestion{{Symbol: "Open", Show: []string{"references", "callers"}}, {File: "store.go", Show: []string{"outline", "diagnostics"}}}},
+		{"--include-tests --search Lease", []queryQuestion{{Search: "Lease", Tests: true}}},
+		{"--tests Open --callers store.go:120 internal/store:Open --refs Close", []queryQuestion{
+			{Symbol: "Open"}, {Symbol: "store.go:120", Tests: true, Show: []string{"callers"}}, {Symbol: "Open", File: in("internal/store"), Tests: true, Show: []string{"callers"}}, {Symbol: "Close", Show: refs},
+		}},
+		{"-tags integration Open", []queryQuestion{{Symbol: "Open"}}},
 	} {
 		t.Run(test.arguments, func(t *testing.T) {
 			c := qt.New(t)
@@ -87,7 +98,7 @@ func TestQueryUsage(t *testing.T) {
 		{"--package --source net/http", "--search and --package cannot be combined.*"},
 		{"Close --search Open --refs", "--search and --package cannot be combined.*"},
 		{"--refs=maybe Open", "invalid boolean value.*"},
-		{"--tests Open", "--tests requires --search.*"},
+		{"--show uses Open", `invalid value "uses" for flag -show: "uses" is none of outline, source, references, callers, callees and diagnostics; .*`},
 	} {
 		_, err := parseQuery(strings.Fields(test.arguments))
 		c.Assert(err, qt.ErrorMatches, test.want, qt.Commentf(test.arguments))

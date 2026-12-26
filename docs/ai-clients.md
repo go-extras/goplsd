@@ -472,7 +472,12 @@ searches into one command. `go_query` does the same with one call:
 | `symbol` | The source of a function, method, type, field, variable or constant, or of the declaration at a [line](#read-code-by-line). `show` selects `source`, `references`, `callers` and `callees`. |
 | `file` | The declarations of a Go file or of a package directory. `show` also has `source` and `diagnostics` for a file. Together with `symbol`, it is the file in which the symbol has this meaning. |
 | `package` | The API of a package, also of a dependency. |
-| `search` | The symbols with this part of a name. `include_tests` adds test files. |
+| `search` | The symbols with this part of a name. |
+
+`include_tests` adds test files to a search and to callers and callees. The API of a
+package never has them, and the other answers always do. If a question about a file or a directory asks for
+references or calls, the answer lists the declarations there, because these need
+the name of a symbol.
 
 The answer has one or more parts for each question, in the order of the questions
 and with the text of the single tools. `"show":["source","references"]` gives two
@@ -516,6 +521,11 @@ package. Such a flag is for the questions after it, up to the next one. The thir
 line above shows the source of `NewLease`, the uses of `Lease.Release` and the names
 with `Pool`. A flag at the end of the line is for the questions before it.
 `goplsd query --help` lists all flags.
+
+The names of `go_query` work, too, such as `--references`, `--diagnostics`,
+`--include-tests` and `--show callers,callees`. There is no flag for build tags. The
+source, the lists, `--refs`, `--callers` and `--search` also show what the build of
+the project leaves out. With `--tags`, the command says so and answers.
 
 ### Ask about a change
 
@@ -801,15 +811,14 @@ another build.
 ### Several modules in one repository
 
 A session loads one module or one `go.work`. Modules beside it, such as
-`examples` or an SDK, are projects of their own. If a tool does not find a name
-or a package, the answer lists the other modules of the checkout, and `dir`
-selects one of them. `go_workspace` lists them, too. Automatic mode registers
+`examples` or an SDK, are projects of their own. `go_workspace` lists the other
+modules of the checkout, and `dir` selects one of them. Automatic mode registers
 the checkout if the session's module does not contain them all. Without a
 registration the answer lists them separately and says how to add one.
 
-The answer also says which of these modules has the name or package, with its
-position, or that none of them has it. For that, goplsd reads their source files
-for at most 2 seconds. It does not load the modules:
+If a tool does not find a name or a package, the answer lists the modules that
+have it, with its position, or says that none of them has it. For that, goplsd
+reads their source files for at most 2 seconds. It does not load the modules:
 
 ```text
 > go_search {"query": "Second"}
@@ -817,8 +826,9 @@ No symbols found.
 The project does not include these modules of the checkout. Set dir to ask about one of them:
 	/home/me/project/two
 		has Second (function) second.go:3
-	/home/me/project/one
 ```
+
+If the time is not enough, the answer says so and lists all modules.
 
 If `go.work` exists but does not use a module, the `go` command refuses to work
 there, and so the tools cannot answer for it. The answer names these modules

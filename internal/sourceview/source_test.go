@@ -294,8 +294,7 @@ func TestSourceOfOtherBuilds(t *testing.T) {
 	paths := "Paths are relative to " + filepath.ToSlash(root) + "\n"
 	code := "The build for linux/amd64 leaves out the files with these declarations. " + paths + "\n" +
 		codeAt("watch/watch_darwin.go:3, selected with GOOS=darwin", "type darwinSource struct{ Source }\n") + "\n"
-	others := "The project does not include these modules of the checkout. Set dir to ask about one of them:\n\t" + filepath.Join(root, "nested") + "\n"
-	const nowhere = "Not found in their source files either: absent.\n"
+	const nowhere = "No other module of the checkout has absent.\n"
 	for _, test := range []struct {
 		name          string
 		symbols       []string
@@ -315,10 +314,10 @@ func TestSourceOfOtherBuilds(t *testing.T) {
 		{
 			name: "missing beside it", symbols: []string{"darwinSource", "absent"},
 			outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol darwinSource in the workspace\nno symbol absent in the workspace"}},
-			partial: code + "Not found in this module: absent.\n" + others + nowhere,
+			partial: code + "Not found in this module: absent.\n" + nowhere,
 		},
 		{
-			name: "one of two in no build", symbols: []string{"watch.Source", "absent"}, text: others + nowhere,
+			name: "one of two in no build", symbols: []string{"watch.Source", "absent"}, text: nowhere,
 			outcome: sourceview.Outcome{Texts: []string{"watch/watch.go:3-4\nNot shown: no symbol absent in the workspace"}},
 		},
 		{name: "in no build", symbols: []string{"nowhere"}, outcome: sourceview.Outcome{Failed: true}},

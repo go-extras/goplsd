@@ -116,9 +116,12 @@ func (v *View) otherModules(ctx context.Context, wanted missing) string {
 	}
 	found := v.lookElsewhere(ctx, all, wanted)
 	found.complete = found.complete && listed
-	if wanted.similar {
+	// A module that goplsd has searched for nothing is no help.
+	if wanted.similar || found.complete && len(wanted.all()) != 0 {
 		without := func(directory string) bool { return len(found.notes[directory]) == 0 }
 		others, unused, foreign = slices.DeleteFunc(others, without), slices.DeleteFunc(unused, without), slices.DeleteFunc(foreign, without)
+	}
+	if wanted.similar {
 		wanted = missing{}
 	}
 	return found.list("The project does not include these modules of the checkout. Set dir to ask about one of them:", others) +

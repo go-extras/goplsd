@@ -10,6 +10,20 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 ## Unreleased
 
+- `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
+  `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
+  answers and says that this flag has no effect.
+- `--tests` also follows calls in test files for `--callers` and `--callees`, also
+  with `--changed`.
+- A question for the uses of a file or a directory lists its declarations.
+- The callers of a function that does not exist: the answer lists similar functions.
+- `store:Open` works like `./store:Open`, and a directory that does not exist is
+  reported as such.
+- If a name is missing, the answer no longer lists other modules of the checkout that
+  do not have it either.
+
+## v0.3.0 - 2026-12-26
+
 ### For agents
 
 - `goplsd query --changed origin/main` lists the declarations that are new, changed
