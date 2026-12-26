@@ -64,7 +64,8 @@ func TestEngineCLIStdio(t *testing.T) {
 func runCLIStdio(t *testing.T, backendArgs []string) {
 	t.Helper()
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	// All steps together took 110 seconds on a slow Windows runner.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	runtimeDir := cliRuntimeDir(t)
 	root := t.TempDir()
@@ -181,6 +182,8 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 	query := func(args ...string) (code int, stdout, stderr string) {
 		var out, problems strings.Builder
 		code = runNativeCLI(ctx, append([]string{"query", "--runtime-dir", runtimeDir}, args...), strings.NewReader(""), &out, &problems, version.Info{})
+		// The deadline kills the command, which then has exit status 1.
+		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("goplsd query %q ran out of time", args))
 		return code, out.String(), problems.String()
 	}
 	code, stdout, stderr := query("-C", root, "CLISentinel", "api.go:2")
