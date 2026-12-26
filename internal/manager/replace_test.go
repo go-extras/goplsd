@@ -134,3 +134,72 @@ func TestCanceledReloadDoesNotBlockTheNextClient(t *testing.T) {
 	// The other clients attach again.
 	code(t, <-ask(t.Context(), first), contract.CodeStaleGeneration)
 }
+
+// A client that joins a load learns when it began.
+func TestAcquireReportsTheBeginOfTheLoad(t *testing.T) {
+	c := qt.New(t)
+	loading, resume := make(chan struct{}), make(chan struct{})
+	f := &replacingFactory{fakeFactory: &fakeFactory{onOpen: func(context.Context) error {
+		loading <- struct{}{}
+		<-resume
+		return nil
+	}}}
+	m := newTestManager(t, f, nil)
+	start := time.Unix(1000, 0)
+	clock := start
+	m.mu.Lock()
+	m.now = func() time.Time { return clock }
+	m.mu.Unlock()
+	pass := func(d time.Duration) {
+		m.mu.Lock()
+		clock = clock.Add(d)
+		m.mu.Unlock()
+	}
+	spec := fixture(t, "loading")
+	leases := make(chan *Lease, 2)
+	join := func(name string) <-chan time.Time {
+		reports := make(chan time.Time, 1)
+		go func() {
+			lease, err := m.Acquire(contract.WithLoadReport(t.Context(), func(began time.Time) { reports <- began }), spec, name, 0)
+			c.Check(err, qt.IsNil)
+			leases <- lease
+		}()
+		return reports
+	}
+	first := join("first")
+	<-loading
+	c.Assert((<-first).Equal(start), qt.IsTrue)
+	pass(time.Minute)
+	c.Assert((<-join("second")).Equal(start), qt.IsTrue)
+	resume <- struct{}{}
+	lease := <-leases
+	<-leases
+
+	// Nobody waits for a loaded project.
+	third := join("third")
+	<-leases
+	c.Assert(third, qt.HasLen, 0)
+
+	// A change can need a new load, long after the first one. It begins before
+	// the old session is closed.
+	pass(time.Hour)
+	f.mu.Lock()
+	f.onClose = func(_ context.Context, session *fakeSession) error {
+		pass(5 * time.Second)
+		session.completeClose()
+		return nil
+	}
+	f.mu.Unlock()
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_search"}, 0)
+		answered <- err
+	}()
+	<-loading
+	pass(time.Second)
+	c.Assert((<-join("fourth")).Equal(start.Add(time.Minute+time.Hour)), qt.IsTrue)
+	resume <- struct{}{}
+	c.Assert(<-answered, qt.IsNil)
+	<-leases
+}

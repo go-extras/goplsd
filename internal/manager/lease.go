@@ -315,6 +315,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	m.mu.Lock()
 	e.fresh = false
 	e.state = "loading"
+	e.loading = m.now()
 	m.mu.Unlock()
 	// Revoke admission for delayed old-result deliveries before observing the
 	// existing pins. Their transport-owned releases remain the completion fence.

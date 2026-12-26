@@ -137,6 +137,7 @@ type connection struct {
 	located     chan struct{} // closed when target is known
 	loading     chan struct{} // closed when the running load ends
 	loadStarted time.Time
+	loadBegan   time.Time // earlier than loadStarted if the connection has joined a load
 	loadEnded   time.Time
 	native      []*mcp.Tool // tools of the attached project
 	listed      []*mcp.Tool // the catalog that the client has

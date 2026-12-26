@@ -25,6 +25,12 @@ versioning: a minor version may change commands, flags, or protocol details.
 - The same holds after an edit, unless it affects at most 64 packages. In that module,
   six edits of a widely used package took about 40 seconds of CPU time instead of 85.
   The next question for the uses of such a package can take a little longer.
+- The six projects that were used last stay open for 30 minutes without a client, others
+  for 5 minutes as before. In a replay of 647 questions of agents, that halved the number
+  of loads. `goplsd serve --recent-contexts` and `--recent-ttl` change it. A project without
+  a client no longer costs any checks of its files after five minutes (`--idle-ttl`).
+- An answer during the load of a project tells how long the project has been loading. With
+  `goplsd query`, the time began again with each question.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
   answers and says that this flag has no effect.

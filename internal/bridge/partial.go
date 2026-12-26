@@ -233,7 +233,7 @@ func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParam
 func (c *connection) sourceResult(ctx context.Context, params *mcp.CallToolParamsRaw) *mcp.CallToolResult {
 	source, ok := c.router.(SourceRouter)
 	c.mu.Lock()
-	target, status, started := c.target, c.workspace, c.loadStarted
+	target, status, began := c.target, c.workspace, c.loadBegan
 	ok = ok && c.err == nil && target.selected() && (status.State == stateLoading || status.State == stateDegraded)
 	c.mu.Unlock()
 	if !ok {
@@ -252,7 +252,7 @@ func (c *connection) sourceResult(ctx context.Context, params *mcp.CallToolParam
 	} else {
 		details.Stage, details.RetryAfterMillis = status.Stage, retryAfter.Milliseconds()
 		reason = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). Repeat the same call later for the complete answer.",
-			status.Stage, int(time.Since(started).Seconds()))
+			status.Stage, int(time.Since(began).Seconds()))
 	}
 	if err := c.blockedAccess(ctx); err != nil {
 		failure := safeFailure(err)

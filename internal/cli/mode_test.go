@@ -60,3 +60,36 @@ func TestInitializationTimeout(t *testing.T) {
 		c.Assert(options.requestTimeout, qt.Equals, defaults.requestTimeout)
 	}
 }
+
+// An explicit --idle-ttl was for all projects before there were recent ones.
+func TestServeRecentProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		count int
+		ttl   time.Duration
+		fails string
+	}{
+		{name: "default", count: 6, ttl: 30 * time.Minute},
+		{name: "idle time for all", flags: []string{"--idle-ttl", "3m"}, ttl: 30 * time.Minute},
+		{name: "both times", flags: []string{"--idle-ttl", "3m", "--recent-ttl", "1h"}, count: 6, ttl: time.Hour},
+		{name: "number", flags: []string{"--idle-ttl", "3m", "--recent-contexts", "2"}, count: 2, ttl: 30 * time.Minute},
+		{name: "none", flags: []string{"--recent-contexts", "0"}, ttl: 30 * time.Minute},
+		{name: "isolated", flags: []string{"--share-packages=false"}, ttl: 30 * time.Minute},
+		{name: "time without a number", flags: []string{"--share-packages=false", "--recent-ttl", "1h"}, fails: "needs --recent-contexts"},
+		{name: "negative number", flags: []string{"--recent-contexts", "-1"}, fails: "must not be negative"},
+		{name: "no time", flags: []string{"--recent-ttl", "0"}, fails: "must be positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			opt, err := parse("serve", tc.flags)
+			if tc.fails != "" {
+				c.Assert(err, qt.ErrorMatches, ".*"+tc.fails+".*")
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Assert(opt.recentContexts, qt.Equals, tc.count)
+			c.Assert(opt.recentTTL, qt.Equals, tc.ttl)
+		})
+	}
+}

@@ -64,8 +64,15 @@ func TestEngineCLIStdio(t *testing.T) {
 func runCLIStdio(t *testing.T, backendArgs []string) {
 	t.Helper()
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	// All steps together took 110 seconds on a slow Windows runner. The deadline
+	// ends a command, which then only has exit status 1.
+	end := time.Now().Add(5 * time.Minute)
+	if limit, ok := t.Deadline(); ok && limit.Add(-10*time.Second).Before(end) {
+		end = limit.Add(-10 * time.Second)
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), end)
 	defer cancel()
+	defer func() { c.Check(ctx.Err(), qt.IsNil, qt.Commentf("the steps together ran out of time")) }()
 	runtimeDir := cliRuntimeDir(t)
 	root := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\nfunc CLISentinel() {}\n"), 0o600), qt.IsNil)

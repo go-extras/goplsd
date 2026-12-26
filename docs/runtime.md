@@ -809,7 +809,7 @@ has limits:
 - It loads each module at most once a minute. With an `--idle-ttl` of more than a
   minute, this also keeps a project open while the agent works there without
   goplsd. It does not count as a question, so the background checks of the files
-  slow down as in any project that nobody asks about.
+  slow down and end as in any project that nobody asks about.
 
 ### Work with a project that has missing dependencies
 
@@ -1182,10 +1182,18 @@ classes, which add up to `totalBytes`. `heapReleasedBytes` has been returned to
 the operating system. `metadataBytes` (span, cache and other runtime metadata)
 mostly stays sized for the largest heap the process has reached; parts of it,
 such as the collector's work buffers, can shrink again.
-Idle unleased keepers expire after five minutes. A background check looks for
-changed files every second after a request, and every 30 seconds after five
-minutes without one. When it has found a change, it stops until the next request,
-which looks at the files itself. Shards also have a cumulative
+A project without a client closes after five minutes (`--idle-ttl`). The six
+projects that clients asked last stay open for 30 minutes (`--recent-contexts`,
+`--recent-ttl`), because an agent with `goplsd query` has no connection between
+its questions. A project that a client still holds counts as one of the six. This longer time does not apply while the live heap is larger than
+an eighth of the memory of the machine or container, and to a project that was only
+[loaded ahead](#load-a-project-before-the-first-question). An explicit `--idle-ttl` without one of the two flags is for all projects.
+So is the default time without shared packages (`--share-packages=false`).
+
+A background check looks for changed files every second after a request, and less
+often later. A project without a client is not checked at all after `--idle-ttl`
+without a request. When a check has found a change, it stops until the next
+request, which looks at the files itself. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
 An indexed `CallTool` read releases its active-operation slot before the
@@ -1226,7 +1234,8 @@ The time between two polls is a tenth of the time since the last request or
 editor message, but at least `--poll-interval` and at most 30 seconds. A longer
 `--poll-interval` stays as it is. A request checks the files itself, so it sees
 every saved change at once. Only `status` and the diagnostics of a silent editor
-can lag behind the disk by that time. An editor session on a separate gopls
+can lag behind the disk by that time. The `status` of a project that stays open
+without a client and is no longer checked can lag until the next request. An editor session on a separate gopls
 (`--backend`) is always polled at `--poll-interval`, because its requests do not
 check the files.
 

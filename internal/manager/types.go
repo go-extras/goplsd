@@ -5,6 +5,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/hostusage"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -171,18 +173,24 @@ type Client interface {
 }
 
 type Options struct {
-	MaxContexts           int           `json:"maxContexts"`
-	MaxInitializations    int           `json:"maxInitializations"`
-	MaxPending            int           `json:"maxPending"`
-	MaxPendingPerClient   int           `json:"maxPendingPerClient"`
-	MaxConcurrent         int           `json:"maxConcurrent"`
-	MaxQueuedBytes        int64         `json:"maxQueuedBytes"`
-	MaxResultBytes        int           `json:"maxResultBytes"`
-	MaxFiles              int           `json:"maxFiles"`
-	MaxInventoryBytes     int64         `json:"maxInventoryBytes"`
-	MaxRegistrations      int           `json:"maxRegistrations"`
-	MaxSessionsPerShard   int           `json:"maxSessionsPerShard"`
-	IdleTTL               time.Duration `json:"idleTtl"`
+	MaxContexts         int           `json:"maxContexts"`
+	MaxInitializations  int           `json:"maxInitializations"`
+	MaxPending          int           `json:"maxPending"`
+	MaxPendingPerClient int           `json:"maxPendingPerClient"`
+	MaxConcurrent       int           `json:"maxConcurrent"`
+	MaxQueuedBytes      int64         `json:"maxQueuedBytes"`
+	MaxResultBytes      int           `json:"maxResultBytes"`
+	MaxFiles            int           `json:"maxFiles"`
+	MaxInventoryBytes   int64         `json:"maxInventoryBytes"`
+	MaxRegistrations    int           `json:"maxRegistrations"`
+	MaxSessionsPerShard int           `json:"maxSessionsPerShard"`
+	IdleTTL             time.Duration `json:"idleTtl"`
+	// The RecentContexts contexts that clients asked last, held ones included, stay
+	// open for RecentTTL after the question instead of IdleTTL, while the live heap is not larger than RecentHeapBytes.
+	// A heap limit of zero is none.
+	RecentContexts        int           `json:"recentContexts"`
+	RecentTTL             time.Duration `json:"recentTtl"`
+	RecentHeapBytes       int64         `json:"recentHeapBytes"`
 	RequestTimeout        time.Duration `json:"requestTimeout"`
 	InitializationTimeout time.Duration `json:"initializationTimeout"`
 	CloseTimeout          time.Duration `json:"closeTimeout"`
@@ -208,6 +216,16 @@ func SharedOptions() Options {
 	opt := DefaultOptions()
 	opt.MaxContexts = 24
 	opt.MaxInitializations = 6
+	// An agent with goplsd query holds no lease between its questions. In real
+	// sessions, this rule halved the loads, with no more contexts at once.
+	opt.RecentContexts = 6
+	opt.RecentTTL = 30 * time.Minute
+	// The process takes about twice the live heap, so this is a quarter of the
+	// memory.
+	opt.RecentHeapBytes = 1 << 30
+	if memory := hostusage.PhysicalMemory(); memory != 0 {
+		opt.RecentHeapBytes = int64(min(memory, math.MaxInt64) / 8) // #nosec G115 -- limited to the range.
+	}
 	return opt
 }
 

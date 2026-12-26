@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -620,6 +622,127 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	after, idle := m.IdleGeneration()
 	c.Assert(idle, qt.IsTrue)
 	c.Assert(after, qt.Equals, generation)
+}
+
+// The projects that clients asked last stay open longer, except for a guess and
+// while the heap is large.
+func TestRecentContextsStayOpenLonger(t *testing.T) {
+	c := qt.New(t)
+	f := &fakeFactory{}
+	m := newTestManager(t, f, func(o *Options) {
+		o.IdleTTL, o.RecentTTL = 5*time.Minute, 30*time.Minute
+		o.RecentContexts, o.RecentHeapBytes, o.MaxContexts = 2, 100, 8
+	})
+	clock, heap := time.Unix(1000, 0), int64(100)
+	m.mu.Lock()
+	m.now, m.liveHeap = func() time.Time { return clock }, func() int64 { return heap }
+	m.mu.Unlock()
+	roots := make(map[string]string)
+	use := func(names ...string) {
+		for _, name := range names {
+			spec := fixture(t, name)
+			if root := roots[name]; root != "" {
+				spec.Root = root
+			}
+			roots[name] = spec.Root
+			clock = clock.Add(time.Second)
+			c.Assert(acquire(t, m, spec, name).Release(), qt.IsNil)
+		}
+	}
+	after := func(pause time.Duration) string {
+		m.mu.Lock()
+		clock = clock.Add(pause)
+		m.mu.Unlock()
+		m.sweep()
+		var open []string
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for key := range m.entries {
+			open = append(open, key)
+		}
+		slices.Sort(open)
+		return strings.Join(open, " ")
+	}
+	use("a", "b", "c")
+	guess := fixture(t, "guess")
+	clock = clock.Add(time.Second)
+	lease, err := m.AcquireAhead(t.Context(), guess, "ahead", 1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	c.Assert(after(4*time.Minute), qt.Equals, "a b c guess")
+	c.Assert(after(2*time.Minute), qt.Equals, "b c")
+	c.Assert(after(15*time.Minute), qt.Equals, "b c")
+	use("a")
+	c.Assert(after(6*time.Minute), qt.Equals, "a c")
+	c.Assert(after(20*time.Minute), qt.Equals, "a")
+	c.Assert(after(5*time.Minute), qt.Equals, "")
+
+	use("a", "b")
+	c.Assert(after(6*time.Minute), qt.Equals, "a b")
+
+	// A load ahead of a question does not take the place of a project in use.
+	use("c", "d")
+	clock = clock.Add(time.Second)
+	spec := fixture(t, "b")
+	spec.Root = roots["b"]
+	lease, err = m.AcquireAhead(t.Context(), spec, "ahead", 1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	c.Assert(after(4*time.Minute), qt.Equals, "b c d")
+	c.Assert(after(2*time.Minute), qt.Equals, "c d")
+
+	// A project that a client still holds is one of the recent ones.
+	clock = clock.Add(time.Second)
+	held := acquire(t, m, fixture(t, "held"), "held")
+	c.Assert(after(6*time.Minute), qt.Equals, "d held")
+	c.Assert(held.Release(), qt.IsNil)
+	c.Assert(after(5*time.Minute), qt.Equals, "d held")
+
+	heap = 101
+	c.Assert(after(time.Second), qt.Equals, "")
+	use("b")
+	c.Assert(after(4*time.Minute), qt.Equals, "b")
+	c.Assert(after(time.Minute), qt.Equals, "")
+}
+
+// Nobody sees what a background check of an unused project finds.
+func TestUnusedContextsAreNotScanned(t *testing.T) {
+	c := qt.New(t)
+	f := &fakeFactory{}
+	m := newTestManager(t, f, func(o *Options) {
+		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 1
+	})
+	now := time.Now()
+	m.mu.Lock()
+	m.now = func() time.Time { return now }
+	m.mu.Unlock()
+	spec := fixture(t, "unused")
+	c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
+	fresh := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.entries[spec.Key].fresh
+	}
+	pass := func(pause time.Duration) {
+		m.mu.Lock()
+		now = now.Add(pause)
+		m.mu.Unlock()
+		m.sweep()
+	}
+	pass(10 * time.Minute)
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
+	pass(time.Minute)
+	c.Assert(fresh(), qt.IsTrue)
+	lease := acquire(t, m, spec, "client")
+	answer, latest, err := search(t, lease)
+	c.Assert(err, qt.IsNil)
+	c.Assert(latest.Fresh, qt.IsTrue)
+	c.Assert(resultText(t, answer), qt.Equals, "changed")
+	c.Assert(lease.Release(), qt.IsNil)
+	// Soon after a request, a change is still noticed ahead of the next one.
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("again"), 0o600), qt.IsNil)
+	pass(time.Minute)
+	c.Assert(fresh(), qt.IsFalse)
 }
 
 func TestAdmissionRoundRobinBytesAndCancellation(t *testing.T) {
