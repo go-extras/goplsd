@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,11 +54,16 @@ func TestWorkspaceForADirectory(t *testing.T) {
 		{"grouped/inner", external, in("grouped/inner/go.work")},
 	} {
 		for _, configured := range []project.Profile{{GOWORK: test.named}, {Env: map[string]string{"GOWORK": test.named}}} {
-			got := testResolver(t).workspaceFor(t.Context(), configured, in(test.root))
+			got, unused := testResolver(t).workspaceFor(t.Context(), configured, in(test.root))
 			if got.GOWORK == "" {
 				got.GOWORK = got.Env["GOWORK"]
 			}
 			c.Check(got.GOWORK, qt.Equals, test.want, qt.Commentf("%s with %s", test.root, test.named))
+			want := ""
+			if test.want != test.named {
+				want = cmp.Or(test.named, in("grouped/go.work"))
+			}
+			c.Check(unused, qt.Equals, want, qt.Commentf("%s with %s", test.root, test.named))
 		}
 	}
 }

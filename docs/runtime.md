@@ -980,7 +980,8 @@ A workspace file serves a module only if it names this module or one below its
 directory. For any other module, goplsd uses the `go.work` file that the Go
 command finds and that does so, or else `GOWORK=off`. So a profile can name a file
 outside the repository: its `use` directives are for the main checkout, and a
-worktree never gets answers from there. At the root of a worktree, goplsd
+worktree never gets answers from there. `goplsd doctor --root DIRECTORY` shows such
+a file as `unusedWorkspaceFile`. At the root of a worktree, goplsd
 takes the counterpart of the module that the file names. If it names several,
 the answer lists the modules to choose from.
 
