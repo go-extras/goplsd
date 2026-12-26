@@ -368,6 +368,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			// that starts or joins a new build gets that build's failure.
 			if retryStartup || cachedFailure && startupInputsChanged(err) {
 				m.mu.Lock()
+				if unloaded && (e.active > 0 || e.session != nil) {
+					m.mu.Unlock()
+					continue // Another client has started the load meanwhile.
+				}
 				m.removeLocked(e, "startup_retry")
 				m.mu.Unlock()
 				if closeErr := m.closeEntry(ctx, e); closeErr != nil {

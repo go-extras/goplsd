@@ -315,7 +315,8 @@ The key of a list is a digest of what decides it, not its directory:
   each time that the SDK has not been replaced.
 - The engine itself adds the target, the build flags and the other variables of
   the go command, and compares the directories of the dependencies in the module
-  cache.
+  cache. Like the go command, it takes the files in the module cache for immutable:
+an edit there does not change the list.
 
 The engine runs the go command if a package has an error or needs cgo, for a
 module with a local `replace` directive, for a root reached through a link, and
@@ -339,8 +340,11 @@ about 90 MB. The list of a module with 3,676 packages takes 10 MB.
 `Stats.ReusedLists` counts the loads without a go command.
 
 After a load without errors, the barrier does not run goplsd's own `go list`
-check for a single module with `GOWORK=off` in which no package needs cgo. For
-any other load it does, as before, and reports the packages that are missing.
+check for a single module without a `go.work` file in which no package needs cgo.
+For any other load it does, as before, and reports the packages that are missing.
+Resolution writes `GOWORK=off` to the environment of such a module, also if the
+profile does not mention it. The connection of the manager then uses `ServeKeeper`:
+the engine diagnoses the packages when a tool asks, not after the load.
 
 With cgo enabled on macOS, the engine first tries the list without the build
 cache, because `net` and `os/user` need no cgo there. If a package does need

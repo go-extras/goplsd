@@ -18,6 +18,10 @@ versioning: a minor version may change commands, flags, or protocol details.
   [conditions](https://github.com/go-extras/goplsd/blob/master/docs/development.md#implemented-scope).
 - goplsd no longer runs its own `go list` check after a load without errors, except for
   a `go.work` workspace and for a module with a package that needs cgo.
+- After a load, goplsd no longer checks all packages in the background and no longer
+  runs `go mod tidy`. Nobody read the result. Three checkouts of a module with 2,200
+  packages took about 70 seconds of CPU time instead of 110 to 130. Before, this was
+  so only with `"gowork": "off"` in the profile.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
   answers and says that this flag has no effect.

@@ -467,7 +467,7 @@ func TestChoicesInAWorktreeNeverUseTheMainCheckout(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		resolved, err := s.resolve(ctx, bridge.Selection{Root: choices[0].Root})
 		c.Assert(err, qt.IsNil)
-		c.Assert(string(resolved.Profile.Settings["directoryFilters"]), qt.Contains, want[:len(want)-1], qt.Commentf(directory))
+		c.Assert(string(resolved.Profile.Settings["directoryFilters"]), qt.Equals, want, qt.Commentf(directory))
 	}
 	for _, name := range worktrees {
 		c.Assert(modulesAt(s, name+"/go/pkg/a.go"), qt.DeepEquals, []string{name + "/go"})

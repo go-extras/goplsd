@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // maxModuleWalk bounds the directories that a search for modules reads.
@@ -28,6 +29,20 @@ func CheckoutOf(directory string) string {
 		}
 	}
 	return ""
+}
+
+// RepositoryOf returns the Git directory that all worktrees of a checkout share.
+func RepositoryOf(checkout string) (string, error) {
+	git, err := watch.WorktreeGitDirectory(checkout)
+	if err != nil {
+		return "", err
+	}
+	if git == "" {
+		git = filepath.Join(checkout, ".git")
+	} else {
+		git = filepath.Dir(filepath.Dir(git)) // without worktrees/NAME
+	}
+	return project.CanonicalPath(git)
 }
 
 // homeDirectory returns "" if the user has none.

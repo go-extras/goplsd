@@ -137,6 +137,35 @@ func TestSessionsReusePackageLists(t *testing.T) {
 	}
 }
 
+// Most profiles do not mention go.work. Resolution then writes GOWORK=off to the
+// environment if there is no such file, and the load needs no second list.
+func TestCleanLoadNeedsNoSecondList(t *testing.T) {
+	c := qt.New(t)
+	sessions := newListedSession(t, "0")
+	files := uniqueModule(sharedModule)
+	for name, test := range map[string]struct {
+		prepare func(*manager.Spec)
+		want    bool
+	}{
+		"no go.work file": {func(spec *manager.Spec) { spec.WorkspaceDisabled = false }, true},
+		"GOWORK=off":      {func(spec *manager.Spec) { spec.WorkspaceDisabled = true }, true},
+		"another module":  {func(spec *manager.Spec) { spec.ModuleRoots = append(spec.ModuleRoots, t.TempDir()) }, false},
+	} {
+		root := writeWorktree(t, files)
+		spec := factorySpec(t, root)
+		spec.GoVersion = runtime.Version()
+		spec.Configuration = map[string]any{"buildFlags": []any{"-mod=readonly"}}
+		test.prepare(&spec)
+		opened, err := sessions.factory.Open(t.Context(), spec, 1, nil)
+		c.Assert(err, qt.IsNil, openFailure(err))
+		session, ok := opened.(*engineSession)
+		c.Assert(ok, qt.IsTrue)
+		c.Check(session.keeper.AwaitInitialLoad(t.Context()), qt.IsNil)
+		c.Check(session.cleanLoad(), qt.Equals, test.want, qt.Commentf(name))
+		c.Check(opened.Close(t.Context()), qt.IsNil)
+	}
+}
+
 // The session takes the list for the files of the inventory. It has to learn
 // about an edit between the inventory and its first look at the file.
 func TestReusedPackageListAfterAnEdit(t *testing.T) {

@@ -22,7 +22,10 @@ func TestFiltersBelowTheProjectDirectory(t *testing.T) {
 		{"go", []string{"-go/generated", "-gopher"}, []string{"-generated"}},
 		{"go", []string{"-bin", "-go"}, []string{"-"}},
 		{"services/api", []string{"-services", "+services/api/v1"}, []string{"-", "+v1"}},
-		{"services/api", []string{"-services/*/gen", "-**/testdata", "-**/api/docs"}, []string{"-gen", "-**/testdata", "-**/api/docs", "-docs"}},
+		{"services/api", []string{"-services/**/gen", "-**/testdata", "-**/api/docs"}, []string{"-**/gen", "-**/testdata", "-**/api/docs", "-docs"}},
+		{"go", []string{"-g*/generated", "-g?"}, []string{}}, // only ** is special in gopls
+		{"go", []string{"+**/.github", "-docs", "-go/docs", "+go"}, []string{"+**/.github"}},
+		{"go", []string{"+**/.github", "-go"}, []string{"-"}},
 		{"services/api", []string{"-**/api"}, []string{"-"}},
 		{"services/api", []string{"-services/**"}, []string{"-"}},
 		{"go", nil, []string{}},
@@ -36,15 +39,18 @@ func TestDirectoryBelowItsProject(t *testing.T) {
 	base := canonical(t, t.TempDir())
 	in := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
 	for name, text := range map[string]string{
-		"app/.git/HEAD":           "ref: refs/heads/main\n",
-		"app/.worktrees/fix/.git": "gitdir: " + in("app/.git/worktrees/fix") + "\n",
-		"app/.worktrees/fix/go/x": "",
-		"app/go/tool/x":           "",
-		"app/other/.git/HEAD":     "ref: refs/heads/main\n",
-		"app/other/module/x":      "",
-		"beside/.git":             "gitdir: " + in("app/.git/worktrees/beside") + "\n",
-		"beside/go/tool/x":        "",
-		"plain/a/b/x":             "",
+		"app/.git/HEAD":                   "ref: refs/heads/main\n",
+		"app/.worktrees/fix/.git":         "gitdir: " + in("app/.git/worktrees/fix") + "\n",
+		"app/.worktrees/fix/go/x":         "",
+		"app/go/tool/x":                   "",
+		"app/other/.git/HEAD":             "ref: refs/heads/main\n",
+		"app/other/module/x":              "",
+		"beside/.git":                     "gitdir: " + in("app/.git/worktrees/beside") + "\n",
+		"app/submodule/.git":              "gitdir: ../.git/modules/submodule\n",
+		"app/submodule/go/x":              "",
+		"app/.git/modules/submodule/HEAD": "ref: refs/heads/main\n",
+		"beside/go/tool/x":                "",
+		"plain/a/b/x":                     "",
 	} {
 		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
 		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
@@ -55,6 +61,7 @@ func TestDirectoryBelowItsProject(t *testing.T) {
 		{"app", "app/.worktrees/fix", "."},
 		{"app", "app/.worktrees/fix/go", "go"},
 		{"app", "app/other/module", "other/module"},
+		{"app", "app/submodule/go", "submodule/go"},
 		{"app", "beside/go", "go"},
 		{"app/go", "beside/go/tool", "tool"},
 		{"app/go", "beside", "."},

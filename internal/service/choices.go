@@ -283,7 +283,7 @@ func (s *Service) rootInWorktree(ctx context.Context, target choiceTarget, workt
 		}
 		return "", ctx.Err()
 	}
-	repository, err := repositoryOf(worktree)
+	repository, err := workspace.RepositoryOf(worktree)
 	if err != nil {
 		return "", contract.NewDirError(err)
 	}
@@ -293,14 +293,17 @@ func (s *Service) rootInWorktree(ctx context.Context, target choiceTarget, workt
 		if checkout == worktree {
 			return target.root, nil
 		}
-		if own, err := repositoryOf(checkout); checkout == "" || err != nil || own != repository {
+		if own, err := workspace.RepositoryOf(checkout); checkout == "" || err != nil || own != repository {
 			continue
 		}
 		relative, err := filepath.Rel(checkout, module.Directory)
 		if err != nil {
 			continue
 		}
-		if directory := filepath.Join(worktree, relative); workspace.ModuleOf(directory) == directory {
+		directory := filepath.Join(worktree, relative)
+		// The directory can be a link or another repository there.
+		if canonical, err := project.CanonicalPath(directory); err == nil && canonical == directory &&
+			workspace.ModuleOf(directory) == directory && workspace.CheckoutOf(directory) == worktree {
 			modules = append(modules, directory)
 		}
 	}

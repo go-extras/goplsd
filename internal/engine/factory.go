@@ -137,8 +137,10 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
 	serve := engine.ServeLSP
-	if core, ok := any(engine.core).(keeperServer); ok && f.options.Sharing && subscriptions != nil &&
-		spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
+	// Resolution has written GOWORK=off to the environment if there is no go.work
+	// file, also for a profile that says nothing about it.
+	alone := environment["GOWORK"] == "off" && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root
+	if core, ok := any(engine.core).(keeperServer); ok && f.options.Sharing && subscriptions != nil && alone {
 		serve = core.ServeKeeper
 	}
 	go func() { served <- serve(serveCtx, server) }()
@@ -149,7 +151,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		stop()
 		return nil, errors.Join(err, server.Close(), cgo.release(), release())
 	}
-	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir, lists: lists,
+	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir, lists: lists, alone: alone,
 		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo, releaseOverlay: release}
 	s.sessionID, err = client.InitializeInProcess(ctx)
 	if err != nil {
@@ -199,6 +201,7 @@ type engineSession struct {
 	cgo            *cgoInputs
 	releaseOverlay func() error
 	lists          *sessionLists // nil without sharing
+	alone          bool          // a single module without a go.work file
 
 	mu       sync.Mutex
 	identity contract.Identity
@@ -297,8 +300,7 @@ func (s *engineSession) SettleLoad(before, after watch.Snapshot) { s.lists.settl
 // errors for the only module of the session, and no package needs cgo. A
 // second list from the go command would then show nothing new.
 func (s *engineSession) cleanLoad() bool {
-	return s.spec.WorkspaceDisabled && len(s.spec.ModuleRoots) == 1 && s.spec.ModuleRoots[0] == s.spec.Root &&
-		s.engine.core.CleanInitialLoad(s.sessionID, s.spec.Root)
+	return s.alone && s.engine.core.CleanInitialLoad(s.sessionID, s.spec.Root)
 }
 
 // Barrier waits for the end of the initial load and checks its packages.
