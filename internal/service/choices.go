@@ -217,12 +217,29 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, dir
 	if module == "" && !workspace.Contains(root, directory) {
 		return nil, contract.NewContextPathError(true)
 	}
+	// The project directory can be around a worktree, and its profile can name a
+	// workspace file for the main checkout. Neither may answer for a worktree.
+	worktree := ""
+	if module == "" {
+		if worktree, err = linkedWorktree(directory); err != nil {
+			return nil, contract.NewDirError(err)
+		}
+	}
 	var targets []choiceTarget
 	for profile := range owner.Profiles {
 		if ahead && profile != owner.DefaultProfile {
 			continue
 		}
 		target := choiceTarget{*owner, root, profile}
+		if worktree != "" {
+			if target.root, err = s.rootInWorktree(ctx, target, worktree); err != nil {
+				return nil, err
+			}
+			if target.root != "" {
+				targets = append(targets, target)
+			}
+			continue
+		}
 		// The project directory serves its own module, its go.work file and the
 		// modules in it.
 		// Another module of the repository needs a context of its own.
@@ -235,7 +252,62 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, dir
 		}
 		targets = append(targets, target)
 	}
+	if len(targets) == 0 && worktree != "" {
+		return nil, contract.NewContextPathError(true) // The caller lists its modules.
+	}
 	return targets, nil
+}
+
+// linkedWorktree returns the linked worktree around a directory, or "".
+func linkedWorktree(directory string) (string, error) {
+	checkout := workspace.CheckoutOf(directory)
+	if checkout == "" {
+		return "", nil
+	}
+	linked, err := watch.LinkedWorktree(checkout)
+	if err != nil || !linked {
+		return "", err
+	}
+	return checkout, nil
+}
+
+// rootInWorktree returns the directory that serves a project in a worktree:
+// that of the target, if it has a module there, or else the counterpart of the
+// module that it has in another checkout. The result is "" if there is none or
+// several, and the client has to choose.
+func (s *Service) rootInWorktree(ctx context.Context, target choiceTarget, worktree string) (string, error) {
+	resolved, err := s.resolver.ResolveSession(ctx, target.project, target.root, target.profile, s.identity())
+	if err != nil {
+		if workspace.Contains(worktree, target.root) {
+			return target.root, nil // The client gets this reason.
+		}
+		return "", ctx.Err()
+	}
+	repository, err := repositoryOf(worktree)
+	if err != nil {
+		return "", contract.NewDirError(err)
+	}
+	var modules []string
+	for _, module := range resolved.Modules {
+		checkout := workspace.CheckoutOf(module.Directory)
+		if checkout == worktree {
+			return target.root, nil
+		}
+		if own, err := repositoryOf(checkout); checkout == "" || err != nil || own != repository {
+			continue
+		}
+		relative, err := filepath.Rel(checkout, module.Directory)
+		if err != nil {
+			continue
+		}
+		if directory := filepath.Join(worktree, relative); workspace.ModuleOf(directory) == directory {
+			modules = append(modules, directory)
+		}
+	}
+	if len(modules) != 1 {
+		return "", nil
+	}
+	return modules[0], nil
 }
 
 // moduleIn returns the module or workspace around a directory, or "" if the

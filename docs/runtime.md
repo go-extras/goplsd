@@ -939,7 +939,8 @@ A project file can define several profiles:
 ```
 
 `directoryFilters` follow gopls: entries apply in order, relative to the
-selected checkout. When neither the registration nor the selected profile sets
+directory of the project, or to its counterpart in a worktree. Another module
+of the project gets the part of the list that is for its directory. When neither the registration nor the selected profile sets
 `directoryFilters`, a context uses gopls's default, `["-**/node_modules"]`, so
 an installed JavaScript frontend is neither loaded nor charged to the inventory
 limits. A list set by either replaces the default; add `-**/node_modules` to
@@ -974,6 +975,14 @@ sharing or sharding. Root paths and module names are not substitutes for these
 identities. `GOWORK=off`, explicit workspace files and ordinary ancestor discovery
 are distinct modes. Local replacement and `go.work use` directories become
 read dependencies with explicit provenance, even when outside the checkout.
+
+A workspace file serves a module only if it names this module or one below its
+directory. For any other module, goplsd uses the `go.work` file that the Go
+command finds and that does so, or else `GOWORK=off`. So a profile can name a file
+outside the repository: its `use` directives are for the main checkout, and a
+worktree never gets answers from there. At the root of a worktree, goplsd
+takes the counterpart of the module that the file names. If it names several,
+the answer lists the modules to choose from.
 
 The resolver forces local/offline Go resolution: `GOTOOLCHAIN=local`, `GOENV=off`,
 `GOPROXY=off`, `GOSUMDB=off`, `GONOPROXY=none` and `GOVCS=*:off`. It reads workspace/module JSON and validates

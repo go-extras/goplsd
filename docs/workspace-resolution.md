@@ -202,7 +202,8 @@ the backend's watcher shutdown behavior is qualified separately.
 ## Nested checkout filters
 
 Project filters are followed by the named profile's filters, all relative to the
-selected context. When neither sets `directoryFilters`, resolution uses gopls's
+project directory or its counterpart in a worktree. For a module below this
+directory, `filtersBelow` translates them. When neither sets `directoryFilters`, resolution uses gopls's
 default, `-**/node_modules`, and writes it into the resolved settings, so a
 mandatory exclusion appended after it cannot replace it in gopls. A list set by
 either, including an empty profile list, replaces the default. The inventory

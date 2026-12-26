@@ -29,6 +29,13 @@ versioning: a minor version may change commands, flags, or protocol details.
   reported as such.
 - If a name is missing, the answer no longer lists other modules of the checkout that
   do not have it either.
+- A worktree no longer gets answers from the main checkout if the project's profile
+  names a `go.work` file outside the repository. A question at the root of a worktree
+  finds its module.
+- `directoryFilters` of a project apply to its other modules and to its worktrees
+  relative to the project directory. Before, such a module could be empty.
+- A project no longer stays unloaded with "request was cancelled" after a canceled
+  reload.
 
 ## v0.3.0 - 2026-12-26
 

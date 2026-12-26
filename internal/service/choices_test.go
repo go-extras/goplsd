@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -397,4 +398,90 @@ func TestInterruptedChoicesKeepTheCause(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(failureData(interrupted(fmt.Errorf("list: %w", context.DeadlineExceeded))).Code, qt.Equals, contract.CodeTimeout)
 	c.Assert(failureData(interrupted(context.Canceled)).Code, qt.Equals, contract.CodeCancelled)
+}
+
+// A profile can name a workspace file outside the repository. Its use directives
+// are for the main checkout, so a worktree must not get its answers from there.
+func TestChoicesInAWorktreeNeverUseTheMainCheckout(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx := t.Context()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	in := func(name string) string { return filepath.Join(base, filepath.FromSlash(name)) }
+	write := func(name, text string) {
+		t.Helper()
+		c.Assert(os.MkdirAll(filepath.Dir(in(name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(in(name), []byte(text), 0o600), qt.IsNil)
+	}
+	write("app/README.md", "# Project\n")
+	write("app/docs/index.md", "# Docs\n")
+	for _, module := range []string{"go", "tools", "frontend"} {
+		write("app/"+module+"/go.mod", "module example.com/app/"+module+"\n\ngo 1.26.11\n")
+		write("app/"+module+"/pkg/a.go", "package pkg\n")
+	}
+	gitRun(t, ctx, in("app"), "init", "-q")
+	gitRun(t, ctx, in("app"), "add", ".")
+	gitRun(t, ctx, in("app"), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
+	worktrees := []string{"app/.claude/worktrees/inner", "beside"}
+	for _, name := range worktrees {
+		gitRun(t, ctx, in("app"), "worktree", "add", "-q", "--detach", in(name))
+	}
+	write("one/go.work", "go 1.26.11\n\nuse "+strconv.Quote(filepath.ToSlash(in("app/go")))+"\n")
+	write("two/go.work", "go 1.26.11\n\nuse "+strconv.Quote(filepath.ToSlash(in("app/go")))+"\nuse "+strconv.Quote(filepath.ToSlash(in("app/tools")))+"\n")
+
+	modulesAt := func(s *Service, path string) []string {
+		t.Helper()
+		choices, err := s.Choices(ctx, in(path))
+		c.Assert(err, qt.IsNil, qt.Commentf(path))
+		c.Assert(choices, qt.HasLen, 1, qt.Commentf(path))
+		c.Assert(choices[0].Failure, qt.IsNil, qt.Commentf(path))
+		resolved, err := s.resolve(ctx, bridge.Selection{Root: choices[0].Root})
+		c.Assert(err, qt.IsNil)
+		c.Assert(resolved.ID, qt.Equals, choices[0].ContextID)
+		var modules []string
+		for _, module := range resolved.Modules {
+			relative, err := filepath.Rel(base, module.Directory)
+			c.Assert(err, qt.IsNil)
+			modules = append(modules, filepath.ToSlash(relative))
+		}
+		return modules
+	}
+	service := func(file string) *Service {
+		s, _ := testService(t)
+		config := project.Config{Root: in("app"), Discovery: "none", DirectoryFilters: []string{"-", "+go", "+tools/pkg"},
+			Profiles: map[string]project.Profile{"default": {GOWORK: in(file)}}}
+		c.Assert(s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &config}).Error, qt.IsNil)
+		return s
+	}
+
+	s := service("one/go.work")
+	c.Assert(modulesAt(s, "app"), qt.DeepEquals, []string{"app/go"})
+	c.Assert(modulesAt(s, "app/go/pkg/a.go"), qt.DeepEquals, []string{"app/go"})
+	c.Assert(modulesAt(s, "app/tools"), qt.DeepEquals, []string{"app/tools"})
+	// The filters of the project are for its own directory.
+	for directory, want := range map[string]string{
+		"app": `["-","+go","+tools/pkg"]`, "app/tools": `["-","+pkg"]`, "beside/go": `[]`, "app/.claude/worktrees/inner/tools": `["-","+pkg"]`,
+	} {
+		choices, err := s.Choices(ctx, in(directory))
+		c.Assert(err, qt.IsNil)
+		resolved, err := s.resolve(ctx, bridge.Selection{Root: choices[0].Root})
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(resolved.Profile.Settings["directoryFilters"]), qt.Contains, want[:len(want)-1], qt.Commentf(directory))
+	}
+	for _, name := range worktrees {
+		c.Assert(modulesAt(s, name+"/go/pkg/a.go"), qt.DeepEquals, []string{name + "/go"})
+		c.Assert(modulesAt(s, name+"/tools"), qt.DeepEquals, []string{name + "/tools"})
+		// The file names one module, so there is nothing to choose.
+		c.Assert(modulesAt(s, name), qt.DeepEquals, []string{name + "/go"})
+		c.Assert(modulesAt(s, name+"/docs"), qt.DeepEquals, []string{name + "/go"})
+	}
+
+	s = service("two/go.work")
+	c.Assert(modulesAt(s, "app"), qt.DeepEquals, []string{"app/go", "app/tools"})
+	for _, name := range worktrees {
+		c.Assert(modulesAt(s, name+"/tools"), qt.DeepEquals, []string{name + "/tools"})
+		_, err := s.Choices(ctx, in(name))
+		c.Assert(failureData(err).Code, qt.Equals, contract.CodeUnknownContext, qt.Commentf(name))
+	}
 }

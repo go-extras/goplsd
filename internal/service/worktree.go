@@ -68,8 +68,8 @@ func (s *Service) relatives(ctx context.Context, projects []project.Project, che
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(maxChoiceWorkers)
 	for i, p := range projects {
-		if p.Discovery != "none" || !p.Available {
-			continue // A Git registration already covers its worktrees.
+		if p.Discovery != "none" || !p.Available || workspace.Contains(p.ResolvedRoot, checkout) {
+			continue // A Git registration already covers its worktrees, and any one those below it.
 		}
 		group.Go(func() error {
 			git := p

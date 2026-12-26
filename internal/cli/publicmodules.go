@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 
-	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
+	"github.com/go-extras/goplsd/internal/workspace"
 )
 
 const (
@@ -26,29 +27,8 @@ const (
 // replacements outside the module. Respect that profile only when it actually
 // selects the launch module.
 func workspaceUses(ctx context.Context, file, moduleRoot string) bool {
-	dir, err := safefs.OpenRoot(filepath.Dir(file))
-	if err != nil {
-		return false
-	}
-	data, _, err := safefs.ReadFile(ctx, dir, filepath.Base(file), declarationLimit)
-	if errors.Join(err, dir.Close()) != nil {
-		return false
-	}
-	work, err := modfile.ParseWork("go.work", data, nil)
-	if err != nil {
-		return false
-	}
-	for _, use := range work.Use {
-		path := use.Path
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(filepath.Dir(file), path)
-		}
-		canonical, err := project.CanonicalPath(path)
-		if err == nil && canonical == moduleRoot {
-			return true
-		}
-	}
-	return false
+	modules, err := workspace.UsedModules(ctx, file)
+	return err == nil && slices.Contains(modules, moduleRoot)
 }
 
 type modulePins struct {
