@@ -1,9 +1,7 @@
-//go:build !darwin && !linux
+//go:build !linux
 
 package engine
 
-type sourceVerifier struct{}
+import "golang.org/x/tools/gopls/goplsdengine"
 
-func enableSourceVerification(any) *sourceVerifier { return nil }
-
-func (*sourceVerifier) enter(string) func() { return func() {} }
+func enableSourceVerification(*goplsdengine.Engine) {}

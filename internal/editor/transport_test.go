@@ -36,10 +36,11 @@ func proxy(t *testing.T) *proxyFixture {
 
 func proxyWith(t *testing.T, adjust func(*manager.Options)) *proxyFixture {
 	t.Helper()
-	return newProxyFixture(t, adjust, false)
+	return newProxyFixture(t, adjust, nil)
 }
 
-func newProxyFixture(t *testing.T, adjust func(*manager.Options), initializing bool) *proxyFixture {
+// newProxyFixture starts a session. The prepare function can change it before.
+func newProxyFixture(t *testing.T, adjust func(*manager.Options), prepare func(*session)) *proxyFixture {
 	t.Helper()
 	c := qt.New(t)
 	s := fixtureWith(t, adjust)
@@ -51,10 +52,8 @@ func newProxyFixture(t *testing.T, adjust func(*manager.Options), initializing b
 	s.upstream = poolUpstream{&supervisor.EditorSession{Conn: up, Reader: bufio.NewReaderSize(up, lspwire.MaxHeader)}}
 	f := &proxyFixture{session: s, editor: client, backend: native, editorReader: bufio.NewReaderSize(client, lspwire.MaxHeader), backendReader: bufio.NewReaderSize(native, lspwire.MaxHeader), failures: make(chan error, 3)}
 
-	if initializing {
-		s.info.State = "initializing"
-		s.initResult = json.RawMessage(`{"capabilities":{}}`)
-		s.upstream = startingUpstream{s.upstream}
+	if prepare != nil {
+		prepare(s)
 	}
 	startup, stopStartup := context.WithTimeout(s.ctx, s.registry.limits.InitializationTimeout)
 	t.Cleanup(stopStartup)
@@ -392,7 +391,11 @@ func beginStartupFence(t *testing.T) (*proxyFixture, envelope) {
 	f := newProxyFixture(t, func(limits *manager.Options) {
 		limits.RequestTimeout = time.Second
 		limits.InitializationTimeout = 6 * time.Second
-	}, true)
+	}, func(s *session) {
+		s.info.State = "initializing"
+		s.initResult = json.RawMessage(`{"capabilities":{}}`)
+		s.upstream = startingUpstream{s.upstream}
+	})
 	time.Sleep(3 * time.Second)
 	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
 	notification := receive(t, f.backend, f.backendReader)

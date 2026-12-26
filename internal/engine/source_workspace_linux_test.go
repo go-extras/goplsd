@@ -48,7 +48,7 @@ func TestSourceListWorkspaceDeclarations(t *testing.T) {
 				files[tc.path] += tc.contents
 			}
 			root := writeWorktree(t, files)
-			sum, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true, workspace: true})
+			sum, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
 			c.Assert(err, qt.IsNil)
 			c.Assert(sum.files.selfContainedWorkspace(t.Context(), root), qt.Equals, tc.want)
 		})
@@ -79,14 +79,14 @@ func TestSourceListWorkspaceLinks(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: ../metadata"), 0o600), qt.IsNil)
 			c.Assert(os.Symlink("gci", filepath.Join(root, "env", "gce", "linux")), qt.IsNil)
 			c.Assert(os.Symlink(tc.target, filepath.Join(root, tc.link)), qt.IsNil)
-			sum, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true, workspace: true})
+			sum, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
 			ok := err == nil && sum.files.selfContainedWorkspace(t.Context(), root)
 			c.Assert(ok, qt.Equals, tc.want)
 			if ok {
 				_, found := sum.files[tc.link+"\x00"+tc.target]
 				c.Assert(found, qt.IsTrue)
 			}
-			_, err = directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
+			_, err = directoryDigest(t.Context(), sourceRoot{path: root})
 			c.Assert(err, qt.IsNotNil)
 		})
 	}

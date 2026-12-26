@@ -34,7 +34,8 @@ type Set struct {
 	mu                 sync.Mutex
 	pollMu             sync.Mutex
 	options            Options
-	startup            *Snapshot
+	inventory          *Snapshot // from before the keeper opens
+	startup            *Snapshot // the same if it is also a scan plan
 	registrations      map[string]registration
 	closed             bool
 	degraded           bool
@@ -54,17 +55,29 @@ func New(options Options) (*Set, error) {
 // opens. Register still checks the filesystem before acknowledging. Call
 // the returned function when Open returns, even if nothing registered.
 func (s *Set) SeedStartup(snapshot Snapshot) func() {
-	if !s.options.CanReuseFullSnapshot(snapshot) {
-		return func() {}
-	}
+	reusable := s.options.CanReuseFullSnapshot(snapshot)
 	s.mu.Lock()
-	s.startup = &snapshot
+	s.inventory = &snapshot
+	if reusable {
+		s.startup = &snapshot
+	}
 	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()
-		s.startup = nil
+		s.inventory, s.startup = nil, nil
 		s.mu.Unlock()
 	}
+}
+
+// Startup returns the inventory of SeedStartup and its scope while the keeper
+// opens.
+func (s *Set) Startup() (Options, Snapshot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inventory == nil {
+		return Options{}, Snapshot{}, false
+	}
+	return s.options, *s.inventory, true
 }
 
 // CanReuseFullSnapshot checks that the plan covers the same pinned scope

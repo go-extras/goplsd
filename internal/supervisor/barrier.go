@@ -208,16 +208,6 @@ func (b *boundedOutput) Write(data []byte) (int, error) {
 	return b.buffer.Write(data)
 }
 
-// ProbeMainModule runs the speculative check for a single pure-Go module
-// with GOWORK=off. The work selector can omit malformed packages. Its result
-// is usable only with independent confirmation of the entire local pattern
-// by the engine on the same initial snapshot.
-func ProbeMainModule(ctx context.Context, goExecutable, root string, environment []string) bool {
-	collected := newGapCollector(nil, environment)
-	cgo, err := listPackages(ctx, goExecutable, root, environment, []string{"-mod=readonly"}, "", "work", collected)
-	return err == nil && collected.gaps.report.Packages > 0 && collected.gaps.report.Affected == 0 && !cgo
-}
-
 // listPackages adds the packages of a pattern to collected and reports whether
 // one of them uses cgo.
 func listPackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay, pattern string, collected *gapCollector) (bool, error) {

@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package engine
 
 import (
@@ -35,28 +33,17 @@ func sourceTempDir(t *testing.T) string {
 
 func TestSourceListProof(t *testing.T) {
 	c := qt.New(t)
-	base := sourceTempDir(t)
 	ctx := t.Context()
-	root, sdk, mod := filepath.Join(base, "repo"), filepath.Join(base, "sdk"), filepath.Join(base, "mod")
-	bin := filepath.Join(sdk, "bin")
-	for _, dir := range []string{root, bin, mod} {
-		c.Assert(os.MkdirAll(dir, 0700), qt.IsNil)
-	}
+	sdk, mod := siblingSDK(t)
+	root := writeWorktree(t, workspaceInputs())
 	write := func(path, text string) {
 		t.Helper()
 		c.Assert(os.WriteFile(path, []byte(text), 0600), qt.IsNil)
 	}
-	goCmd := filepath.Join(bin, "go")
-	write(goCmd, "")
-	// #nosec G302 -- The mock SDK needs an executable go command for path lookup.
-	c.Assert(os.Chmod(goCmd, 0700), qt.IsNil)
-	t.Setenv("PATH", bin)
-	goMod := filepath.Join(root, "go.mod")
-	write(goMod, "module example.com/m\ngo 1.27\n")
 	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
 	current := func(want bool) [32]byte {
 		t.Helper()
-		got, _, ok := v.verify(ctx, root, sdk, mod)
+		got, _, _, _, ok := v.verifyWorkspace(ctx, root, sdk, mod)
 		c.Assert(ok, qt.Equals, want)
 		c.Assert(v.scans, qt.HasLen, 0)
 		return got
@@ -79,9 +66,8 @@ func TestSourceListProof(t *testing.T) {
 	c.Assert(os.Symlink(root, link), qt.IsNil)
 	current(false)
 	c.Assert(os.Remove(link), qt.IsNil)
-	write(goMod, "module example.com/m\ngo 1.27\nreplace example.com/n => ../other\n")
-	current(false)
-	write(goMod, "invalid module")
+	current(true)
+	write(filepath.Join(root, "go.mod"), "invalid module")
 	current(false)
 }
 

@@ -407,6 +407,7 @@ type refreshObservation struct {
 	snapshot watch.Snapshot
 	sequence uint64
 	unstable bool
+	loaded   bool // the upstream had loaded its packages before the scan
 }
 
 type refreshTrigger uint8
@@ -426,7 +427,11 @@ func (s *session) observeRefresh(ctx context.Context, trigger refreshTrigger) (r
 	if s.diskUnstable {
 		observation.observed = s.fencedDisk
 	}
+	upstream := s.upstream
 	s.mu.Unlock()
+	if loader, ok := upstream.(loadSettler); ok {
+		observation.loaded = loader.EndLoads()
+	}
 	snapshot, err := s.observeInputs(ctx, observation.previous, trigger)
 	if err != nil {
 		return refreshObservation{}, err
@@ -470,6 +475,27 @@ func (s *session) commitRefresh(ctx context.Context, observation refreshObservat
 	return s.commitRefreshTraced(ctx, observation, nil)
 }
 
+// A loadSettler loads its packages in the background.
+type loadSettler interface {
+	manager.LoadSettler
+	EndLoads() bool
+}
+
+// settleLoad tells the upstream whether the files are still those from before
+// its load. Only an observation that began after the load can show that nothing
+// has changed. A change ends the use of the load at once.
+func (s *session) settleLoad(ctx context.Context, before, after watch.Snapshot, loaded bool) {
+	s.mu.Lock()
+	settler, ok := s.upstream.(loadSettler)
+	if !ok || s.loadSettled || !loaded && watch.Untouched(before, after) {
+		s.mu.Unlock()
+		return
+	}
+	s.loadSettled = true
+	s.mu.Unlock()
+	settler.SettleLoad(ctx, before, after)
+}
+
 func (s *session) commitRefreshTraced(ctx context.Context, observation refreshObservation, trace *refreshTrace) error {
 	previous := observation.previous
 	observed := observation.observed
@@ -495,6 +521,7 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
 	}
+	s.settleLoad(ctx, previous, snapshot, observation.loaded)
 	// An unchanged stable observation has nothing to synchronize with native.
 	// Avoid holding the semantic lane for a protocol fence and a second scan.
 	if !observation.unstable && observed.Revision == snapshot.Revision {

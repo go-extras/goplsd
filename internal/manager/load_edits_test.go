@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,6 +75,13 @@ func (s *noticeSession) NotifyChanges(_ context.Context, events []watch.Event) e
 	return nil
 }
 
+// SettleLoad is part of the same record.
+func (s *noticeSession) SettleLoad(_ context.Context, before, after watch.Snapshot) {
+	s.notices.noticeMu.Lock()
+	defer s.notices.noticeMu.Unlock()
+	s.notices.notices = append(s.notices.notices, fmt.Sprintf("settled, unchanged %t", before.Revision == after.Revision))
+}
+
 // SameSnapshotInputs compares the headers, as a session with cgo does.
 func (*noticeSession) SameSnapshotInputs(before, after watch.Snapshot) bool {
 	for path, entry := range after.Entries {
@@ -128,6 +136,30 @@ func TestEditDuringLoad(t *testing.T) {
 				c.Assert(f.snapshot().opens, qt.Equals, test.opens)
 				c.Assert(f.reconciled(), qt.Equals, 2-test.opens)
 			}
+		})
+	}
+}
+
+// A session that loaded what another one has found learns that a file differs
+// before it learns about the edit itself.
+func TestLoadIsSettledBeforeItsEdits(t *testing.T) {
+	for name, want := range map[string][]string{
+		"unchanged": {"settled, unchanged true"},
+		"edited":    {"settled, unchanged false", "work.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			spec := fixture(t, name)
+			f := newNoticeFactory(func(context.Context) error {
+				if len(want) == 1 {
+					return nil
+				}
+				return os.WriteFile(filepath.Join(spec.Root, "work.go"), []byte("package fixture\n"), 0o600)
+			})
+			acquire(t, newTestManager(t, f, nil), spec, "agent")
+			f.noticeMu.Lock()
+			defer f.noticeMu.Unlock()
+			c.Assert(f.notices, qt.DeepEquals, want)
 		})
 	}
 }

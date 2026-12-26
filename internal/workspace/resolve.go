@@ -123,6 +123,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
+	configured = r.workspaceFor(ctx, configured, root)
 	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, use)
 	if err != nil {
 		return Context{}, err
@@ -410,6 +411,10 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		// cannot replace it and the inventory filters what gopls filters.
 		filters = append(filters, DefaultDirectoryFilters()...)
 	}
+	directory := belowProject(p, root)
+	if directory != "." {
+		filters = filtersBelow(filters, directory)
+	}
 	for _, checkout := range checkouts {
 		if resolved.encloses(checkout) && slices.ContainsFunc(resolved.SourceRoots, func(source string) bool { return Contains(checkout.Root, source) }) {
 			return Context{}, failure(contract.CodeInvalidConfiguration, errors.New("workspace source conflicts with an excluded physical checkout"))
@@ -424,7 +429,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			filters = append(filters, "-"+filepath.ToSlash(relative))
 		}
 	}
-	if len(filters) > 0 {
+	if len(filters) > 0 || directory != "." {
 		encoded, err := json.Marshal(filters)
 		if err != nil {
 			return Context{}, failure(contract.CodeInvalidConfiguration, err)

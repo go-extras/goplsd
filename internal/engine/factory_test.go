@@ -190,12 +190,6 @@ func main() {
 	}
 	_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
 	_ = f.Close()
-	if path := os.Getenv("GOPLSD_TEST_FIRST_PREFLIGHT"); path != "" && len(os.Args) > 3 && os.Args[3] == "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles" {
-		if reply, err := os.ReadFile(path); err == nil && os.Remove(path) == nil {
-			_, _ = os.Stdout.Write(reply)
-			return
-		}
-	}
 	cmd := exec.Command(`+"`"+goCommand+"`"+`, os.Args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -282,154 +276,75 @@ func TestChecksumFlags(t *testing.T) {
 	c.Assert(err, qt.IsNotNil)
 }
 
-func TestCanProbeMainModule(t *testing.T) {
-	c := qt.New(t)
-	env := map[string]string{"GOENV": "off", "GOTOOLCHAIN": "local", "GOWORK": "off",
-		"CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly"}
-	spec := manager.Spec{GoVersion: "go1.27.5", Configuration: map[string]any{"buildFlags": []string{"-mod=readonly"}}}
-	c.Assert(canProbeMainModule(spec, env), qt.IsTrue)
-	for key, value := range map[string]string{"GOWORK": "auto", "GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "auto",
-		"GOENV": "", "CGO_ENABLED": "1", "GO111MODULE": "off", "GOEXPERIMENT": "simd"} {
-		before := env[key]
-		env[key] = value
-		c.Check(canProbeMainModule(spec, env), qt.IsFalse, qt.Commentf("%s=%s", key, value))
-		env[key] = before
-	}
-	spec.GoVersion = "go1.26.11"
-	c.Check(canProbeMainModule(spec, env), qt.IsFalse)
-	spec.GoVersion = "go1.27.4"
-	spec.Configuration["buildFlags"] = []any{"-mod=readonly"}
-	c.Check(canProbeMainModule(spec, env), qt.IsTrue)
-	for _, flags := range []any{nil, []any{"-mod=vendor"}, []string{"-mod=readonly", "-tags=custom"}} {
-		spec.Configuration["buildFlags"] = flags
-		c.Check(canProbeMainModule(spec, env), qt.IsFalse)
-	}
-}
-
-// The first preflight can finish before the engine sees a missing import.
-// The actual package load must decide whether that early result is usable.
-func TestSharedKeeperPreflight(t *testing.T) {
+// The core lists the packages itself. Only a list with a problem is worth a
+// second one from the go command.
+func TestBarrierChecksAnIncompleteLoad(t *testing.T) {
 	c := qt.New(t)
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOENV", "off")
-	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOFLAGS", "-mod=readonly")
 	t.Setenv("GOEXPERIMENT", "")
 	t.Setenv("CGO_ENABLED", "0")
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOPACKAGESDRIVER", "off")
 	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)
-	checker, supported := any(factory.engine.core).(initialLoadChecker)
 	log := filepath.Join(t.TempDir(), "go.log")
 	wrapper := buildGoWrapper(t, log)
 	for _, test := range []struct {
-		name      string
-		broken    bool
-		readonly  bool
-		malformed bool
-		reply     string
+		name, file, content string
+		checks              int
+		incomplete          []string
+		code                contract.Code
 	}{
 		{name: "clean"},
-		{name: "read-only module", readonly: true},
-		{name: "work omits a malformed constraint", readonly: true, malformed: true},
-		{name: "load loses dependency", broken: true, reply: `{"ImportPath":"example.com/shared/api"}`},
-		{name: "early check fails", reply: `{"ImportPath":"example.com/shared/api","Incomplete":true}`},
+		{name: "malformed constraint", file: "broken/bad.go", content: "//go:build invalid &&\n\npackage broken\n",
+			checks: 1, incomplete: []string{"example.com/shared/broken"}},
+		// Every package of this module needs the missing one.
+		{name: "missing package", file: "api/bad.go", content: "package api\nimport _ \"example.com/shared/missing\"\n",
+			checks: 1, code: contract.CodeModuleInputsUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			if test.readonly {
-				if runtime.Version() != "go1.27.4" && runtime.Version() != "go1.27.5" {
-					t.Skip("work probe requires a qualified Go 1.27 SDK")
-				}
-				t.Setenv("GOFLAGS", "-mod=readonly")
-			}
 			c.Assert(os.WriteFile(log, nil, 0o600), qt.IsNil)
 			files := uniqueModule(sharedModule)
-			if test.malformed {
-				files["broken/bad.go"] = "//go:build invalid &&\n\npackage broken\n"
-			}
-			if test.broken {
-				files["api/bad.go"] = "package api\nimport _ \"example.com/shared/missing\"\n"
+			if test.file != "" {
+				files[test.file] = test.content
 			}
 			root := writeWorktree(t, files)
 			spec := factorySpec(t, root)
-			if test.readonly {
-				spec.GoVersion = runtime.Version()
-				spec.Configuration = map[string]any{"buildFlags": []any{"-mod=readonly"}}
-			}
+			spec.GoVersion = runtime.Version()
+			spec.Configuration = map[string]any{"buildFlags": []any{"-mod=readonly"}}
 			spec.GoExecutable = wrapper
 			spec.WorkspaceDisabled = true
 			spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
-			if supported && test.reply != "" {
-				path := filepath.Join(t.TempDir(), "reply")
-				c.Assert(os.WriteFile(path, []byte(test.reply), 0o600), qt.IsNil)
-				spec.Environment = append(spec.Environment, "GOPLSD_TEST_FIRST_PREFLIGHT="+path)
-			}
 			set, err := watch.New(watch.Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
 			c.Assert(err, qt.IsNil)
 			defer set.Close()
 			opened, err := factory.Open(ctx, spec, 1, set)
 			c.Assert(err, qt.IsNil, openFailure(err))
 			defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
-			checks := func() int {
-				data, err := os.ReadFile(log) // #nosec G304 -- the wrapper log belongs to this test.
-				c.Assert(err, qt.IsNil)
-				return strings.Count(string(data), "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles")
-			}
-			want := 0
-			if supported {
-				want++
-			}
-			c.Assert(checks(), qt.Equals, want)
-			if test.readonly && supported {
-				data, err := os.ReadFile(log) // #nosec G304 -- this test owns the wrapper log.
-				c.Assert(err, qt.IsNil)
-				c.Assert(string(data), qt.Contains, "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles -mod=readonly work\n")
-			}
 			err = opened.Barrier(ctx)
-			partial, ok := opened.(manager.PartialSession)
-			c.Assert(ok, qt.IsTrue)
-			if test.malformed {
-				c.Assert(err, qt.IsNil)
-				c.Assert(partial.Incomplete(), qt.IsNotNil)
-				c.Assert(partial.Incomplete().AffectedPackages, qt.DeepEquals, []string{"example.com/shared/broken"})
-				c.Assert(checks(), qt.Equals, want+1)
-				return
-			}
-			c.Assert(partial.Incomplete(), qt.IsNil)
-			if test.broken {
-				// Every package of this module needs the missing one.
+			if test.code != "" {
 				typed, ok := errors.AsType[*contract.Error](err)
 				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
-				c.Check(typed.Data().Code, qt.Equals, contract.CodeModuleInputsUnavailable)
+				c.Assert(typed.Data().Code, qt.Equals, test.code)
 			} else {
 				c.Assert(err, qt.IsNil)
 			}
-			if !supported || test.reply != "" {
-				want++
+			partial, ok := opened.(manager.PartialSession)
+			c.Assert(ok, qt.IsTrue)
+			var incomplete []string
+			if report := partial.Incomplete(); report != nil {
+				incomplete = report.AffectedPackages
 			}
-			c.Assert(checks(), qt.Equals, want)
-			if !test.broken {
-				c.Assert(opened.Barrier(ctx), qt.IsNil)
-				c.Assert(checks(), qt.Equals, want+1)
-			}
-			if supported && test.reply == "" {
-				s, ok := opened.(*engineSession)
-				c.Assert(ok, qt.IsTrue)
-				c.Assert(checker.CleanInitialLoad(s.sessionID, root), qt.IsTrue)
-				c.Assert(checker.CleanInitialLoad(s.sessionID, filepath.Dir(root)), qt.IsFalse)
-				c.Assert(checker.CleanInitialLoad("missing", root), qt.IsFalse)
-				path := filepath.Join(root, "api", "api.go")
-				c.Assert(os.WriteFile(path, []byte(files["api/api.go"]+"\n// Changed on disk.\n"), 0o600), qt.IsNil)
-				c.Assert(opened.NotifyChanges(ctx, []watch.Event{{URI: keeper.FileURI(path), Type: watch.Changed}}), qt.IsNil)
-				// Synchronize with the notification before inspecting the live view.
-				var state json.RawMessage
-				c.Assert(s.keeper.Call(ctx, "gopls/sessions", nil, &state), qt.IsNil)
-				c.Assert(checker.CleanInitialLoad(s.sessionID, root), qt.IsFalse)
-			}
+			c.Assert(incomplete, qt.DeepEquals, test.incomplete)
+			data, err := os.ReadFile(log) // #nosec G304 -- the wrapper log belongs to this test.
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Count(string(data), "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles"), qt.Equals, test.checks)
 		})
 	}
 }

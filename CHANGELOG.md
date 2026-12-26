@@ -10,6 +10,21 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 ## Unreleased
 
+- A new worktree and a project that was closed for some time open without `go list` if
+  its packages, imports and dependencies are known from an earlier load. On a Mac, a
+  second checkout of a module with 2,200 packages was ready in about 10 seconds
+  instead of 26. This works on Linux and macOS for a single module without local
+  `replace` directives, if the service shares packages, which is the default. See the
+  [conditions](https://github.com/go-extras/goplsd/blob/master/docs/development.md#implemented-scope).
+- goplsd no longer runs its own `go list` check after a load without errors, except for
+  a `go.work` workspace and for a module with a package that needs cgo.
+- After a load, goplsd no longer checks all packages in the background and no longer
+  runs `go mod tidy`. Nobody read the result. Three checkouts of a module with 2,200
+  packages took about 70 seconds of CPU time instead of 110 to 130. Before, this was
+  so only with `"gowork": "off"` in the profile.
+- The same holds after an edit, unless it affects at most 64 packages. In that module,
+  six edits of a widely used package took about 40 seconds of CPU time instead of 85.
+  The next question for the uses of such a package can take a little longer.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
   answers and says that this flag has no effect.
@@ -21,6 +36,13 @@ versioning: a minor version may change commands, flags, or protocol details.
   reported as such.
 - If a name is missing, the answer no longer lists other modules of the checkout that
   do not have it either.
+- A worktree no longer gets answers from the main checkout if the project's profile
+  names a `go.work` file outside the repository. A question at the root of a worktree
+  finds its module.
+- `directoryFilters` of a project apply to its other modules and to its worktrees
+  relative to the project directory. Before, such a module could be empty.
+- A project no longer stays unloaded with "request was cancelled" after a canceled
+  reload.
 
 ## v0.3.0 - 2026-12-26
 

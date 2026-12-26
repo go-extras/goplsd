@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package engine
 
 import (
@@ -11,10 +9,10 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// Only the Linux traversal produces inventories for vendored workspaces.
-// Reject an incomplete inventory, even for handoffs to the very same root.
+// verifyWorkspace rejects an incomplete inventory, even for handoffs to the
+// very same root.
 func (v *sourceVerifier) verifyWorkspace(ctx context.Context, root, sdk, modcache string) ([32]byte, [32]byte, [32]byte, map[string][32]byte, bool) {
-	sum, external, ok := v.verifyAll(ctx, sourceRoot{path: root, checkout: true, workspace: true}, sdk, modcache)
+	sum, external, ok := v.verifyAll(ctx, root, sdk, modcache)
 	return sum.inputs, sum.fence, external, sum.files, ok
 }
 
@@ -26,7 +24,7 @@ func (files sourceFiles) workspaceFile(ctx context.Context, root, name string) (
 	if !ok {
 		return nil, false
 	}
-	data, ok := readModuleSource(ctx, root, name)
+	data, ok := readSourceFile(ctx, root, name)
 	return data, ok && sha256.Sum256(data) == want
 }
 

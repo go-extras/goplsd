@@ -26,6 +26,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 const (
@@ -64,6 +65,10 @@ type SessionSpec struct {
 	GoExecutable      string
 	Settings          map[string]any
 	Watcher           keeper.Watcher
+	// Inventory describes the files in InventoryScope before the session
+	// starts, if the caller has scanned them.
+	Inventory      watch.Snapshot
+	InventoryScope watch.Options
 }
 
 type Pool struct {

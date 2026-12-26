@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,12 @@ import (
 
 func refreshingProxy(t *testing.T) *proxyFixture {
 	t.Helper()
-	f := proxy(t)
+	return refreshingProxyWith(t, nil)
+}
+
+func refreshingProxyWith(t *testing.T, prepare func(*session)) *proxyFixture {
+	t.Helper()
+	f := newProxyFixture(t, nil, prepare)
 	s := f.session
 	s.editorRoot = s.spec.Root
 	s.watchOptions = watch.Options{Roots: []string{s.spec.Root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8}
@@ -31,6 +37,57 @@ func answerFence(t *testing.T, f *proxyFixture, request envelope) {
 	t.Helper()
 	qt.New(t).Assert(request.Method, qt.Equals, "gopls/sessions")
 	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": map[string]any{"currentClientID": ""}})
+}
+
+type settlingUpstream struct {
+	Upstream
+	settled chan bool // whether the files were unchanged
+	loaded  *atomic.Bool
+}
+
+func (u settlingUpstream) EndLoads() bool { return u.loaded.Load() }
+
+func (u settlingUpstream) SettleLoad(_ context.Context, before, after watch.Snapshot) {
+	u.settled <- before.Revision == after.Revision
+}
+
+// An editor session that loaded what another one has found learns that a file
+// differs before it learns about the change itself, and only once.
+func TestEditorSettlesItsLoadBeforeChanges(t *testing.T) {
+	c := qt.New(t)
+	settled := make(chan bool, 2)
+	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled, new(atomic.Bool)} })
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	for _, content := range []string{"package first\n", "package second\n"} {
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+		refreshed := make(chan error, 1)
+		go func() { refreshed <- s.refresh(t.Context()) }()
+		c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+		c.Assert(settled, qt.HasLen, 1)
+		answerFence(t, f, receive(t, f.backend, f.backendReader))
+		c.Assert(<-refreshed, qt.IsNil)
+	}
+	c.Assert(<-settled, qt.IsFalse)
+}
+
+// Only a look at the files after the load can show that they are the ones that
+// were loaded.
+func TestEditorSettlesAnUnchangedLoadAfterItsEnd(t *testing.T) {
+	c := qt.New(t)
+	settled, loaded := make(chan bool, 2), new(atomic.Bool)
+	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled, loaded} })
+	s := f.session
+	early, err := s.observeRefresh(t.Context(), requestRefresh)
+	c.Assert(err, qt.IsNil)
+	loaded.Store(true)
+	c.Assert(s.commitRefresh(t.Context(), early), qt.IsNil)
+	c.Assert(settled, qt.HasLen, 0, qt.Commentf("the look at the files began before the end of the load"))
+	for range 2 {
+		c.Assert(s.refresh(t.Context()), qt.IsNil)
+		c.Assert(settled, qt.HasLen, 1)
+	}
+	c.Assert(<-settled, qt.IsTrue)
 }
 
 func TestEditorRefreshInvalidatesDeliveryAfterConcurrentDiskWrite(t *testing.T) {

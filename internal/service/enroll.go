@@ -133,23 +133,9 @@ func mayHaveWorktree(p project.Project, checkout string) bool {
 	if registered == "" {
 		return false
 	}
-	own, errOwn := repositoryOf(checkout)
-	other, errOther := repositoryOf(registered)
+	own, errOwn := workspace.RepositoryOf(checkout)
+	other, errOther := workspace.RepositoryOf(registered)
 	return errOwn != nil || errOther != nil || own == other
-}
-
-// repositoryOf returns the Git directory that all worktrees of a checkout share.
-func repositoryOf(checkout string) (string, error) {
-	git, err := watch.WorktreeGitDirectory(checkout)
-	if err != nil {
-		return "", err
-	}
-	if git == "" {
-		git = filepath.Join(checkout, ".git")
-	} else {
-		git = filepath.Dir(filepath.Dir(git)) // without worktrees/NAME
-	}
-	return project.CanonicalPath(git)
 }
 
 // noteOf tells how to find out that the directory of a registration is gone.
