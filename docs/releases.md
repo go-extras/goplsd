@@ -481,7 +481,10 @@ claude.ai. It needs a paid plan and a GitHub account that can push here.
    personal data. It is a tool for developers and not for people under 18. What it
    keeps on the machine, and for how long, is on the page about
    [data and privacy](privacy.md).
-4. **Compliance:** the contact address, and the acknowledgements after you have
+4. **Tools:** all of them are read-only. They write no code and no settings. A call
+   about another Go module adds it to the list of projects of goplsd itself, so that
+   the service can load it. The README of the plugin says so too.
+5. **Compliance:** the contact address, and the acknowledgements after you have
    read them.
 
 The directory follows the default branch and reads only the folder of the plugin.

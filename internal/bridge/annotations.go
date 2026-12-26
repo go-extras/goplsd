@@ -21,9 +21,12 @@ var toolTitles = map[string]string{
 	workspaceStatusToolName: "Show the state of the Go project",
 }
 
-// annotated says of the tools that they change nothing. Clients use it to decide
-// about a question to the user and about calls at the same time. An empty hint
-// means that a tool can destroy something and talks to the outside.
+// annotated says of the tools that they only read. They write no code and no
+// settings of other programs. A call about another Go module can add it to the
+// list of projects of goplsd itself, as the README of the plugin says. Clients
+// use the hints to decide about a question to the user and about calls at the
+// same time. An empty hint means that a tool can destroy something and talks to
+// the outside.
 func annotated(tools []*mcp.Tool) []*mcp.Tool {
 	result := make([]*mcp.Tool, len(tools))
 	for i, tool := range tools {

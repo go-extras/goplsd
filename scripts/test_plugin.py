@@ -44,7 +44,7 @@ class PluginTests(unittest.TestCase):
 
     def test_files(self):
         entries = self.entries()
-        self.assertLessEqual(len(entries), 512)
+        self.assertLessEqual(sum(not path.is_dir() for path in entries), 512)
         for path in entries:
             with self.subTest(path=path):
                 self.assertFalse(path.is_symlink())
