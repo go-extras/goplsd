@@ -252,7 +252,7 @@ func (c *connection) sourceResult(ctx context.Context, params *mcp.CallToolParam
 	} else {
 		details.Stage, details.RetryAfterMillis = status.Stage, retryAfter.Milliseconds()
 		reason = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). Repeat the same call later for the complete answer.",
-			status.Stage, int(time.Since(started).Seconds()))
+			status.Stage, int(c.loadTime(target.Root, started).Seconds()))
 	}
 	if err := c.blockedAccess(ctx); err != nil {
 		failure := safeFailure(err)

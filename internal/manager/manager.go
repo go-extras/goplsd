@@ -70,6 +70,7 @@ type entry struct {
 	instance         uint64
 	recoveryAttempts int
 	created          time.Time
+	loading          time.Time // the begin of the last load
 	analyzed         time.Time
 	failed           time.Time
 	lastFailure      *contract.Failure
@@ -297,7 +298,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
 			m.nextInstance++
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), asked: m.now(), instance: m.nextInstance}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", spare: demand.spare, leases: make(map[*Lease]struct{}), created: m.now(), loading: m.now(), lastUsed: m.now(), asked: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if demand.cancels {
@@ -423,6 +424,19 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		m.mu.Unlock()
 		return lease, nil
 	}
+}
+
+// LoadingSince returns when the context of a canonical root began to load. The
+// second result is false if none of them loads now.
+func (m *Manager) LoadingSince(root string) (since time.Time, loading bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.entries {
+		if e.spec.Root == root && (e.state == "creating" || e.state == "initializing") && (!loading || e.loading.Before(since)) {
+			since, loading = e.loading, true
+		}
+	}
+	return since, loading
 }
 
 // spareBuildsLocked counts the unfinished builds that no client has asked for.
@@ -599,6 +613,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		return requestError(ctx, e.identity, contract.CodeCancelled, ctx.Err())
 	}
 	m.mu.Lock()
+	if e.state != "creating" {
+		e.loading = m.now() // It was loaded before.
+	}
 	e.state = "initializing"
 	e.fresh = false
 	m.mu.Unlock()

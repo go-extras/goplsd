@@ -755,3 +755,13 @@ func profileNames(p project.Project) []string {
 func pathRequested(selection bridge.Selection) bool {
 	return selection.Root != "" || selection.ContextID != "" || strings.TrimSpace(selection.CWD) != ""
 }
+
+// LoadingSince tells when the project in a directory began to load. It
+// implements [bridge.LoadingRouter].
+func (s *Service) LoadingSince(root string) (since time.Time, loading bool) {
+	canonical, err := project.CanonicalPath(root)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return s.manager.LoadingSince(canonical)
+}

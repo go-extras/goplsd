@@ -29,6 +29,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   for 5 minutes as before. In a replay of 647 questions of agents, that halved the number
   of loads. `goplsd serve --recent-contexts` and `--recent-ttl` change it. A project without
   a client no longer costs any checks of its files after five minutes (`--idle-ttl`).
+- An answer during the load of a project tells how long the project has been loading. With
+  `goplsd query`, the time began again with each question.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
   answers and says that this flag has no effect.

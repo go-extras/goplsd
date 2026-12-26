@@ -134,3 +134,57 @@ func TestCanceledReloadDoesNotBlockTheNextClient(t *testing.T) {
 	// The other clients attach again.
 	code(t, <-ask(t.Context(), first), contract.CodeStaleGeneration)
 }
+
+func TestLoadingSince(t *testing.T) {
+	c := qt.New(t)
+	loading, resume := make(chan struct{}), make(chan struct{})
+	f := &replacingFactory{fakeFactory: &fakeFactory{onOpen: func(context.Context) error {
+		loading <- struct{}{}
+		<-resume
+		return nil
+	}}}
+	m := newTestManager(t, f, nil)
+	clock := time.Unix(1000, 0)
+	m.mu.Lock()
+	m.now = func() time.Time { return clock }
+	m.mu.Unlock()
+	pass := func(d time.Duration) {
+		m.mu.Lock()
+		clock = clock.Add(d)
+		m.mu.Unlock()
+	}
+	spec := fixture(t, "loading")
+	since := func(want time.Time, loads bool) {
+		t.Helper()
+		got, ok := m.LoadingSince(spec.Root)
+		c.Assert(ok, qt.Equals, loads)
+		c.Assert(got.Equal(want), qt.IsTrue, qt.Commentf("%s, want %s", got, want))
+	}
+	since(time.Time{}, false)
+	leases := make(chan *Lease, 1)
+	go func() {
+		lease, err := m.Acquire(t.Context(), spec, "client", 0)
+		c.Check(err, qt.IsNil)
+		leases <- lease
+	}()
+	<-loading
+	pass(time.Minute)
+	since(time.Unix(1000, 0), true)
+	resume <- struct{}{}
+	lease := <-leases
+	since(time.Time{}, false)
+
+	// A change can need a new load, long after the first one.
+	pass(time.Hour)
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_search"}, 0)
+		answered <- err
+	}()
+	<-loading
+	pass(time.Second)
+	since(time.Unix(1000, 0).Add(time.Minute+time.Hour), true)
+	resume <- struct{}{}
+	c.Assert(<-answered, qt.IsNil)
+}

@@ -243,6 +243,22 @@ func (c *connection) locate() (bool, error) {
 	}
 }
 
+// LoadingRouter tells when a project that still loads has begun to.
+type LoadingRouter interface {
+	LoadingSince(root string) (since time.Time, loading bool)
+}
+
+// loadTime returns how long the project has been loading. The connection can be
+// younger: each goplsd query makes a new one, and the load goes on between them.
+func (c *connection) loadTime(root string, started time.Time) time.Duration {
+	if router, ok := c.router.(LoadingRouter); ok && root != "" {
+		if since, loading := router.LoadingSince(root); loading && since.Before(started) {
+			started = since
+		}
+	}
+	return time.Since(started)
+}
+
 func (c *connection) loadWorkspace(target Selection) (b Binding, contextID string, catalog []*mcp.Tool, err error) {
 	ctx, cancel := context.WithTimeout(c.lifetime, c.initializationTimeout)
 	defer cancel()
@@ -415,19 +431,21 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 		}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err != nil {
-		return nil, c.err
+	failed, status, binding := c.err, c.workspace, c.binding
+	root, started := c.target.Root, c.loadStarted
+	c.mu.Unlock()
+	if failed != nil {
+		return nil, failed
 	}
-	switch c.workspace.State {
+	switch status.State {
 	case stateAttached:
-		return c.binding, nil
+		return binding, nil
 	case stateLoading:
 		// This call has no partial answer, or it would not be here.
 		meanwhile := slices.DeleteFunc(slices.Clone(c.sourceTools()), func(name string) bool { return name == tool })
-		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter, meanwhile)
+		return nil, contract.NewWorkspaceLoading(status.Stage, c.loadTime(root, started), retryAfter, meanwhile)
 	case stateDegraded:
-		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
+		return nil, contract.NewWorkspaceUnavailable(*status.Failure, status.NextStep)
 	default:
 		return nil, contract.NewWorkspaceInactive(nil, 0)
 	}
@@ -553,7 +571,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	c.mu.Unlock()
 	switch status.State {
 	case stateLoading:
-		status.ElapsedMillis = time.Since(started).Milliseconds()
+		status.ElapsedMillis = c.loadTime(status.Root, started).Milliseconds()
 		status.NextStep = "Call the Go tool that you need. It waits for the project."
 	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
