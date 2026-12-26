@@ -65,7 +65,7 @@ func runChanged(ctx context.Context, opt queryOptions, stdout, stderr io.Writer,
 		return fail(stderr, fmt.Errorf("only the list and --source work without the files of %s; for the other answers, use the command in a worktree of it", end), exitFailure)
 	}
 	room, source := maxChangedText, slices.Contains(opt.shows, "source")
-	queries, left := set.queries(shows)
+	queries, left := set.queries(shows, opt.tests)
 	list := room
 	if source || len(queries) != 0 {
 		list = maxChangedList
@@ -592,12 +592,14 @@ func (s changedSet) source(room int) (string, bool) {
 }
 
 // queries returns the questions about the new and the changed declarations, and
-// a note about those that one call cannot answer.
-func (s changedSet) queries(shows []string) (all []queryQuestion, left string) {
+// a note about those that one call cannot answer. With tests, calls in test
+// files count, too.
+func (s changedSet) queries(shows []string, tests bool) (all []queryQuestion, left string) {
 	calls := 0
 	var missing []string
 	add := func(directory, symbol, file, show string) {
 		question := queryQuestion{Symbol: symbol, File: filepath.Join(s.root, filepath.FromSlash(cmp.Or(file, directory))), Show: []string{show}}
+		question.Tests = tests && aboutCalls(question.Show)
 		last := len(all) - 1
 		switch {
 		case calls == maxChangedCalls || len(all) == maxChangedAsked:

@@ -12,8 +12,9 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
-  explains that files with other build tags are in the answers anyway.
-- `--tests` also follows calls in test files for `--callers` and `--callees`.
+  answers and says that this flag has no effect.
+- `--tests` also follows calls in test files for `--callers` and `--callees`, also
+  with `--changed`.
 - A question for the uses of a file or a directory lists its declarations.
 - The callers of a function that does not exist: the answer lists similar functions.
 - `store:Open` works like `./store:Open`, and a directory that does not exist is

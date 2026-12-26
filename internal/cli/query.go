@@ -65,15 +65,15 @@ files or directories that limit it:
 These flags are about all questions:
 
   --tests        --search, --callers and --callees look in _test.go files, too;
-                 the other answers always do
+                 the other answers always do, except --package
   -C DIR         answer about the project of this directory
   --runtime-dir  the runtime directory of the service
 
 The names of the go_query tool work, too: --references, --diagnostics, --outline,
 --include-tests, --dir and --show callers,callees.
 
-Files with other build tags need no flag. If the build of the project leaves a
-declaration out, the answer reads it from the source.
+There is no flag for build tags. The source, the lists, --refs, --callers and
+--search also show what the build of the project leaves out.
 
 The project is the one of the current directory, also in a new worktree or
 clone. While it loads, the answer can be partial, and says so. The exit status
@@ -130,7 +130,7 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 		return fail(stderr, err, exitUsage)
 	}
 	if opt.tags != "" {
-		write(stderr, stderr, "goplsd: --tags has no effect. If the build of the project leaves a declaration out, the answer reads it from the source.\n")
+		write(stderr, stderr, "goplsd: --tags has no effect. The source, the lists, --refs, --callers and --search also show what the build of the project leaves out.\n")
 	}
 	if opt.changed != "" {
 		return runChanged(ctx, opt, stdout, stderr, build)
@@ -321,7 +321,7 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 			show = append(show, s.show)
 		}
 	}
-	tests := opt.tests && (slices.Contains(show, "callers") || slices.Contains(show, "callees"))
+	tests := opt.tests && aboutCalls(show)
 	existing := func(path string) string {
 		if absolute := filepath.Join(opt.dir, path); !filepath.IsAbs(path) && exists(absolute) {
 			return absolute
@@ -343,6 +343,11 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 		return queryQuestion{File: existing(argument), Show: show}
 	}
 	return queryQuestion{Symbol: argument, Tests: tests, Show: show}
+}
+
+// aboutCalls reports whether an answer looks in test files only if it is asked to.
+func aboutCalls(show []string) bool {
+	return slices.Contains(show, "callers") || slices.Contains(show, "callees")
 }
 
 func exists(path string) bool {

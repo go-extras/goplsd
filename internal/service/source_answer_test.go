@@ -79,6 +79,9 @@ func TestSourceAnswerNamesServedModules(t *testing.T) {
 		c.Assert(os.Mkdir(in(name), 0o700), qt.IsNil)
 		c.Assert(os.WriteFile(filepath.Join(in(name), "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.27\n"), 0o600), qt.IsNil)
 	}
+	for _, name := range []string{"tool", "lib"} {
+		c.Assert(os.WriteFile(filepath.Join(in(name), "lint.go"), []byte("package "+name+"\n\nfunc Lint() {}\n"), 0o600), qt.IsNil)
+	}
 	register := func(root string) {
 		added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
 		c.Assert(added.Error, qt.IsNil)
@@ -90,13 +93,14 @@ func TestSourceAnswerNamesServedModules(t *testing.T) {
 	}
 	const served = "Set dir to ask about one of them:\n\t"
 	const foreign = "run `goplsd project add --root DIRECTORY` to ask about them:\n\t"
+	const has = "\n\t\thas Lint (function) lint.go:3\n"
 	register(in("app"))
-	c.Check(search(), qt.Contains, foreign+in("lib")+"\n\t"+in("tool")+"\n")
+	c.Check(search(), qt.Contains, foreign+in("lib")+has+"\t"+in("tool")+has)
 	c.Check(search(), qt.Not(qt.Contains), served)
 	register(in("tool"))
-	c.Check(search(), qt.Contains, served+in("tool")+"\n")
-	c.Check(search(), qt.Contains, foreign+in("lib")+"\n")
+	c.Check(search(), qt.Contains, served+in("tool")+has)
+	c.Check(search(), qt.Contains, foreign+in("lib")+has)
 	register(checkout)
-	c.Check(search(), qt.Contains, served+in("lib")+"\n\t"+in("tool")+"\n")
+	c.Check(search(), qt.Contains, served+in("lib")+has+"\t"+in("tool")+has)
 	c.Check(search(), qt.Not(qt.Contains), foreign)
 }

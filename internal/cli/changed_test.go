@@ -48,7 +48,7 @@ func TestQuestionsAboutChanges(t *testing.T) {
 		{Directory: "tool", Name: "tool", Changes: []sourceview.Change{change(sourceview.Changed, token.FUNC, "tool/a.go", "main")}},
 	}}
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	queries, left := set.queries([]string{"references", "callers", "callees"})
+	queries, left := set.queries([]string{"references", "callers", "callees"}, false)
 	c.Assert(left, qt.Equals, "")
 	c.Assert(queries, qt.DeepEquals, []queryQuestion{
 		{Symbol: "Open|T.Close|x|y", File: in("store"), Show: []string{"references"}},
@@ -59,7 +59,12 @@ func TestQuestionsAboutChanges(t *testing.T) {
 		{Symbol: "main", File: in("tool"), Show: []string{"callers"}},
 		{Symbol: "main", File: in("tool"), Show: []string{"callees"}},
 	})
-	queries, left = set.queries([]string{"diagnostics"})
+	queries, _ = set.queries([]string{"references", "callers", "callees", "diagnostics"}, true)
+	for _, query := range queries {
+		show := query.Show[0]
+		c.Check(query.Tests, qt.Equals, show == "callers" || show == "callees", qt.Commentf(show))
+	}
+	queries, left = set.queries([]string{"diagnostics"}, false)
 	c.Assert(left, qt.Equals, "")
 	var files []string
 	for _, query := range queries {
@@ -72,15 +77,15 @@ func TestQuestionsAboutChanges(t *testing.T) {
 		many = append(many, change(sourceview.Added, token.FUNC, fmt.Sprintf("f%d.go", i), fmt.Sprintf("F%d", i)))
 	}
 	set.packages = []sourceview.PackageChange{{Directory: ".", Name: "main", Changes: many}}
-	queries, left = set.queries([]string{"references"})
+	queries, left = set.queries([]string{"references"}, false)
 	c.Assert(queries, qt.HasLen, 5)
 	c.Assert(strings.Count(queries[4].Symbol, "|"), qt.Equals, 4)
 	c.Assert(left, qt.Equals, "")
-	queries, left = set.queries([]string{"callers"})
+	queries, left = set.queries([]string{"callers"}, false)
 	c.Assert(queries, qt.HasLen, 1)
 	c.Assert(strings.Count(queries[0].Symbol, "|"), qt.Equals, maxChangedCalls-1)
 	c.Assert(left, qt.Equals, "\nNot answered, because one command has a limit: callers of F40, callers of F41, callers of F42, callers of F43, callers of F44. Add a path to the command.\n")
-	queries, left = set.queries([]string{"diagnostics"})
+	queries, left = set.queries([]string{"diagnostics"}, false)
 	c.Assert(queries, qt.HasLen, maxChangedAsked)
 	c.Assert(left, qt.Contains, " and ")
 }

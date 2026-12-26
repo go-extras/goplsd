@@ -474,8 +474,8 @@ searches into one command. `go_query` does the same with one call:
 | `package` | The API of a package, also of a dependency. |
 | `search` | The symbols with this part of a name. |
 
-`include_tests` adds test files to a search and to callers and callees. The other
-answers always include them. If a question about a file or a directory asks for
+`include_tests` adds test files to a search and to callers and callees. The API of a
+package never has them, and the other answers always do. If a question about a file or a directory asks for
 references or calls, the answer lists the declarations there, because these need
 the name of a symbol.
 
@@ -523,9 +523,9 @@ with `Pool`. A flag at the end of the line is for the questions before it.
 `goplsd query --help` lists all flags.
 
 The names of `go_query` work, too, such as `--references`, `--diagnostics`,
-`--include-tests` and `--show callers,callees`. There is no flag for build tags:
-if the build of the project leaves a declaration out, the answer reads it from the
-source. With `--tags`, the command says so and answers.
+`--include-tests` and `--show callers,callees`. There is no flag for build tags. The
+source, the lists, `--refs`, `--callers` and `--search` also show what the build of
+the project leaves out. With `--tags`, the command says so and answers.
 
 ### Ask about a change
 
