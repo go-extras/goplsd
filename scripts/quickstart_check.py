@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DOWNLOADS = "https://github.com/go-extras/goplsd/releases/download/$v"
@@ -68,6 +69,17 @@ def ask(command, root, name, arguments, timeout):
         timer.cancel()
 
 
+def ask_until_complete(question, timeout, pause=1):
+    """Repeat a question while the project loads, as a partial answer asks for."""
+    end = time.monotonic() + timeout
+    while True:
+        left = end - time.monotonic()
+        answer = question(max(left, 1))
+        if "PARTIAL" not in answer or left <= pause:
+            return answer
+        time.sleep(pause)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archives", type=Path, help="directory with the archives of a candidate that is not published")
@@ -88,7 +100,8 @@ def main():
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         if client["command"] != "/Users/you/.local/bin/goplsd":
             raise ValueError("the README names another path for MCP clients")
-        answer = ask([broker, *client["args"]], root, "go_symbol_references", {"symbol": "greet"}, args.timeout)
+        answer = ask_until_complete(lambda timeout: ask([broker, *client["args"]], root, "go_symbol_references",
+                                                        {"symbol": "greet"}, timeout), args.timeout)
         print(answer)
         if "func main() { greet() }" not in answer or "PARTIAL" in answer:
             raise ValueError("the service did not find the call")

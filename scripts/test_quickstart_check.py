@@ -19,6 +19,19 @@ class QuickStartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             quickstart_check.for_host("v=v1.0.0 t=linux_amd64\n", "linux_arm64")
 
+    def test_repeats_a_partial_answer(self):
+        answers = iter(["PARTIAL ANSWER", "PARTIAL ANSWER", "greet"])
+        limits = []
+
+        def question(timeout):
+            limits.append(timeout)
+            return next(answers)
+
+        self.assertEqual(quickstart_check.ask_until_complete(question, 60, pause=0), "greet")
+        self.assertEqual(len(limits), 3)
+        self.assertLessEqual(max(limits), 60)
+        # At the end of the time, the last answer counts.
+        self.assertEqual(quickstart_check.ask_until_complete(lambda timeout: "PARTIAL ANSWER", 0), "PARTIAL ANSWER")
 
 if __name__ == "__main__":
     unittest.main()
