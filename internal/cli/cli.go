@@ -356,7 +356,7 @@ func parse(operation string, args []string) (options, error) {
 		fs.DurationVar(&opt.initializationTimeout, "initialization-timeout", manager.DefaultOptions().InitializationTimeout, "context and client initialization budget")
 		fs.Int64Var(&opt.maxInventoryBytes, "max-inventory-bytes", manager.DefaultOptions().MaxInventoryBytes, "maximum inventory bytes per context")
 	}
-	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "how long a project without a client stays open; without --recent-contexts, it is for all projects")
+	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "how long a project without a client stays open; if it is set and no --recent flag is, it is for all projects")
 	fs.IntVar(&opt.recentContexts, "recent-contexts", 0, "how many projects without a client, the last used ones, stay open for --recent-ttl")
 	fs.DurationVar(&opt.recentTTL, "recent-ttl", manager.SharedOptions().RecentTTL, "how long the recent projects stay open, unless the memory is short")
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
@@ -385,7 +385,7 @@ func parse(operation string, args []string) (options, error) {
 			if !set["max-initializing"] {
 				opt.maxInitializing = min(opt.maxContexts, shared.MaxInitializations)
 			}
-			if !set["recent-contexts"] && !set["idle-ttl"] {
+			if !set["recent-contexts"] && (!set["idle-ttl"] || set["recent-ttl"]) {
 				opt.recentContexts = shared.RecentContexts
 			}
 		}
@@ -395,6 +395,9 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if operation == "serve" && (opt.recentContexts < 0 || opt.recentTTL <= 0) {
 		return opt, errors.New("--recent-contexts must not be negative, and --recent-ttl must be positive")
+	}
+	if operation == "serve" && opt.recentContexts == 0 && explicitFlags(fs)["recent-ttl"] {
+		return opt, errors.New("--recent-ttl needs --recent-contexts")
 	}
 	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
 		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")

@@ -1042,12 +1042,17 @@ func (m *Manager) maintain() {
 	}
 }
 
+// rootInterval is the time between two looks at the directory of a context that
+// has no client.
+const rootInterval = 30 * time.Second
+
 func (m *Manager) sweep() {
 	m.mu.Lock()
 	expired := m.expiredLocked()
 	for _, e := range expired {
 		m.removeLocked(e, "idle_ttl")
 	}
+	var unused []*entry
 	entries := make([]*entry, 0, len(m.entries))
 	for _, e := range m.entries {
 		if e.hintPending && !e.hintQueued && m.indexedPoll == nil && m.canRefreshCheckoutLocked(e) {
@@ -1056,6 +1061,15 @@ func (m *Manager) sweep() {
 				continue
 			}
 		}
+		if m.unusedLocked(e) {
+			// Nobody sees the result of an observation, and the next request
+			// makes its own one. Only look whether the directory is still there.
+			if now := m.now(); now.Sub(e.observed) >= rootInterval {
+				e.observed = now
+				unused = append(unused, e)
+			}
+			continue
+		}
 		if m.restingLocked(e) {
 			continue
 		}
@@ -1063,18 +1077,15 @@ func (m *Manager) sweep() {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
+	for _, e := range unused {
+		m.closeRemoved(e)
+	}
 	for _, e := range expired {
 		// Retirement remains charged and manager-owned. Maintenance must keep
 		// polling other contexts even when a keeper's cleanup is still blocked.
 		m.startRetirement(e)
 	}
 	for _, e := range entries {
-		if m.unused(e) {
-			// Nobody sees the result of an observation, and the next request
-			// makes its own one.
-			m.closeRemoved(e)
-			continue
-		}
 		if e.spec.Indexed {
 			// Indexed requests already verify both checkout and external inputs
 			// before delivery. A periodic checkout walk duplicates that proof and
@@ -1137,7 +1148,7 @@ func (m *Manager) expiredLocked() []*entry {
 		}
 	}
 	slices.SortFunc(idle, func(a, b *entry) int {
-		return cmp.Or(b.lastUsed.Compare(a.lastUsed), strings.Compare(a.spec.Key, b.spec.Key))
+		return cmp.Or(b.asked.Compare(a.asked), strings.Compare(a.spec.Key, b.spec.Key))
 	})
 	recent := m.options.RecentContexts
 	if m.options.RecentHeapBytes > 0 && recent > 0 && m.liveHeap() > m.options.RecentHeapBytes {
@@ -1145,13 +1156,14 @@ func (m *Manager) expiredLocked() []*entry {
 	}
 	now := m.now()
 	return slices.DeleteFunc(idle, func(e *entry) bool {
-		limit := m.options.IdleTTL
-		// A load that no client has asked for is only a guess.
+		// A load ahead is only a guess. It is a use, but not a recent question.
 		if recent > 0 && !e.spare {
 			recent--
-			limit = max(limit, m.options.RecentTTL)
+			if now.Sub(e.asked) < m.options.RecentTTL {
+				return true
+			}
 		}
-		return now.Sub(e.lastUsed) < limit
+		return now.Sub(e.lastUsed) < m.options.IdleTTL
 	})
 }
 
@@ -1159,10 +1171,9 @@ func (m *Manager) idleLocked(e *entry) bool {
 	return len(e.leases) == 0 && e.active == 0 && e.state != "creating" && e.state != "initializing"
 }
 
-// unused reports whether a context is open only because it is a recent one.
-func (m *Manager) unused(e *entry) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// unusedLocked reports whether a context has no client and had no question for
+// some time. It is only kept for later ones.
+func (m *Manager) unusedLocked(e *entry) bool {
 	return m.idleLocked(e) && m.now().Sub(e.asked) >= m.options.IdleTTL
 }
 

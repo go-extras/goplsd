@@ -682,6 +682,24 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 	c.Assert(os.RemoveAll(roots["a"]), qt.IsNil)
 	c.Assert(after(time.Minute), qt.Equals, "b")
 	c.Assert(m.Status().LastEviction, qt.Equals, "root_removed")
+
+	// A load ahead of a question does not take the place of a project in use.
+	use("c", "d")
+	clock = clock.Add(time.Second)
+	spec := fixture(t, "b")
+	spec.Root = roots["b"]
+	lease, err = m.AcquireAhead(t.Context(), spec, "ahead", 1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(lease.Release(), qt.IsNil)
+	c.Assert(after(4*time.Minute), qt.Equals, "b c d")
+	c.Assert(after(2*time.Minute), qt.Equals, "c d")
+
+	// A change that a check has found does not hide a removed directory.
+	m.mu.Lock()
+	m.entries["d"].state = "degraded"
+	m.mu.Unlock()
+	c.Assert(os.RemoveAll(roots["d"]), qt.IsNil)
+	c.Assert(after(time.Minute), qt.Equals, "c")
 	heap = 101
 	c.Assert(after(time.Second), qt.Equals, "")
 	use("b")
@@ -694,7 +712,7 @@ func TestUnusedContextsAreNotScanned(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
 	m := newTestManager(t, f, func(o *Options) {
-		o.IdleTTL, o.RecentTTL, o.RecentContexts, o.PollInterval = 5*time.Minute, time.Hour, 1, time.Second
+		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 1
 	})
 	now := time.Now()
 	m.mu.Lock()

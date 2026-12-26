@@ -1188,12 +1188,12 @@ projects that clients used last stay open for 30 minutes (`--recent-contexts`,
 its questions. This longer time does not apply while the live heap is larger than
 an eighth of the memory of the machine or container, to a project that was only
 [loaded ahead](#load-a-project-before-the-first-question), and after its directory
-is gone. An explicit `--idle-ttl` without `--recent-contexts` is for all projects.
+is gone. An explicit `--idle-ttl` without one of the two flags is for all projects.
 So is the default time without shared packages (`--share-packages=false`).
 
 A background check looks for changed files every second after a request, and less
-often later. After five minutes without a request, a project without a client is
-not checked at all. When a check has found a change, it stops until the next
+often later. A project without a client is not checked at all after `--idle-ttl`
+without a request. When a check has found a change, it stops until the next
 request, which looks at the files itself. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
@@ -1235,7 +1235,8 @@ The time between two polls is a tenth of the time since the last request or
 editor message, but at least `--poll-interval` and at most 30 seconds. A longer
 `--poll-interval` stays as it is. A request checks the files itself, so it sees
 every saved change at once. Only `status` and the diagnostics of a silent editor
-can lag behind the disk by that time. An editor session on a separate gopls
+can lag behind the disk by that time. The `status` of a project that stays open
+without a client and is no longer checked can lag until the next request. An editor session on a separate gopls
 (`--backend`) is always polled at `--poll-interval`, because its requests do not
 check the files.
 

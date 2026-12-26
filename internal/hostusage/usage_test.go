@@ -130,7 +130,13 @@ func TestHost(t *testing.T) {
 
 func TestPhysicalMemory(t *testing.T) {
 	c := qt.New(t)
-	// A test machine has between 1 GiB and 64 TiB.
-	c.Assert(hostusage.PhysicalMemory() > 1<<30, qt.IsTrue)
-	c.Assert(hostusage.PhysicalMemory() < 1<<46, qt.IsTrue)
+	size := hostusage.PhysicalMemory()
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+		used := hostusage.Self().MemoryBytes
+		c.Assert(used, qt.IsNotNil)
+		c.Assert(size > *used, qt.IsTrue, qt.Commentf("%d bytes, this process has %d", size, *used))
+	default:
+		c.Assert(size, qt.Equals, uint64(0))
+	}
 }
