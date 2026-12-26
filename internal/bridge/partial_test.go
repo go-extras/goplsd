@@ -551,23 +551,19 @@ func TestAnswerTellsAboutOtherBuilds(t *testing.T) {
 	}
 }
 
-type timedRouter struct {
-	*sourceRouter
-	since time.Time
-}
-
-func (r *timedRouter) LoadingSince(string) (time.Time, bool) { return r.since, !r.since.IsZero() }
-
 // Each goplsd query is a new connection. Its answer tells how long the project
 // has been loading, not how long the connection has waited.
 func TestLoadingTimeOutlivesTheConnection(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
-		router := &timedRouter{sourceRouter: &sourceRouter{testRouter: &testRouter{onInitialize: func(ctx context.Context) error {
+		began := time.Now()
+		router := &sourceRouter{testRouter: &testRouter{onInitialize: func(ctx context.Context) error {
+			contract.ReportLoad(ctx, began)
+			contract.ReportLoad(ctx, time.Now()) // A repeated load is not shorter.
 			<-ctx.Done()
 			return ctx.Err()
-		}}}, since: time.Now()}
+		}}}
 		time.Sleep(40 * time.Second)
 		client, closeClient := partialClient(t, router)
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native", Arguments: map[string]any{"query": "x"}})

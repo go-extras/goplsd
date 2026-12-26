@@ -71,6 +71,7 @@ type entry struct {
 	recoveryAttempts int
 	created          time.Time
 	loading          time.Time // the begin of the last load
+	rootLook         chan bool // the result of a look at the directory
 	analyzed         time.Time
 	failed           time.Time
 	lastFailure      *contract.Failure
@@ -315,7 +316,11 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		if tracked {
 			e.startupWaiters++
 		}
+		began, loads := e.loading, e.state == "creating" || e.state == "initializing" || e.state == "loading"
 		m.mu.Unlock()
+		if loads {
+			contract.ReportLoad(ctx, began)
+		}
 		select {
 		case <-ctx.Done():
 			if tracked {
@@ -424,19 +429,6 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		m.mu.Unlock()
 		return lease, nil
 	}
-}
-
-// LoadingSince returns when the context of a canonical root began to load. The
-// second result is false if none of them loads now.
-func (m *Manager) LoadingSince(root string) (since time.Time, loading bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, e := range m.entries {
-		if e.spec.Root == root && (e.state == "creating" || e.state == "initializing") && (!loading || e.loading.Before(since)) {
-			since, loading = e.loading, true
-		}
-	}
-	return since, loading
 }
 
 // spareBuildsLocked counts the unfinished builds that no client has asked for.
@@ -1150,7 +1142,6 @@ func (m *Manager) sweep() {
 		}
 		m.releaseLane(e)
 	}
-	// This comes last, because a look at a volume that does not answer blocks.
 	for _, e := range unused {
 		m.closeRemoved(e)
 	}
@@ -1207,11 +1198,12 @@ func (m *Manager) unusedLocked(e *entry) bool {
 // closeRemoved closes an unused context whose directory is gone. Agents remove
 // their worktrees when the work is done.
 func (m *Manager) closeRemoved(e *entry) {
-	if _, err := os.Lstat(e.spec.Root); !errors.Is(err, fs.ErrNotExist) {
+	if !m.rootGone(e) {
 		return
 	}
 	m.mu.Lock()
-	remove := m.entries[e.spec.Key] == e && m.idleLocked(e)
+	// A client can have used it since, when the directory was there again.
+	remove := m.entries[e.spec.Key] == e && m.unusedLocked(e)
 	if remove {
 		m.removeLocked(e, "root_removed")
 	}
@@ -1219,6 +1211,39 @@ func (m *Manager) closeRemoved(e *entry) {
 	if remove {
 		m.startRetirement(e)
 	}
+}
+
+// rootWait bounds the look at a directory. A volume that does not answer must
+// not stop the maintenance.
+const rootWait = time.Second
+
+// rootGone reports whether the directory of a context does not exist. The look
+// goes on after the time limit, and the next call takes its result.
+func (m *Manager) rootGone(e *entry) bool {
+	m.mu.Lock()
+	look := e.rootLook
+	if look == nil {
+		look = make(chan bool, 1)
+		e.rootLook = look
+		// Nobody joins this goroutine. It holds nothing but the path.
+		go func(root string) {
+			_, err := os.Lstat(root)
+			look <- errors.Is(err, fs.ErrNotExist)
+		}(e.spec.Root)
+	}
+	m.mu.Unlock()
+	timer := time.NewTimer(rootWait)
+	defer timer.Stop()
+	select {
+	case gone := <-look:
+		m.mu.Lock()
+		e.rootLook = nil
+		m.mu.Unlock()
+		return gone
+	case <-timer.C:
+	case <-m.ctx.Done():
+	}
+	return false
 }
 
 func liveHeap() int64 {

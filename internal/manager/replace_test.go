@@ -135,7 +135,8 @@ func TestCanceledReloadDoesNotBlockTheNextClient(t *testing.T) {
 	code(t, <-ask(t.Context(), first), contract.CodeStaleGeneration)
 }
 
-func TestLoadingSince(t *testing.T) {
+// A client that joins a load learns when it began.
+func TestAcquireReportsTheBeginOfTheLoad(t *testing.T) {
 	c := qt.New(t)
 	loading, resume := make(chan struct{}), make(chan struct{})
 	f := &replacingFactory{fakeFactory: &fakeFactory{onOpen: func(context.Context) error {
@@ -144,7 +145,8 @@ func TestLoadingSince(t *testing.T) {
 		return nil
 	}}}
 	m := newTestManager(t, f, nil)
-	clock := time.Unix(1000, 0)
+	start := time.Unix(1000, 0)
+	clock := start
 	m.mu.Lock()
 	m.now = func() time.Time { return clock }
 	m.mu.Unlock()
@@ -154,25 +156,29 @@ func TestLoadingSince(t *testing.T) {
 		m.mu.Unlock()
 	}
 	spec := fixture(t, "loading")
-	since := func(want time.Time, loads bool) {
-		t.Helper()
-		got, ok := m.LoadingSince(spec.Root)
-		c.Assert(ok, qt.Equals, loads)
-		c.Assert(got.Equal(want), qt.IsTrue, qt.Commentf("%s, want %s", got, want))
+	leases := make(chan *Lease, 2)
+	join := func(name string) <-chan time.Time {
+		reports := make(chan time.Time, 1)
+		go func() {
+			lease, err := m.Acquire(contract.WithLoadReport(t.Context(), func(began time.Time) { reports <- began }), spec, name, 0)
+			c.Check(err, qt.IsNil)
+			leases <- lease
+		}()
+		return reports
 	}
-	since(time.Time{}, false)
-	leases := make(chan *Lease, 1)
-	go func() {
-		lease, err := m.Acquire(t.Context(), spec, "client", 0)
-		c.Check(err, qt.IsNil)
-		leases <- lease
-	}()
+	first := join("first")
 	<-loading
+	c.Assert((<-first).Equal(start), qt.IsTrue)
 	pass(time.Minute)
-	since(time.Unix(1000, 0), true)
+	c.Assert((<-join("second")).Equal(start), qt.IsTrue)
 	resume <- struct{}{}
 	lease := <-leases
-	since(time.Time{}, false)
+	<-leases
+
+	// Nobody waits for a loaded project.
+	third := join("third")
+	<-leases
+	c.Assert(third, qt.HasLen, 0)
 
 	// A change can need a new load, long after the first one.
 	pass(time.Hour)
@@ -184,7 +190,49 @@ func TestLoadingSince(t *testing.T) {
 	}()
 	<-loading
 	pass(time.Second)
-	since(time.Unix(1000, 0).Add(time.Minute+time.Hour), true)
+	c.Assert((<-join("fourth")).Equal(start.Add(time.Minute+time.Hour)), qt.IsTrue)
 	resume <- struct{}{}
 	c.Assert(<-answered, qt.IsNil)
+	<-leases
+}
+
+// A volume that does not answer must not stop the maintenance, and a new use of
+// a project cancels an old look at its directory.
+func TestLookAtARemovedDirectory(t *testing.T) {
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{}, func(o *Options) {
+		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 1
+	})
+	clock := time.Unix(1000, 0)
+	m.mu.Lock()
+	m.now = func() time.Time { return clock }
+	m.mu.Unlock()
+	spec := fixture(t, "volume")
+	c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
+	m.mu.Lock()
+	e := m.entries[spec.Key]
+	look := make(chan bool, 1)
+	e.rootLook = look // This one does not answer.
+	clock = clock.Add(10 * time.Minute)
+	m.mu.Unlock()
+	open := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.entries[spec.Key] == e
+	}
+	m.sweep()
+	c.Assert(open(), qt.IsTrue)
+
+	look <- true
+	m.mu.Lock()
+	e.asked, e.lastUsed = clock, clock
+	m.mu.Unlock()
+	m.closeRemoved(e)
+	c.Assert(open(), qt.IsTrue)
+	m.mu.Lock()
+	clock = clock.Add(10 * time.Minute)
+	m.mu.Unlock()
+	c.Assert(os.RemoveAll(spec.Root), qt.IsNil)
+	m.sweep()
+	c.Assert(open(), qt.IsFalse)
 }
