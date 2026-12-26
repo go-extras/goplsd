@@ -50,6 +50,9 @@ versioning: a minor version may change commands, flags, or protocol details.
   relative to the project directory. Before, such a module could be empty.
 - A project no longer stays unloaded with "request was cancelled" after a canceled
   reload.
+- `goplsd daemon update` on macOS waits until launchd has removed the old service. Before,
+  it sometimes restored the previous version with "launchd label belongs to another
+  executable".
 
 ## v0.3.0 - 2026-12-26
 

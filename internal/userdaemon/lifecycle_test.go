@@ -24,6 +24,7 @@ type fixtureManager struct {
 	failVersion string
 	starts      int
 	job         string // the arguments of the job that launchd has loaded
+	lingers     int    // how often launchd still lists the job after its end
 }
 
 func newFixtureManager(t *testing.T) *fixtureManager {
@@ -98,7 +99,10 @@ func (f *fixtureManager) run(_ context.Context, name string, args ...string) ([]
 		if args[0] == "print" {
 			if strings.Contains(args[1], "/org.") {
 				if !f.registered {
-					return nil, errors.New("no job")
+					if f.lingers == 0 {
+						return nil, errors.New("no job")
+					}
+					f.lingers--
 				}
 				return []byte(f.job), nil
 			}

@@ -19,7 +19,11 @@ func TestCacheDirectoriesMatchTheGoCommand(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "other"))
 	sdk := testResolver(t).goPath
 	base := []string{"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "HOME=" + home, "USERPROFILE=" + home,
-		"LOCALAPPDATA=" + filepath.Join(home, "local"), "XDG_CACHE_HOME=" + filepath.Join(home, "other")}
+		"APPDATA=" + filepath.Join(home, "roaming"), "LOCALAPPDATA=" + filepath.Join(home, "local"), "XDG_CACHE_HOME=" + filepath.Join(home, "other")}
+	// The first Go command in a new home starts a process for telemetry. It goes on
+	// after the command and writes there while the test removes the home.
+	_, err := runCommand(t.Context(), sdk, home, environmentList(NewResolver(sdk, base).baseEnvironment()), []string{"telemetry", "off"})
+	c.Assert(err, qt.IsNil)
 	for _, extra := range [][]string{
 		nil,
 		{"GOPATH=" + filepath.Join(home, "path")},
