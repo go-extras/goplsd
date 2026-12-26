@@ -357,7 +357,7 @@ func parse(operation string, args []string) (options, error) {
 		fs.Int64Var(&opt.maxInventoryBytes, "max-inventory-bytes", manager.DefaultOptions().MaxInventoryBytes, "maximum inventory bytes per context")
 	}
 	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "how long a project without a client stays open; if it is set and no --recent flag is, it is for all projects")
-	fs.IntVar(&opt.recentContexts, "recent-contexts", 0, "how many projects without a client, the last used ones, stay open for --recent-ttl")
+	fs.IntVar(&opt.recentContexts, "recent-contexts", 0, "how many projects, those that clients asked last, stay open for --recent-ttl without a client")
 	fs.DurationVar(&opt.recentTTL, "recent-ttl", manager.SharedOptions().RecentTTL, "how long the recent projects stay open, unless the memory is short")
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")

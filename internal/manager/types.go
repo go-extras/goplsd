@@ -185,8 +185,8 @@ type Options struct {
 	MaxRegistrations    int           `json:"maxRegistrations"`
 	MaxSessionsPerShard int           `json:"maxSessionsPerShard"`
 	IdleTTL             time.Duration `json:"idleTtl"`
-	// The RecentContexts contexts that clients asked last stay open for RecentTTL
-	// after the question instead of IdleTTL, while the live heap is not larger than RecentHeapBytes.
+	// The RecentContexts contexts that clients asked last, held ones included, stay
+	// open for RecentTTL after the question instead of IdleTTL, while the live heap is not larger than RecentHeapBytes.
 	// A heap limit of zero is none.
 	RecentContexts        int           `json:"recentContexts"`
 	RecentTTL             time.Duration `json:"recentTtl"`

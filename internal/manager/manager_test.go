@@ -694,12 +694,20 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 	c.Assert(after(4*time.Minute), qt.Equals, "b c d")
 	c.Assert(after(2*time.Minute), qt.Equals, "c d")
 
+	// A project that a client still holds is one of the recent ones.
+	clock = clock.Add(time.Second)
+	held := acquire(t, m, fixture(t, "held"), "held")
+	c.Assert(after(6*time.Minute), qt.Equals, "d held")
+	c.Assert(held.Release(), qt.IsNil)
+	c.Assert(after(time.Minute), qt.Equals, "d held")
+
 	// A change that a check has found does not hide a removed directory.
 	m.mu.Lock()
 	m.entries["d"].state = "degraded"
 	m.mu.Unlock()
 	c.Assert(os.RemoveAll(roots["d"]), qt.IsNil)
-	c.Assert(after(time.Minute), qt.Equals, "c")
+	c.Assert(after(time.Minute), qt.Equals, "held")
+	c.Assert(after(5*time.Minute), qt.Equals, "held")
 	heap = 101
 	c.Assert(after(time.Second), qt.Equals, "")
 	use("b")

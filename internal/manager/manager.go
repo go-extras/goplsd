@@ -1077,9 +1077,6 @@ func (m *Manager) sweep() {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
-	for _, e := range unused {
-		m.closeRemoved(e)
-	}
 	for _, e := range expired {
 		// Retirement remains charged and manager-owned. Maintenance must keep
 		// polling other contexts even when a keeper's cleanup is still blocked.
@@ -1136,35 +1133,48 @@ func (m *Manager) sweep() {
 		}
 		m.releaseLane(e)
 	}
+	// This comes last, because a look at a volume that does not answer blocks.
+	for _, e := range unused {
+		m.closeRemoved(e)
+	}
 	m.drainIdleShards()
 }
 
 // expiredLocked returns the contexts that nobody uses and whose time is over.
 func (m *Manager) expiredLocked() []*entry {
-	var idle []*entry
+	recent := m.recentLocked()
+	now := m.now()
+	var expired []*entry
 	for _, e := range m.entries {
-		if m.idleLocked(e) {
-			idle = append(idle, e)
+		if m.idleLocked(e) && now.Sub(e.lastUsed) >= m.options.IdleTTL &&
+			(!recent[e] || now.Sub(e.asked) >= m.options.RecentTTL) {
+			expired = append(expired, e)
 		}
 	}
-	slices.SortFunc(idle, func(a, b *entry) int {
+	return expired
+}
+
+// recentLocked returns the contexts that clients asked last. One that a client
+// still holds counts, too, so that not more of them stay open together. A load
+// ahead is only a guess and no question.
+func (m *Manager) recentLocked() map[*entry]bool {
+	if m.options.RecentContexts == 0 || m.options.RecentHeapBytes > 0 && m.liveHeap() > m.options.RecentHeapBytes {
+		return nil
+	}
+	var asked []*entry
+	for _, e := range m.entries {
+		if !e.spare {
+			asked = append(asked, e)
+		}
+	}
+	slices.SortFunc(asked, func(a, b *entry) int {
 		return cmp.Or(b.asked.Compare(a.asked), strings.Compare(a.spec.Key, b.spec.Key))
 	})
-	recent := m.options.RecentContexts
-	if m.options.RecentHeapBytes > 0 && recent > 0 && m.liveHeap() > m.options.RecentHeapBytes {
-		recent = 0
+	recent := make(map[*entry]bool)
+	for _, e := range asked[:min(len(asked), m.options.RecentContexts)] {
+		recent[e] = true
 	}
-	now := m.now()
-	return slices.DeleteFunc(idle, func(e *entry) bool {
-		// A load ahead is only a guess. It is a use, but not a recent question.
-		if recent > 0 && !e.spare {
-			recent--
-			if now.Sub(e.asked) < m.options.RecentTTL {
-				return true
-			}
-		}
-		return now.Sub(e.lastUsed) < m.options.IdleTTL
-	})
+	return recent
 }
 
 func (m *Manager) idleLocked(e *entry) bool {
