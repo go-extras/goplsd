@@ -294,7 +294,9 @@ func (s *engineSession) inspect(ctx context.Context, identity contract.Identity)
 
 // SettleLoad shares the package list with other sessions if nobody has written
 // to the checkout during the load.
-func (s *engineSession) SettleLoad(before, after watch.Snapshot) { s.lists.settle(before, after) }
+func (s *engineSession) SettleLoad(ctx context.Context, before, after watch.Snapshot) {
+	s.lists.settle(ctx, before, after)
+}
 
 // cleanLoad reports whether the core has a complete package list without
 // errors for the only module of the session, and no package needs cgo. A

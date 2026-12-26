@@ -140,7 +140,9 @@ func (u *editorUpstream) EndLoads() bool { return u.lists == nil || u.lists.EndL
 
 // SettleLoad ends the use of package lists of other sessions. It implements
 // [manager.LoadSettler].
-func (u *editorUpstream) SettleLoad(before, after watch.Snapshot) { u.lists.settle(before, after) }
+func (u *editorUpstream) SettleLoad(ctx context.Context, before, after watch.Snapshot) {
+	u.lists.settle(ctx, before, after)
+}
 
 // Initialized has nothing to verify: the engine runs in this process.
 func (u *editorUpstream) Initialized(context.Context, json.RawMessage) error {

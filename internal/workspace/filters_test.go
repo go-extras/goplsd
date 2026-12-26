@@ -25,7 +25,8 @@ func TestFiltersBelowTheProjectDirectory(t *testing.T) {
 		{"services/api", []string{"-services/**/gen", "-**/testdata", "-**/api/docs"}, []string{"-**/gen", "-**/testdata", "-**/api/docs", "-docs"}},
 		{"go", []string{"-g*/generated", "-g?"}, []string{}}, // only ** is special in gopls
 		{"go", []string{"+**/.github", "-docs", "-go/docs", "+go"}, []string{"+**/.github"}},
-		{"go", []string{"+**/.github", "-go"}, []string{"-"}},
+		{"go", []string{"+**/.github", "-go", "+go/pkg"}, []string{"+**/.github", "-", "+pkg"}},
+		{"go", []string{"-go//generated", "-go/./docs/"}, []string{"-generated", "-docs"}},
 		{"services/api", []string{"-**/api"}, []string{"-"}},
 		{"services/api", []string{"-services/**"}, []string{"-"}},
 		{"go", nil, []string{}},
@@ -69,4 +70,20 @@ func TestDirectoryBelowItsProject(t *testing.T) {
 	} {
 		c.Check(belowProject(project.Project{ResolvedRoot: in(test.project)}, in(test.root)), qt.Equals, test.want, qt.Commentf("%s in %s", test.root, test.project))
 	}
+}
+
+// The main checkout can keep its Git directory elsewhere.
+func TestRepositoryWithASeparateGitDirectory(t *testing.T) {
+	c := qt.New(t)
+	base := canonical(t, t.TempDir())
+	main, beside := filepath.Join(base, "main"), filepath.Join(base, "beside")
+	gitCommand(t, base, "init", "-q", "--separate-git-dir", filepath.Join(base, "store.git"), main)
+	gitCommand(t, main, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "initial")
+	gitCommand(t, main, "worktree", "add", "-q", "--detach", beside)
+	for _, checkout := range []string{main, beside} {
+		repository, err := RepositoryOf(checkout)
+		c.Assert(err, qt.IsNil)
+		c.Assert(repository, qt.Equals, filepath.Join(base, "store.git"))
+	}
+	c.Assert(belowProject(project.Project{ResolvedRoot: main}, filepath.Join(beside, "go")), qt.Equals, "go")
 }

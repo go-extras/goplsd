@@ -118,7 +118,7 @@ type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snaps
 // the same files. SettleLoad gets the inventories before and after the load.
 // The session learns about the differences only afterward.
 type LoadSettler interface {
-	SettleLoad(before, after watch.Snapshot)
+	SettleLoad(ctx context.Context, before, after watch.Snapshot)
 }
 
 // SnapshotInputEquivalence proves that a complete observation preserves the

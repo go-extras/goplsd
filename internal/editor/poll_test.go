@@ -47,7 +47,7 @@ type settlingUpstream struct {
 
 func (u settlingUpstream) EndLoads() bool { return u.loaded.Load() }
 
-func (u settlingUpstream) SettleLoad(before, after watch.Snapshot) {
+func (u settlingUpstream) SettleLoad(_ context.Context, before, after watch.Snapshot) {
 	u.settled <- before.Revision == after.Revision
 }
 

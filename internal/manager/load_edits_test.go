@@ -76,7 +76,7 @@ func (s *noticeSession) NotifyChanges(_ context.Context, events []watch.Event) e
 }
 
 // SettleLoad is part of the same record.
-func (s *noticeSession) SettleLoad(before, after watch.Snapshot) {
+func (s *noticeSession) SettleLoad(_ context.Context, before, after watch.Snapshot) {
 	s.notices.noticeMu.Lock()
 	defer s.notices.noticeMu.Unlock()
 	s.notices.notices = append(s.notices.notices, fmt.Sprintf("settled, unchanged %t", before.Revision == after.Revision))

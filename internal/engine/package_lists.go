@@ -79,26 +79,26 @@ func (l *sessionLists) drop() {
 
 // settle ends the use of the lists. The inventories are from before the load
 // and from a moment after it, before the session learns about any change.
-func (l *sessionLists) settle(before, after watch.Snapshot) {
+func (l *sessionLists) settle(ctx context.Context, before, after watch.Snapshot) {
 	switch {
 	case l == nil:
 	case before.Revision != after.Revision:
 		l.Outdate()
 	default:
-		l.Settle(watch.Untouched(before, after) && l.sameEmbeds(after))
+		l.Settle(watch.Untouched(before, after) && l.sameEmbeds(ctx, after))
 	}
 }
 
 // sameEmbeds looks at the embedded files again, because the inventory can
 // leave out directories with such files.
-func (l *sessionLists) sameEmbeds(after watch.Snapshot) bool {
+func (l *sessionLists) sameEmbeds(ctx context.Context, after watch.Snapshot) bool {
 	l.mu.Lock()
 	root, module := l.root, l.module
 	l.mu.Unlock()
 	if module.Embeds == (watch.PackageListDigest{}).Embeds {
 		return true
 	}
-	now, ok := l.modules.Digest(context.Background(), l.options, after, root)
+	now, ok := l.modules.Digest(ctx, l.options, after, root)
 	return ok && now == module
 }
 

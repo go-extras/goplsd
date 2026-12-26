@@ -484,7 +484,7 @@ type loadSettler interface {
 // settleLoad tells the upstream whether the files are still those from before
 // its load. Only an observation that began after the load can show that nothing
 // has changed. A change ends the use of the load at once.
-func (s *session) settleLoad(before, after watch.Snapshot, loaded bool) {
+func (s *session) settleLoad(ctx context.Context, before, after watch.Snapshot, loaded bool) {
 	s.mu.Lock()
 	settler, ok := s.upstream.(loadSettler)
 	if !ok || s.loadSettled || !loaded && watch.Untouched(before, after) {
@@ -493,7 +493,7 @@ func (s *session) settleLoad(before, after watch.Snapshot, loaded bool) {
 	}
 	s.loadSettled = true
 	s.mu.Unlock()
-	settler.SettleLoad(before, after)
+	settler.SettleLoad(ctx, before, after)
 }
 
 func (s *session) commitRefreshTraced(ctx context.Context, observation refreshObservation, trace *refreshTrace) error {
@@ -521,7 +521,7 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
 	}
-	s.settleLoad(previous, snapshot, observation.loaded)
+	s.settleLoad(ctx, previous, snapshot, observation.loaded)
 	// An unchanged stable observation has nothing to synchronize with native.
 	// Avoid holding the semantic lane for a protocol fence and a second scan.
 	if !observation.unstable && observed.Revision == snapshot.Revision {

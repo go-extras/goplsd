@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	slashpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,12 +44,12 @@ func sameRepository(a, b string) bool {
 func filtersBelow(filters []string, directory string) []string {
 	below := []string{}
 	for _, filter := range filters {
-		operator, pattern := filter[:1], strings.Trim(filepath.ToSlash(filter[1:]), "/")
+		operator, pattern := filter[:1], slashpath.Clean("/" + filepath.ToSlash(filter[1:]))[1:]
 		rests, all := patternBelow(pattern, strings.Split(directory, "/"))
 		if all {
 			// No earlier exclusion matters. An inclusion can still name a hidden
 			// directory for the inventory.
-			below = slices.DeleteFunc(below, func(earlier string) bool { return operator == "-" || earlier[0] == '-' })
+			below = slices.DeleteFunc(below, func(earlier string) bool { return earlier[0] == '-' })
 			if operator == "-" {
 				below = append(below, operator)
 			}
@@ -63,7 +64,7 @@ func filtersBelow(filters []string, directory string) []string {
 
 // patternBelow returns what is left of a pattern after the names of a
 // directory. A pattern that ends before selects everything in the directory. As
-// in gopls, only ** is special.
+// in gopls, only ** is special. It stands for any number of names, also for none.
 func patternBelow(pattern string, names []string) (rests []string, all bool) {
 	if pattern == "" {
 		return nil, true

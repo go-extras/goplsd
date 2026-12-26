@@ -37,12 +37,27 @@ func RepositoryOf(checkout string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if git == "" {
-		git = filepath.Join(checkout, ".git")
-	} else {
-		git = filepath.Dir(filepath.Dir(git)) // without worktrees/NAME
+	if git != "" {
+		return project.CanonicalPath(filepath.Dir(filepath.Dir(git))) // without worktrees/NAME
 	}
-	return project.CanonicalPath(git)
+	git = filepath.Join(checkout, ".git")
+	info, err := os.Stat(git)
+	if err != nil || info.IsDir() {
+		return project.CanonicalPath(git)
+	}
+	// A submodule and git init --separate-git-dir have a file here, too.
+	data, err := os.ReadFile(git) // #nosec G304 -- a file with this name in a checkout is from Git.
+	if err != nil {
+		return "", err
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok {
+		return project.CanonicalPath(git)
+	}
+	if target = filepath.FromSlash(target); !filepath.IsAbs(target) {
+		target = filepath.Join(checkout, target)
+	}
+	return project.CanonicalPath(target)
 }
 
 // homeDirectory returns "" if the user has none.

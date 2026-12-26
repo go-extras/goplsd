@@ -368,9 +368,9 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			// that starts or joins a new build gets that build's failure.
 			if retryStartup || cachedFailure && startupInputsChanged(err) {
 				m.mu.Lock()
-				if unloaded && (e.active > 0 || e.session != nil) {
+				if unloaded && (e.active > 0 || e.session != nil || e.failure != err) {
 					m.mu.Unlock()
-					continue // Another client has started the load meanwhile.
+					continue // Another client has loaded it meanwhile, or tries to.
 				}
 				m.removeLocked(e, "startup_retry")
 				m.mu.Unlock()
@@ -669,7 +669,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
 			}
 			if settler, ok := session.(LoadSettler); ok && err == nil {
-				settler.SettleLoad(before, after)
+				settler.SettleLoad(ctx, before, after)
 			}
 			if err == nil && before.Revision != after.Revision {
 				err = passEditsOfLoad(ctx, e, session, subscriptions, before, after)

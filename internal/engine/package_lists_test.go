@@ -87,7 +87,7 @@ func (s *loadedSession) settle(t *testing.T) watch.Snapshot {
 	c.Assert(err, qt.IsNil)
 	settler, ok := s.Session.(manager.LoadSettler)
 	c.Assert(ok, qt.IsTrue)
-	settler.SettleLoad(s.before, after)
+	settler.SettleLoad(t.Context(), s.before, after)
 	return after
 }
 
@@ -207,7 +207,7 @@ func TestPackageListNeedsTheSameEmbeddedFiles(t *testing.T) {
 			}
 			settler, ok := first.Session.(manager.LoadSettler)
 			c.Assert(ok, qt.IsTrue)
-			settler.SettleLoad(first.before, first.before)
+			settler.SettleLoad(t.Context(), first.before, first.before)
 			c.Assert(sessions.open(writeWorktree(t, files)).reused == 1, qt.Equals, added == "")
 		})
 	}
@@ -297,7 +297,7 @@ func TestEditorGivesItsPackageList(t *testing.T) {
 	}
 	after, err := watch.ScanReuse(t.Context(), options, before)
 	c.Assert(err, qt.IsNil)
-	loader.SettleLoad(before, after)
+	loader.SettleLoad(t.Context(), before, after)
 	c.Assert(sessions.open(writeWorktree(t, files)).reused, qt.Equals, int64(1))
 }
 
