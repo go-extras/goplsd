@@ -127,3 +127,10 @@ func TestHost(t *testing.T) {
 		c.Assert(*host.MaxFiles >= *host.OpenFiles, qt.IsTrue)
 	}
 }
+
+func TestPhysicalMemory(t *testing.T) {
+	c := qt.New(t)
+	// A test machine has between 1 GiB and 64 TiB.
+	c.Assert(hostusage.PhysicalMemory() > 1<<30, qt.IsTrue)
+	c.Assert(hostusage.PhysicalMemory() < 1<<46, qt.IsTrue)
+}

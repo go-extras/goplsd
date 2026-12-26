@@ -19,7 +19,7 @@ var commandHelp = map[string]struct {
 	"serve": {
 		"Run the private per-user foreground service until it is interrupted.",
 		"go config-dir share-packages max-contexts max-initializing max-pending max-concurrent max-files max-inventory-bytes " +
-			"initialization-timeout request-timeout idle-ttl poll-interval no-artifact-store experimental-artifact-store engine backend backend-manifest max-backends",
+			"initialization-timeout request-timeout idle-ttl recent-contexts recent-ttl poll-interval no-artifact-store experimental-artifact-store engine backend backend-manifest max-backends",
 	},
 	"mcp": {
 		"Connect an MCP client over standard input and output. Agents usually start\ngoplsd mcp --auto-project --multi --resilient",
@@ -87,6 +87,8 @@ func flagHelp(operation string, flags *flag.FlagSet) string {
 				raised = manager.SharedOptions().MaxContexts
 			case "max-initializing":
 				raised = manager.SharedOptions().MaxInitializations
+			case "recent-contexts":
+				raised = manager.SharedOptions().RecentContexts
 			}
 			if raised != 0 {
 				value = fmt.Sprintf("%d, or %s without shared packages", raised, value)

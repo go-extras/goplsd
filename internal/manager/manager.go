@@ -6,10 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"math"
 	"math/big"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
@@ -128,6 +132,7 @@ type Manager struct {
 	joined                chan struct{}
 	shutdownOnce          sync.Once
 	now                   func() time.Time
+	liveHeap              func() int64
 	deliveries            int
 	clientDeliveries      map[string]int
 	scanEquivalent        equivalentCheckoutScanner
@@ -139,12 +144,13 @@ func New(factory Factory, options Options) (*Manager, error) {
 		options.MaxPending < 1 || options.MaxPendingPerClient < 1 || options.MaxPendingPerClient > options.MaxPending ||
 		options.MaxConcurrent < 1 || options.MaxConcurrent > options.MaxPending || options.MaxQueuedBytes < 1 || options.MaxResultBytes < 1 ||
 		options.MaxFiles < 1 || options.MaxInventoryBytes < 1 || options.MaxRegistrations < 1 || options.MaxSessionsPerShard < 1 ||
+		options.RecentContexts < 0 || options.RecentTTL < 0 || options.RecentHeapBytes < 0 ||
 		options.IdleTTL <= 0 || options.RequestTimeout <= 0 || options.InitializationTimeout <= 0 || options.CloseTimeout <= 0 ||
 		options.PollInterval <= 0 || options.MaxRecoveryAttempts < 1 || options.MaxRecoveryAttempts > 10 || options.RecoveryBackoff <= 0 {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, scanEquivalent: watch.ScanGitEquivalentCheckout, projects: make(map[string]*ProjectActivity)}
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, liveHeap: liveHeap, scanEquivalent: watch.ScanGitEquivalentCheckout, projects: make(map[string]*ProjectActivity)}
 	m.changedCheckouts = make(chan checkoutWake, min(32, options.MaxContexts))
 	m.workers.Go(m.observeChanges)
 	m.workers.Go(m.maintain)
@@ -1038,12 +1044,9 @@ func (m *Manager) maintain() {
 
 func (m *Manager) sweep() {
 	m.mu.Lock()
-	var expired []*entry
-	for _, e := range m.entries {
-		if len(e.leases) == 0 && e.active == 0 && e.state != "creating" && e.state != "initializing" && m.now().Sub(e.lastUsed) >= m.options.IdleTTL {
-			m.removeLocked(e, "idle_ttl")
-			expired = append(expired, e)
-		}
+	expired := m.expiredLocked()
+	for _, e := range expired {
+		m.removeLocked(e, "idle_ttl")
 	}
 	entries := make([]*entry, 0, len(m.entries))
 	for _, e := range m.entries {
@@ -1066,6 +1069,12 @@ func (m *Manager) sweep() {
 		m.startRetirement(e)
 	}
 	for _, e := range entries {
+		if m.unused(e) {
+			// Nobody sees the result of an observation, and the next request
+			// makes its own one.
+			m.closeRemoved(e)
+			continue
+		}
 		if e.spec.Indexed {
 			// Indexed requests already verify both checkout and external inputs
 			// before delivery. A periodic checkout walk duplicates that proof and
@@ -1117,6 +1126,70 @@ func (m *Manager) sweep() {
 		m.releaseLane(e)
 	}
 	m.drainIdleShards()
+}
+
+// expiredLocked returns the contexts that nobody uses and whose time is over.
+func (m *Manager) expiredLocked() []*entry {
+	var idle []*entry
+	for _, e := range m.entries {
+		if m.idleLocked(e) {
+			idle = append(idle, e)
+		}
+	}
+	slices.SortFunc(idle, func(a, b *entry) int {
+		return cmp.Or(b.lastUsed.Compare(a.lastUsed), strings.Compare(a.spec.Key, b.spec.Key))
+	})
+	recent := m.options.RecentContexts
+	if m.options.RecentHeapBytes > 0 && recent > 0 && m.liveHeap() > m.options.RecentHeapBytes {
+		recent = 0
+	}
+	now := m.now()
+	return slices.DeleteFunc(idle, func(e *entry) bool {
+		limit := m.options.IdleTTL
+		// A load that no client has asked for is only a guess.
+		if recent > 0 && !e.spare {
+			recent--
+			limit = max(limit, m.options.RecentTTL)
+		}
+		return now.Sub(e.lastUsed) < limit
+	})
+}
+
+func (m *Manager) idleLocked(e *entry) bool {
+	return len(e.leases) == 0 && e.active == 0 && e.state != "creating" && e.state != "initializing"
+}
+
+// unused reports whether a context is open only because it is a recent one.
+func (m *Manager) unused(e *entry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.idleLocked(e) && m.now().Sub(e.asked) >= m.options.IdleTTL
+}
+
+// closeRemoved closes an unused context whose directory is gone. Agents remove
+// their worktrees when the work is done.
+func (m *Manager) closeRemoved(e *entry) {
+	if _, err := os.Lstat(e.spec.Root); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	m.mu.Lock()
+	remove := m.entries[e.spec.Key] == e && m.idleLocked(e)
+	if remove {
+		m.removeLocked(e, "root_removed")
+	}
+	m.mu.Unlock()
+	if remove {
+		m.startRetirement(e)
+	}
+}
+
+func liveHeap() int64 {
+	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return int64(min(sample[0].Value.Uint64(), math.MaxInt64)) // #nosec G115 -- limited to the range.
 }
 
 // restingLocked tells whether the next background observation of an entry can

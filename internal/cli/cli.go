@@ -92,6 +92,8 @@ type options struct {
 	revision                                                                                                    uint64
 	maxInventoryBytes                                                                                           int64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
+	recentContexts                                                                                              int
+	recentTTL                                                                                                   time.Duration
 	idleTTL, requestTimeout, initializationTimeout, pollInterval                                                time.Duration
 }
 
@@ -160,6 +162,9 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.MaxFiles = opt.maxFiles
 		limits.MaxInventoryBytes = opt.maxInventoryBytes
 		limits.IdleTTL = opt.idleTTL
+		limits.RecentContexts = opt.recentContexts
+		limits.RecentTTL = opt.recentTTL
+		limits.RecentHeapBytes = manager.SharedOptions().RecentHeapBytes
 		limits.InitializationTimeout = opt.initializationTimeout
 		limits.RequestTimeout = opt.requestTimeout
 		limits.PollInterval = opt.pollInterval
@@ -351,7 +356,9 @@ func parse(operation string, args []string) (options, error) {
 		fs.DurationVar(&opt.initializationTimeout, "initialization-timeout", manager.DefaultOptions().InitializationTimeout, "context and client initialization budget")
 		fs.Int64Var(&opt.maxInventoryBytes, "max-inventory-bytes", manager.DefaultOptions().MaxInventoryBytes, "maximum inventory bytes per context")
 	}
-	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")
+	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "how long a project without a client stays open; without --recent-contexts, it is for all projects")
+	fs.IntVar(&opt.recentContexts, "recent-contexts", 0, "how many projects without a client, the last used ones, stay open for --recent-ttl")
+	fs.DurationVar(&opt.recentTTL, "recent-ttl", manager.SharedOptions().RecentTTL, "how long the recent projects stay open, unless the memory is short")
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
 	fs.StringVar(&opt.artifactStore, "experimental-artifact-store", "", "existing private directory for persistent semantic artifacts")
@@ -378,10 +385,16 @@ func parse(operation string, args []string) (options, error) {
 			if !set["max-initializing"] {
 				opt.maxInitializing = min(opt.maxContexts, shared.MaxInitializations)
 			}
+			if !set["recent-contexts"] && !set["idle-ttl"] {
+				opt.recentContexts = shared.RecentContexts
+			}
 		}
 	}
 	if operation == "serve" && opt.initializationTimeout <= 0 {
 		return opt, errors.New("--initialization-timeout must be positive")
+	}
+	if operation == "serve" && (opt.recentContexts < 0 || opt.recentTTL <= 0) {
+		return opt, errors.New("--recent-contexts must not be negative, and --recent-ttl must be positive")
 	}
 	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
 		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")
