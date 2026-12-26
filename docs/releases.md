@@ -463,6 +463,39 @@ qualify again. The changelog is read from the default branch at dispatch time,
 so release notes can be corrected after qualification without rebuilding. A
 published version is never replaced: a defect is fixed in the next version.
 
+## Plugin directory of Claude
+
+The plugin in `integrations/claude-code/goplsd` follows the
+[checklist](https://claude.com/docs/plugins/pre-submission-checklist) of the public
+directory, and `scripts/test_plugin.py` checks the rules that a file can break. The
+owner of the project submits it, because the listing belongs to their account on
+claude.ai. It needs a paid plan and a GitHub account that can push here.
+
+1. Open [claude.ai/directory/manage](https://claude.ai/directory/manage), select
+   **Submit new** and **Plugin bundle**.
+2. Repository `go-extras/goplsd`, plugin path `integrations/claude-code/goplsd`, no
+   branch. Select **Validate**. The report can hold the plugin for a reviewer,
+   because its commands start a program that is not a part of the plugin. That is
+   intended: the plugin does not download or install anything.
+3. **Data handling:** the plugin sends no data to other services and collects no
+   personal data. It is a tool for developers and not for people under 18. What it
+   keeps on the machine, and for how long, is on the page about
+   [data and privacy](privacy.md).
+4. **Tools:** all of them are read-only. They write no code and no settings. A call
+   about another Go module adds it to the list of projects of goplsd itself, so that
+   the service can load it. The README of the plugin says so too.
+5. **Compliance:** the contact address, and the acknowledgements after you have
+   read them.
+
+The directory follows the default branch and reads only the folder of the plugin.
+It takes a new version when `version` in `plugin.json` is higher. A change of the
+plugin must therefore work with the last published release of goplsd.
+
+The public directory of Codex accepts no plugins with hooks, and local MCP servers
+only from [approved partners](https://developers.openai.com/plugins/deploy/desktop-only).
+Codex users install the plugin from this repository. The MCP Registry has no entry:
+it needs a package that runs by itself, and goplsd needs its service.
+
 ## macOS credentials, verification and rotation
 
 The reusable organization action lives in

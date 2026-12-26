@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,7 +133,7 @@ func (l *LeftOut) hint(ctx context.Context, read Read, tool string, params callA
 	switch tool {
 	case "go_package_api":
 		return l.packageHint(params.PackagePaths, outcome.Texts), nil
-	case "go_file_context", "go_diagnostics", "go_symbol_references", "go_rename_symbol":
+	case "go_file_context", "go_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy", "go_symbol_source":
 		if !outcome.Failed {
 			return "", nil
 		}
@@ -140,10 +141,17 @@ func (l *LeftOut) hint(ctx context.Context, read Read, tool string, params callA
 		for _, file := range append(slices.Clone(params.Files), params.File) {
 			text.WriteString(l.fileHint(file))
 		}
-		if text.Len() != 0 || params.Symbol == "" {
+		if text.Len() != 0 || params.File == "" {
 			return text.String(), nil
 		}
-		return l.symbolHint(ctx, read, params.File, params.Symbol)
+		for _, name := range plainNames(append(slices.Clone(params.Symbols), params.Symbol)) {
+			hint, err := l.symbolHint(ctx, read, params.File, name)
+			if err != nil {
+				return "", err
+			}
+			text.WriteString(hint)
+		}
+		return text.String(), nil
 	}
 	return "", nil
 }
@@ -297,22 +305,101 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 	case !qualified && strings.Contains(name, "/"):
 		return "Name a symbol of another package as this file does, for example \"json.Decoder\", or give a file of the package that declares it.\n", nil
 	}
-	member := own[strings.LastIndexByte(own, '.')+1:]
-	var similar []string
-	for candidate, description := range declared {
-		if strings.EqualFold(candidate[strings.LastIndexByte(candidate, '.')+1:], member) {
-			similar = append(similar, description)
-		}
-	}
 	if !l.complete || parsed != len(files) {
 		return "", nil // A file without an answer can declare it.
+	}
+	if !symbolForm.MatchString(own) {
+		return "", nil // The engine explains what is wrong with the form.
 	}
 	subject := "The package"
 	if build != "" {
 		subject = build + "the package"
 	}
-	return fmt.Sprintf("%s %q declares no symbol %q.\n", subject, importPath, own) +
-		cmp.Or(list("It declares these symbols with a similar name. "+l.view.relativePaths(), similar), "go_search finds the symbols of all packages.\n"), nil
+	title, similar := "It declares these symbols with a similar name. ", closest(slices.Collect(maps.Keys(declared)), own)
+	if owner, _, isMember := strings.Cut(own, "."); isMember && len(similar) == 0 && declared[owner] != "" {
+		title = fmt.Sprintf("%s declares these fields and methods. ", owner)
+		for candidate := range declared {
+			if strings.HasPrefix(candidate, owner+".") {
+				similar = append(similar, candidate)
+			}
+		}
+	}
+	for i, candidate := range similar {
+		similar[i] = declared[candidate]
+	}
+	return fmt.Sprintf("%s %q %s %q.\n", subject, importPath, declaresNo, own) +
+		cmp.Or(list(title+l.view.relativePaths(), similar), searchAllPackages), nil
+}
+
+const (
+	declaresNo        = "declares no symbol"
+	searchAllPackages = "go_search finds the symbols of all packages.\n"
+	similarNames      = "Similar names:"
+)
+
+// symbolForm matches Name, Type.Member and package.Type.Member.
+var symbolForm = regexp.MustCompile(`^[\pL_][\pL\pN_]*(\.[\pL_][\pL\pN_]*){0,2}$`)
+
+// wrongQuestion has the errors of the engine for a name that it does not find in
+// the scope of a file. They say that the form of the name is wrong, even if
+// goplsd has put the import path of the package before it.
+var wrongQuestion = regexp.MustCompile(`"symbol" failed to parse: |invalid qualified symbol: |failed to resolve (name|member) "`)
+
+// replaces reports whether a hint says more than such an error, and returns the
+// hint with the similar names of other packages, if the engine lists some.
+func (o Outcome) replaces(hint string) (string, bool) {
+	said := strings.Join(o.Texts, "\n")
+	if !o.Failed || hint == "" || !wrongQuestion.MatchString(said) {
+		return hint, false
+	}
+	if _, names, found := strings.Cut(said, similarNames); found {
+		if own, none := strings.CutSuffix(hint, searchAllPackages); none {
+			hint = own + similarNames + strings.TrimRight(names, "\n") + "\n"
+		}
+	}
+	return hint, true
+}
+
+// nameWord matches the words of a name such as parseHeader.
+var nameWord = regexp.MustCompile(`\p{Lu}+[\p{Ll}\d]*|[\p{Ll}\d]+`)
+
+// minSimilar is the length from which a part of a name says something.
+const minSimilar = 4
+
+// closest returns the names that are the most like the wanted one. One of the
+// two contains the other, or they have most of their words in common.
+func closest(names []string, wanted string) []string {
+	last := func(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
+	alike := func(a, b string) bool {
+		a, b = strings.ToLower(a), strings.ToLower(b)
+		return a == b || min(len(a), len(b)) >= minSimilar && (strings.Contains(a, b) || strings.Contains(b, a))
+	}
+	wanted = last(wanted)
+	words := nameWord.FindAllString(wanted, -1)
+	distance := func(name string) int {
+		name = last(name)
+		switch {
+		case strings.EqualFold(name, wanted):
+			return 0
+		case alike(name, wanted):
+			return 1
+		}
+		others, common := nameWord.FindAllString(name, -1), 0
+		for _, word := range words {
+			if slices.ContainsFunc(others, func(other string) bool { return alike(word, other) }) {
+				common++
+			}
+		}
+		if 2*common > max(len(words), len(others)) {
+			return 2
+		}
+		return 3
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return distance(name) == 3 })
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(distance(a), distance(b)), cmp.Compare(len(last(a)), len(last(b))), cmp.Compare(a, b))
+	})
+	return names[:min(len(names), maxHints)]
 }
 
 func list(title string, entries []string) string {

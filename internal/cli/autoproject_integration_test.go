@@ -290,6 +290,10 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_symbol_source", map[string]any{"symbols": []string{"automatic"}}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
 		{"go_symbol_references", map[string]any{"symbol": "Missing|AutomaticMarker"}, false, `go_search finds similar names\nAutomaticMarker: References: `},
 		{"go_rename_symbol", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker", "new_name": "Renamed"}, true, "the name of this symbol is"},
+		{"go_symbol_source", map[string]any{"file": "pkg", "symbols": []string{"MarkerAutomatic"}}, true, `[{"type":"text","text":"In the build for `},
+		{"go_symbol_source", map[string]any{"file": "pkg/pkg.go", "symbols": []string{"MarkerAutomatic"}}, true, `with a similar name.`},
+		{"go_symbol_references", map[string]any{"file": "pkg", "symbol": "Missing.Method"}, true, `declares no symbol \"Missing.Method\"`},
+		{"go_call_hierarchy", map[string]any{"file": "pkg", "symbol": "MarkerAutomatic"}, true, `AutomaticMarker (function) pkg/pkg.go:`},
 		{"go_vulncheck", map[string]any{}, true, "Run `govulncheck ./...` in a shell"},
 		{"goplsd_dispatch", map[string]any{"contextId": "none", "tool": "go_workspace"}, true, "goplsd_contexts lists the available ones"},
 	} {

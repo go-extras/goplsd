@@ -504,6 +504,7 @@ func TestAnswerTellsAboutOtherBuilds(t *testing.T) {
 		{name: "nothing found", result: native("No symbols found.", false), other: OtherBuilds{Text: "two"}, want: []string{"No symbols found.", "two"}},
 		{name: "nothing to add", result: native("one", false), want: []string{"one"}},
 		{name: "explained refusal", result: native("no metadata", true), other: OtherBuilds{Text: "two"}, want: []string{"no metadata", "two"}, wantFailed: true},
+		{name: "refusal with a better reason", result: native("wrong form", true), other: OtherBuilds{Text: "two", Replaces: true}, want: []string{"two"}, wantFailed: true},
 		{name: "answer instead of a refusal", result: native("no metadata", true), other: OtherBuilds{Partial: &SourceAnswer{Text: "two", CanMiss: "types"}},
 			want: []string{"PARTIAL ANSWER from the source files, without type information. It can miss types.", "two"}},
 		{name: "problem", result: native("one", false), other: OtherBuilds{Text: "two"}, err: refusal(contract.CodeNotReady), want: []string{"one"}},

@@ -60,6 +60,8 @@ type BuildBinding interface {
 type OtherBuilds struct {
 	Text    string
 	Partial *SourceAnswer
+	// Replaces is set if Text explains a refusal better than the engine does.
+	Replaces bool
 }
 
 // otherBuildsWait bounds the time that the files outside the build can add to
@@ -93,7 +95,10 @@ func addOtherBuilds(ctx context.Context, binding Binding, meta manager.Metadata,
 		}
 		return &completed
 	}
-	completed.Content = append(slices.Clone(result.Content), &mcp.TextContent{Text: other.Text})
+	completed.Content = []mcp.Content{&mcp.TextContent{Text: other.Text}}
+	if !other.Replaces || !result.IsError {
+		completed.Content = slices.Concat(result.Content, completed.Content)
+	}
 	return &completed
 }
 

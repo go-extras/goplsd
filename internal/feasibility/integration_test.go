@@ -266,9 +266,15 @@ func TestStockGoplsWorktrees(t *testing.T) {
 	e.record("scenario_completed", map[string]any{"independent_worktrees": true, "shared_backend_processes": 1, "retired_session_refused": true, "other_session_remained_usable": true, "platform_scope": "Linux", "not_tested": []string{"filesystem changes", "editor overlays", "multi-view sessions", "private IPC authorization", "cross-platform service lifecycle", "memory sharing"}})
 }
 
+// assertBackendCount fails if a second gopls stays. When gopls starts the go
+// command, its child still runs the program of gopls between fork and exec.
 func assertBackendCount(t *testing.T, backend *backend, executable, stage string) {
 	t.Helper()
 	processes, err := ownedProcesses(backend.cmd.Process.Pid, executable)
+	for deadline := time.Now().Add(5 * time.Second); err == nil && len(processes) > 1 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		processes, err = ownedProcesses(backend.cmd.Process.Pid, executable)
+	}
 	backend.evidence.record("backend_process_count", map[string]any{"stage": stage, "processes": processes, "count": len(processes), "method": "isolated owned Linux process group and /proc executable identity", "error": fmt.Sprint(err)})
 	if err != nil || !slices.Equal(processes, []int{backend.cmd.Process.Pid}) {
 		t.Fatalf("expected one owned gopls process at %s, got %v (%v)", stage, processes, err)

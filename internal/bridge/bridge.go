@@ -501,6 +501,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if c.selection.Resilient {
 				listed.Tools = append(listed.Tools, workspaceStatusTool())
 			}
+			listed.Tools = annotated(listed.Tools)
 		}
 		result = listed
 	} else {
