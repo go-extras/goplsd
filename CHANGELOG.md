@@ -38,7 +38,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   do not have it either.
 - A worktree no longer gets answers from the main checkout if the project's profile
   names a `go.work` file outside the repository. A question at the root of a worktree
-  finds its module.
+  finds its module. `goplsd doctor` shows a file without a module of the directory as
+  `unusedWorkspaceFile`.
 - `directoryFilters` of a project apply to its other modules and to its worktrees
   relative to the project directory. Before, such a module could be empty.
 - A project no longer stays unloaded with "request was cancelled" after a canceled

@@ -459,6 +459,13 @@ func TestChoicesInAWorktreeNeverUseTheMainCheckout(t *testing.T) {
 	c.Assert(modulesAt(s, "app"), qt.DeepEquals, []string{"app/go"})
 	c.Assert(modulesAt(s, "app/go/pkg/a.go"), qt.DeepEquals, []string{"app/go"})
 	c.Assert(modulesAt(s, "app/tools"), qt.DeepEquals, []string{"app/tools"})
+	// The user can see that the file of the profile has no effect there.
+	for directory, want := range map[string]string{"app": "", "app/.claude/worktrees/inner/go": in("one/go.work")} {
+		inspected := s.doctor(ctx, bridge.Selection{Root: in(directory)}).Context
+		c.Assert(inspected, qt.IsNotNil)
+		c.Assert(inspected.UnusedWorkspaceFile, qt.Equals, want, qt.Commentf(directory))
+		c.Assert(inspected.Profile.Configured["gowork"], qt.Equals, in("one/go.work"))
+	}
 	// The filters of the project are for its own directory.
 	for directory, want := range map[string]string{
 		"app": `["-","+go","+tools/pkg"]`, "app/tools": `["-","+pkg"]`, "beside/go": `[]`, "app/.claude/worktrees/inner/tools": `["-","+pkg"]`,

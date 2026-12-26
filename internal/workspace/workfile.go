@@ -54,11 +54,11 @@ func UsedModules(ctx context.Context, file string) ([]string, error) {
 // outside the repository: its use directives are for the main checkout.
 //
 // The directory then gets the workspace that the go command finds by itself, or
-// its module stands alone.
-func (r *Resolver) workspaceFor(ctx context.Context, configured project.Profile, root string) project.Profile {
+// its module stands alone. The second result is the file that has no effect.
+func (r *Resolver) workspaceFor(ctx context.Context, configured project.Profile, root string) (project.Profile, string) {
 	module := ModuleOf(root)
 	if info, err := os.Lstat(filepath.Join(module, "go.mod")); module == "" || err != nil || !info.Mode().IsRegular() {
-		return configured
+		return configured, ""
 	}
 	serves := func(file string) bool {
 		modules, err := UsedModules(ctx, file)
@@ -69,11 +69,11 @@ func (r *Resolver) workspaceFor(ctx context.Context, configured project.Profile,
 	found := enclosingWorkspace(root)
 	file := cmp.Or(named, found)
 	if file == "" || file == "off" || !filepath.IsAbs(file) || serves(file) {
-		return configured
+		return configured, ""
 	}
 	if found == "" || !serves(found) {
 		found = "off"
 	}
 	configured.GOWORK = found
-	return configured
+	return configured, file
 }

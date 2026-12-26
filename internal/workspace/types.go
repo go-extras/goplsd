@@ -76,23 +76,26 @@ type ResolvedProfile struct {
 // Context describes a build, not a loaded session. Ordinary source edits do
 // not alter ID; configuration and physical checkout replacement do.
 type Context struct {
-	ID                 string          `json:"id"`
-	ProjectID          string          `json:"projectId"`
-	ProjectRevision    uint64          `json:"projectRevision"`
-	Checkout           Checkout        `json:"checkout"`
-	Root               string          `json:"root"`
-	WorkspaceFile      string          `json:"workspaceFile,omitempty"`
-	VendorRoot         string          `json:"-"`
-	WorkspaceMode      string          `json:"workspaceMode"`
-	Modules            []Module        `json:"modules"`
-	SourceRoots        []string        `json:"sourceRoots"`
-	ExternalRoots      []string        `json:"externalRoots,omitempty"`
-	EditRoots          []string        `json:"editRoots"`
-	ExcludedRoots      []string        `json:"excludedRoots,omitempty"`
-	ConfigurationFiles []string        `json:"configurationFiles"`
-	Revision           string          `json:"revision"`
-	Profile            ResolvedProfile `json:"profile"`
-	evidence           *resolutionEvidence
+	ID              string   `json:"id"`
+	ProjectID       string   `json:"projectId"`
+	ProjectRevision uint64   `json:"projectRevision"`
+	Checkout        Checkout `json:"checkout"`
+	Root            string   `json:"root"`
+	WorkspaceFile   string   `json:"workspaceFile,omitempty"`
+	// UnusedWorkspaceFile is a go.work file that the profile or an ancestor
+	// directory selects, but that has no module of the root.
+	UnusedWorkspaceFile string          `json:"unusedWorkspaceFile,omitempty"`
+	VendorRoot          string          `json:"-"`
+	WorkspaceMode       string          `json:"workspaceMode"`
+	Modules             []Module        `json:"modules"`
+	SourceRoots         []string        `json:"sourceRoots"`
+	ExternalRoots       []string        `json:"externalRoots,omitempty"`
+	EditRoots           []string        `json:"editRoots"`
+	ExcludedRoots       []string        `json:"excludedRoots,omitempty"`
+	ConfigurationFiles  []string        `json:"configurationFiles"`
+	Revision            string          `json:"revision"`
+	Profile             ResolvedProfile `json:"profile"`
+	evidence            *resolutionEvidence
 	// directGo is the version of the verified Go executable, or empty.
 	directGo             string
 	registrationDigest   string

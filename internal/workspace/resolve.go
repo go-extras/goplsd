@@ -123,13 +123,15 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	configured = r.workspaceFor(ctx, configured, root)
+	named := configured.GOWORK
+	configured, unused := r.workspaceFor(ctx, configured, root)
 	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, use)
 	if err != nil {
 		return Context{}, err
 	}
 	profile, effective, sdk := build.profile, build.effective, build.sdk
-	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
+	profile.Configured["gowork"] = named
+	resolved := Context{UnusedWorkspaceFile: unused, ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
 		registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
 	resolved.session = strategy == resolveSession
 	if use == sessionInputs {
