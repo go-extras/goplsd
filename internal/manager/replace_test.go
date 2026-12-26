@@ -196,43 +196,54 @@ func TestAcquireReportsTheBeginOfTheLoad(t *testing.T) {
 	<-leases
 }
 
-// A volume that does not answer must not stop the maintenance, and a new use of
-// a project cancels an old look at its directory.
+// A volume that does not answer must not stop the maintenance or collect more
+// looks, and a new use of a project makes an old answer worthless.
 func TestLookAtARemovedDirectory(t *testing.T) {
 	c := qt.New(t)
 	m := newTestManager(t, &fakeFactory{}, func(o *Options) {
-		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 1
+		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 2
 	})
 	clock := time.Unix(1000, 0)
 	m.mu.Lock()
 	m.now = func() time.Time { return clock }
 	m.mu.Unlock()
-	spec := fixture(t, "volume")
-	c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil)
-	m.mu.Lock()
-	e := m.entries[spec.Key]
-	look := make(chan bool, 1)
-	e.rootLook = look // This one does not answer.
-	clock = clock.Add(10 * time.Minute)
-	m.mu.Unlock()
-	open := func() bool {
+	pass := func(d time.Duration) {
+		m.mu.Lock()
+		clock = clock.Add(d)
+		m.mu.Unlock()
+		m.sweep()
+	}
+	spec, other := fixture(t, "volume"), fixture(t, "other")
+	use := func(spec Spec) { c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil) }
+	open := func(key string) bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.entries[spec.Key] == e
+		return m.entries[key] != nil
 	}
-	m.sweep()
-	c.Assert(open(), qt.IsTrue)
+	use(spec)
+	use(other)
+	m.mu.Lock()
+	e := m.entries[spec.Key]
+	silent := &rootLook{entry: e, asked: e.asked, gone: make(chan bool, 1)}
+	m.rootLook = silent
+	m.mu.Unlock()
+	c.Assert(os.RemoveAll(other.Root), qt.IsNil)
+	pass(10 * time.Minute)
+	m.mu.Lock()
+	c.Assert(m.rootLook, qt.Equals, silent)
+	m.mu.Unlock()
+	c.Assert(open(spec.Key), qt.IsTrue)
+	c.Assert(open(other.Key), qt.IsTrue)
 
-	look <- true
-	m.mu.Lock()
-	e.asked, e.lastUsed = clock, clock
-	m.mu.Unlock()
-	m.closeRemoved(e)
-	c.Assert(open(), qt.IsTrue)
-	m.mu.Lock()
-	clock = clock.Add(10 * time.Minute)
-	m.mu.Unlock()
+	// The answer comes after a new use, and counts for nothing. The next look
+	// is for the other project.
+	use(spec)
+	silent.gone <- true
+	pass(10 * time.Minute)
+	pass(time.Minute)
+	c.Assert(open(spec.Key), qt.IsTrue)
+	c.Assert(open(other.Key), qt.IsFalse)
 	c.Assert(os.RemoveAll(spec.Root), qt.IsNil)
-	m.sweep()
-	c.Assert(open(), qt.IsFalse)
+	pass(time.Minute)
+	c.Assert(open(spec.Key), qt.IsFalse)
 }

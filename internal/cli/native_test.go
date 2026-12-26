@@ -64,9 +64,15 @@ func TestEngineCLIStdio(t *testing.T) {
 func runCLIStdio(t *testing.T, backendArgs []string) {
 	t.Helper()
 	c := qt.New(t)
-	// All steps together took 110 seconds on a slow Windows runner.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	// All steps together took 110 seconds on a slow Windows runner. The deadline
+	// ends a command, which then only has exit status 1.
+	end := time.Now().Add(5 * time.Minute)
+	if limit, ok := t.Deadline(); ok && limit.Add(-10*time.Second).Before(end) {
+		end = limit.Add(-10 * time.Second)
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), end)
 	defer cancel()
+	defer func() { c.Check(ctx.Err(), qt.IsNil, qt.Commentf("the steps together ran out of time")) }()
 	runtimeDir := cliRuntimeDir(t)
 	root := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\nfunc CLISentinel() {}\n"), 0o600), qt.IsNil)
@@ -182,8 +188,6 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 	query := func(args ...string) (code int, stdout, stderr string) {
 		var out, problems strings.Builder
 		code = runNativeCLI(ctx, append([]string{"query", "--runtime-dir", runtimeDir}, args...), strings.NewReader(""), &out, &problems, version.Info{})
-		// The deadline kills the command, which then has exit status 1.
-		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("goplsd query %q ran out of time", args))
 		return code, out.String(), problems.String()
 	}
 	code, stdout, stderr := query("-C", root, "CLISentinel", "api.go:2")

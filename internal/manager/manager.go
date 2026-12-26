@@ -71,7 +71,6 @@ type entry struct {
 	recoveryAttempts int
 	created          time.Time
 	loading          time.Time // the begin of the last load
-	rootLook         chan bool // the result of a look at the directory
 	analyzed         time.Time
 	failed           time.Time
 	lastFailure      *contract.Failure
@@ -135,6 +134,7 @@ type Manager struct {
 	shutdownOnce          sync.Once
 	now                   func() time.Time
 	liveHeap              func() int64
+	rootLook              *rootLook // that has no answer yet
 	deliveries            int
 	clientDeliveries      map[string]int
 	scanEquivalent        equivalentCheckoutScanner
@@ -1142,9 +1142,7 @@ func (m *Manager) sweep() {
 		}
 		m.releaseLane(e)
 	}
-	for _, e := range unused {
-		m.closeRemoved(e)
-	}
+	m.closeRemoved(unused)
 	m.drainIdleShards()
 }
 
@@ -1195,55 +1193,58 @@ func (m *Manager) unusedLocked(e *entry) bool {
 	return m.idleLocked(e) && m.now().Sub(e.asked) >= m.options.IdleTTL
 }
 
-// closeRemoved closes an unused context whose directory is gone. Agents remove
-// their worktrees when the work is done.
-func (m *Manager) closeRemoved(e *entry) {
-	if !m.rootGone(e) {
-		return
-	}
-	m.mu.Lock()
-	// A client can have used it since, when the directory was there again.
-	remove := m.entries[e.spec.Key] == e && m.unusedLocked(e)
-	if remove {
-		m.removeLocked(e, "root_removed")
-	}
-	m.mu.Unlock()
-	if remove {
-		m.startRetirement(e)
-	}
-}
-
 // rootWait bounds the look at a directory. A volume that does not answer must
 // not stop the maintenance.
 const rootWait = time.Second
 
-// rootGone reports whether the directory of a context does not exist. The look
-// goes on after the time limit, and the next call takes its result.
-func (m *Manager) rootGone(e *entry) bool {
-	m.mu.Lock()
-	look := e.rootLook
-	if look == nil {
-		look = make(chan bool, 1)
-		e.rootLook = look
-		// Nobody joins this goroutine. It holds nothing but the path.
-		go func(root string) {
-			_, err := os.Lstat(root)
-			look <- errors.Is(err, fs.ErrNotExist)
-		}(e.spec.Root)
-	}
-	m.mu.Unlock()
-	timer := time.NewTimer(rootWait)
-	defer timer.Stop()
-	select {
-	case gone := <-look:
+// A rootLook finds out whether the directory of a context is gone.
+type rootLook struct {
+	entry *entry
+	asked time.Time // the last question before the look
+	gone  chan bool
+}
+
+// closeRemoved closes unused contexts whose directory is gone. Agents remove
+// their worktrees when the work is done. There is never more than one look at a
+// time. If it gets no answer in time, it goes on, and a later call takes the
+// result.
+func (m *Manager) closeRemoved(unused []*entry) {
+	for _, e := range unused {
 		m.mu.Lock()
-		e.rootLook = nil
+		look := m.rootLook
+		if look == nil {
+			look = &rootLook{entry: e, asked: e.asked, gone: make(chan bool, 1)}
+			m.rootLook = look
+			// Nobody joins this goroutine. It holds nothing but the path.
+			go func(root string) {
+				_, err := os.Lstat(root)
+				look.gone <- errors.Is(err, fs.ErrNotExist)
+			}(e.spec.Root)
+		}
 		m.mu.Unlock()
-		return gone
-	case <-timer.C:
-	case <-m.ctx.Done():
+		timer := time.NewTimer(rootWait)
+		select {
+		case gone := <-look.gone:
+			timer.Stop()
+			m.mu.Lock()
+			m.rootLook = nil
+			looked := look.entry
+			// A client can have used it since, when the directory was there again.
+			remove := gone && m.entries[looked.spec.Key] == looked && m.unusedLocked(looked) && looked.asked.Equal(look.asked)
+			if remove {
+				m.removeLocked(looked, "root_removed")
+			}
+			m.mu.Unlock()
+			if remove {
+				m.startRetirement(looked)
+			}
+		case <-timer.C:
+			return
+		case <-m.ctx.Done():
+			timer.Stop()
+			return
+		}
 	}
-	return false
 }
 
 func liveHeap() int64 {
