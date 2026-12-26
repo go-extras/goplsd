@@ -624,8 +624,8 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c.Assert(after, qt.Equals, generation)
 }
 
-// The projects that clients used last stay open longer, except for a guess, for
-// one whose directory is gone, and while the heap is large.
+// The projects that clients asked last stay open longer, except for a guess and
+// while the heap is large.
 func TestRecentContextsStayOpenLonger(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
@@ -679,9 +679,6 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 
 	use("a", "b")
 	c.Assert(after(6*time.Minute), qt.Equals, "a b")
-	c.Assert(os.RemoveAll(roots["a"]), qt.IsNil)
-	c.Assert(after(time.Minute), qt.Equals, "b")
-	c.Assert(m.Status().LastEviction, qt.Equals, "root_removed")
 
 	// A load ahead of a question does not take the place of a project in use.
 	use("c", "d")
@@ -699,15 +696,8 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 	held := acquire(t, m, fixture(t, "held"), "held")
 	c.Assert(after(6*time.Minute), qt.Equals, "d held")
 	c.Assert(held.Release(), qt.IsNil)
-	c.Assert(after(time.Minute), qt.Equals, "d held")
+	c.Assert(after(5*time.Minute), qt.Equals, "d held")
 
-	// A change that a check has found does not hide a removed directory.
-	m.mu.Lock()
-	m.entries["d"].state = "degraded"
-	m.mu.Unlock()
-	c.Assert(os.RemoveAll(roots["d"]), qt.IsNil)
-	c.Assert(after(time.Minute), qt.Equals, "held")
-	c.Assert(after(5*time.Minute), qt.Equals, "held")
 	heap = 101
 	c.Assert(after(time.Second), qt.Equals, "")
 	use("b")

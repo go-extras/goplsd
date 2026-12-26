@@ -230,8 +230,6 @@ func releaseReason(reason, mode string) string {
 	switch reason {
 	case "idle_ttl":
 		return " after it stayed idle"
-	case "root_removed":
-		return " because its directory is gone"
 	case "capacity":
 		return " to make room for another worktree"
 	case "removed":

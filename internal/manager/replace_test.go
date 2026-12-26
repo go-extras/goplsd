@@ -180,8 +180,16 @@ func TestAcquireReportsTheBeginOfTheLoad(t *testing.T) {
 	<-leases
 	c.Assert(third, qt.HasLen, 0)
 
-	// A change can need a new load, long after the first one.
+	// A change can need a new load, long after the first one. It begins before
+	// the old session is closed.
 	pass(time.Hour)
+	f.mu.Lock()
+	f.onClose = func(_ context.Context, session *fakeSession) error {
+		pass(5 * time.Second)
+		session.completeClose()
+		return nil
+	}
+	f.mu.Unlock()
 	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
 	answered := make(chan error, 1)
 	go func() {
@@ -194,56 +202,4 @@ func TestAcquireReportsTheBeginOfTheLoad(t *testing.T) {
 	resume <- struct{}{}
 	c.Assert(<-answered, qt.IsNil)
 	<-leases
-}
-
-// A volume that does not answer must not stop the maintenance or collect more
-// looks, and a new use of a project makes an old answer worthless.
-func TestLookAtARemovedDirectory(t *testing.T) {
-	c := qt.New(t)
-	m := newTestManager(t, &fakeFactory{}, func(o *Options) {
-		o.IdleTTL, o.RecentTTL, o.RecentContexts = 5*time.Minute, time.Hour, 2
-	})
-	clock := time.Unix(1000, 0)
-	m.mu.Lock()
-	m.now = func() time.Time { return clock }
-	m.mu.Unlock()
-	pass := func(d time.Duration) {
-		m.mu.Lock()
-		clock = clock.Add(d)
-		m.mu.Unlock()
-		m.sweep()
-	}
-	spec, other := fixture(t, "volume"), fixture(t, "other")
-	use := func(spec Spec) { c.Assert(acquire(t, m, spec, "client").Release(), qt.IsNil) }
-	open := func(key string) bool {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return m.entries[key] != nil
-	}
-	use(spec)
-	use(other)
-	m.mu.Lock()
-	e := m.entries[spec.Key]
-	silent := &rootLook{entry: e, asked: e.asked, gone: make(chan bool, 1)}
-	m.rootLook = silent
-	m.mu.Unlock()
-	c.Assert(os.RemoveAll(other.Root), qt.IsNil)
-	pass(10 * time.Minute)
-	m.mu.Lock()
-	c.Assert(m.rootLook, qt.Equals, silent)
-	m.mu.Unlock()
-	c.Assert(open(spec.Key), qt.IsTrue)
-	c.Assert(open(other.Key), qt.IsTrue)
-
-	// The answer comes after a new use, and counts for nothing. The next look
-	// is for the other project.
-	use(spec)
-	silent.gone <- true
-	pass(10 * time.Minute)
-	pass(time.Minute)
-	c.Assert(open(spec.Key), qt.IsTrue)
-	c.Assert(open(other.Key), qt.IsFalse)
-	c.Assert(os.RemoveAll(spec.Root), qt.IsNil)
-	pass(time.Minute)
-	c.Assert(open(spec.Key), qt.IsFalse)
 }

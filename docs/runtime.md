@@ -1186,9 +1186,8 @@ A project without a client closes after five minutes (`--idle-ttl`). The six
 projects that clients asked last stay open for 30 minutes (`--recent-contexts`,
 `--recent-ttl`), because an agent with `goplsd query` has no connection between
 its questions. A project that a client still holds counts as one of the six. This longer time does not apply while the live heap is larger than
-an eighth of the memory of the machine or container, to a project that was only
-[loaded ahead](#load-a-project-before-the-first-question), and after its directory
-is gone. An explicit `--idle-ttl` without one of the two flags is for all projects.
+an eighth of the memory of the machine or container, and to a project that was only
+[loaded ahead](#load-a-project-before-the-first-question). An explicit `--idle-ttl` without one of the two flags is for all projects.
 So is the default time without shared packages (`--share-packages=false`).
 
 A background check looks for changed files every second after a request, and less

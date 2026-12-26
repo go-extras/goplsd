@@ -6,10 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"math"
 	"math/big"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -134,7 +132,6 @@ type Manager struct {
 	shutdownOnce          sync.Once
 	now                   func() time.Time
 	liveHeap              func() int64
-	rootLook              *rootLook // that has no answer yet
 	deliveries            int
 	clientDeliveries      map[string]int
 	scanEquivalent        equivalentCheckoutScanner
@@ -605,8 +602,8 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		return requestError(ctx, e.identity, contract.CodeCancelled, ctx.Err())
 	}
 	m.mu.Lock()
-	if e.state != "creating" {
-		e.loading = m.now() // It was loaded before.
+	if e.state != "creating" && e.state != "loading" {
+		e.loading = m.now() // These states have the begin already.
 	}
 	e.state = "initializing"
 	e.fresh = false
@@ -1051,17 +1048,12 @@ func (m *Manager) maintain() {
 	}
 }
 
-// rootInterval is the time between two looks at the directory of a context that
-// has no client.
-const rootInterval = 30 * time.Second
-
 func (m *Manager) sweep() {
 	m.mu.Lock()
 	expired := m.expiredLocked()
 	for _, e := range expired {
 		m.removeLocked(e, "idle_ttl")
 	}
-	var unused []*entry
 	entries := make([]*entry, 0, len(m.entries))
 	for _, e := range m.entries {
 		if e.hintPending && !e.hintQueued && m.indexedPoll == nil && m.canRefreshCheckoutLocked(e) {
@@ -1072,11 +1064,7 @@ func (m *Manager) sweep() {
 		}
 		if m.unusedLocked(e) {
 			// Nobody sees the result of an observation, and the next request
-			// makes its own one. Only look whether the directory is still there.
-			if now := m.now(); now.Sub(e.observed) >= rootInterval {
-				e.observed = now
-				unused = append(unused, e)
-			}
+			// makes its own one.
 			continue
 		}
 		if m.restingLocked(e) {
@@ -1142,7 +1130,6 @@ func (m *Manager) sweep() {
 		}
 		m.releaseLane(e)
 	}
-	m.closeRemoved(unused)
 	m.drainIdleShards()
 }
 
@@ -1191,60 +1178,6 @@ func (m *Manager) idleLocked(e *entry) bool {
 // some time. It is only kept for later ones.
 func (m *Manager) unusedLocked(e *entry) bool {
 	return m.idleLocked(e) && m.now().Sub(e.asked) >= m.options.IdleTTL
-}
-
-// rootWait bounds the look at a directory. A volume that does not answer must
-// not stop the maintenance.
-const rootWait = time.Second
-
-// A rootLook finds out whether the directory of a context is gone.
-type rootLook struct {
-	entry *entry
-	asked time.Time // the last question before the look
-	gone  chan bool
-}
-
-// closeRemoved closes unused contexts whose directory is gone. Agents remove
-// their worktrees when the work is done. There is never more than one look at a
-// time. If it gets no answer in time, it goes on, and a later call takes the
-// result.
-func (m *Manager) closeRemoved(unused []*entry) {
-	for _, e := range unused {
-		m.mu.Lock()
-		look := m.rootLook
-		if look == nil {
-			look = &rootLook{entry: e, asked: e.asked, gone: make(chan bool, 1)}
-			m.rootLook = look
-			// Nobody joins this goroutine. It holds nothing but the path.
-			go func(root string) {
-				_, err := os.Lstat(root)
-				look.gone <- errors.Is(err, fs.ErrNotExist)
-			}(e.spec.Root)
-		}
-		m.mu.Unlock()
-		timer := time.NewTimer(rootWait)
-		select {
-		case gone := <-look.gone:
-			timer.Stop()
-			m.mu.Lock()
-			m.rootLook = nil
-			looked := look.entry
-			// A client can have used it since, when the directory was there again.
-			remove := gone && m.entries[looked.spec.Key] == looked && m.unusedLocked(looked) && looked.asked.Equal(look.asked)
-			if remove {
-				m.removeLocked(looked, "root_removed")
-			}
-			m.mu.Unlock()
-			if remove {
-				m.startRetirement(looked)
-			}
-		case <-timer.C:
-			return
-		case <-m.ctx.Done():
-			timer.Stop()
-			return
-		}
-	}
 }
 
 func liveHeap() int64 {

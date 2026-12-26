@@ -497,7 +497,7 @@ func TestLoadAheadKeepsAnIdleProjectCheap(t *testing.T) {
 		c.Assert(lease.Release(), qt.IsNil)
 	}
 	checks(ahead)
-	c.Check(checks(ahead), qt.Equals, 20) // one in 30 seconds
+	c.Check(checks(ahead), qt.Equals, 0) // no question in the last five minutes
 	used, quiet := m.LastUse()
 	c.Check(quiet, qt.IsTrue)
 	c.Check(used, qt.Equals, start) // Nobody has asked since the load.
