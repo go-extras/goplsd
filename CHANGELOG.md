@@ -13,10 +13,11 @@ versioning: a minor version may change commands, flags, or protocol details.
 - A new worktree and a project that was closed for some time open without `go list` if
   its packages, imports and dependencies are known from an earlier load. On a Mac, a
   second checkout of a module with 2,200 packages was ready in about 10 seconds
-  instead of 26. This works for a single module without local `replace` directives. See
-  the [conditions](https://github.com/go-extras/goplsd/blob/master/docs/development.md#implemented-scope).
+  instead of 26. This works on Linux and macOS for a single module without local
+  `replace` directives, if the service shares packages, which is the default. See the
+  [conditions](https://github.com/go-extras/goplsd/blob/master/docs/development.md#implemented-scope).
 - goplsd no longer runs its own `go list` check after a load without errors, except for
-  a `go.work` workspace.
+  a `go.work` workspace and for a module with a package that needs cgo.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
   `--diagnostics`, `--include-tests` and `--show callers,callees`. With `--tags`, it
   answers and says that this flag has no effect.

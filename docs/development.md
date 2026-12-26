@@ -297,7 +297,9 @@ inside a line and still requires the local path.
 
 The engine keeps the package lists of clean loads, so a new worktree and a
 project that was closed in between start without `go list`. This works for a
-single module with `-mod=readonly` and `GOWORK=off` on Go 1.27.4 and 1.27.5.
+single module with `-mod=readonly` and `GOWORK=off` on Go 1.27.4 and 1.27.5, if
+the service shares packages (`--share-packages`, the default). It does not work on
+Windows, because the engine declines a path with a colon.
 The key of a list is a digest of what decides it, not its directory:
 
 - `watch.PackageListInputs` describes the module from the inventory that the
@@ -328,14 +330,17 @@ inventory, and the directories with embedded files are the same as for the
 digest, other sessions get the list. If
 the files differ, the list is dropped, and a session that reused one loads the
 packages of each changed file again with its first change event, even if it has
-read only the new content. Sessions that start in the meantime with the same
+read only the new content. If only names of embedded files in a directory without
+a watch have changed, the list does not reach other sessions, but the session
+itself does not learn about it. A load with the go command has the same limit.
+Sessions that start in the meantime with the same
 content wait for the list. The engine keeps up to 16 lists and 32,768 packages,
 about 90 MB. The list of a module with 3,676 packages takes 10 MB.
 `Stats.ReusedLists` counts the loads without a go command.
 
 After a load without errors, the barrier does not run goplsd's own `go list`
-check for a single module with `GOWORK=off`. For any other load it does, as
-before, and reports the packages that are missing.
+check for a single module with `GOWORK=off` in which no package needs cgo. For
+any other load it does, as before, and reports the packages that are missing.
 
 With cgo enabled on macOS, the engine first tries the list without the build
 cache, because `net` and `os/user` need no cgo there. If a package does need

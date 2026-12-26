@@ -1,10 +1,14 @@
 package watch_test
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -78,6 +82,7 @@ func TestPackageListDigest(t *testing.T) {
 		{name: "embedded file", write: map[string]string{"assets/static/new.css": "a {}"}},
 		{name: "embedded file by its name", write: map[string]string{"assets/b.txt": "b"}},
 		{name: "embedded file in a filtered directory", write: map[string]string{"assets/static/node_modules/x.js": "x"}},
+		{name: "embedded file in another module", write: map[string]string{"assets/static/go.mod": "module other\n"}},
 		{name: "embed pattern", write: map[string]string{"assets/assets.go": "package assets\n\nimport \"embed\"\n\n//go:embed static a.txt\nvar FS embed.FS\n"}},
 		{name: "TestMain", write: map[string]string{"m_test.go": "package m\n\nimport \"testing\"\n\nfunc TestM(t *testing.T) {}\n\nfunc TestMain(m *testing.M) {}\n"}},
 		{name: "second TestMain", write: map[string]string{"n_test.go": "package m\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestMain(m *testing.M) {}\n"}},
@@ -109,17 +114,24 @@ func TestPackageListDigest(t *testing.T) {
 }
 
 func TestPackageListDigestNeedsACompleteInventory(t *testing.T) {
+	t.Run("link", func(t *testing.T) {
+		c := qt.New(t)
+		root := physicalDir(t)
+		writeTree(t, root, listedModule())
+		err := os.Symlink("m.go", filepath.Join(root, "link.go"))
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("Windows symlink privilege is unavailable")
+		}
+		c.Assert(err, qt.IsNil)
+		_, ok := packageListDigest(t, new(watch.PackageListInputs), root)
+		c.Assert(ok, qt.IsFalse)
+	})
+
+	// Only another checkout with its own module is outside of this one.
 	c := qt.New(t)
 	root := physicalDir(t)
 	writeTree(t, root, listedModule())
-	c.Assert(os.Symlink("m.go", filepath.Join(root, "link.go")), qt.IsNil)
 	_, ok := packageListDigest(t, new(watch.PackageListInputs), root)
-	c.Assert(ok, qt.IsFalse)
-
-	// Only another checkout with its own module is outside of this one.
-	root = physicalDir(t)
-	writeTree(t, root, listedModule())
-	_, ok = packageListDigest(t, new(watch.PackageListInputs), root)
 	c.Assert(ok, qt.IsTrue)
 	writeTree(t, root, map[string]string{"clone/go.mod": "module clone\n", "clone/.git/HEAD": "ref: refs/heads/main\n"})
 	_, ok = packageListDigest(t, new(watch.PackageListInputs), root)
@@ -161,7 +173,9 @@ func TestPackageListDigestFollowsGoList(t *testing.T) {
 		command.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "CGO_ENABLED=0")
 		output, err := command.CombinedOutput()
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
-		return strings.ReplaceAll(string(output), root, "ROOT")
+		quoted, err := json.Marshal(root)
+		c.Assert(err, qt.IsNil)
+		return strings.ReplaceAll(string(output), strings.Trim(string(quoted), `"`), "ROOT")
 	}
 	var inputs watch.PackageListInputs
 	digest := func(root string) [32]byte {
@@ -184,6 +198,7 @@ func TestPackageListDigestFollowsGoList(t *testing.T) {
 		"embedded content": {"assets/static/index.html": "other"},
 		"embedded file":    {"assets/static/x/y.css": "a {}"},
 		"hidden in embed":  {"assets/static/.x": "a"},
+		"embedded module":  {"assets/static/go.mod": "module other\n"},
 		"TestMain":         {"m_test.go": listedModule()["m_test.go"] + "\nfunc TestMain(m *testing.M) {}\n"},
 		"wrong test":       {"m_test.go": listedModule()["m_test.go"] + "\nfunc TestN() {}\n"},
 		"import":           {"assets/more.go": "package assets\n\nimport _ \"net/url\"\n\nvar x = 1\n"},
@@ -194,6 +209,23 @@ func TestPackageListDigestFollowsGoList(t *testing.T) {
 			c.Check(list(root), qt.Equals, list(base), qt.Commentf("%s: equal digests, different lists", name))
 		}
 	}
+}
+
+// A pattern can name a file below a directory that becomes another module. The
+// go command then refuses the file, although its name is the same.
+func TestPackageListDigestTellsAModuleAroundAnEmbeddedFile(t *testing.T) {
+	c := qt.New(t)
+	var digests [2][32]byte
+	for i, module := range []map[string]string{nil, {"assets/static/go.mod": "module other\n"}} {
+		root := physicalDir(t)
+		writeTree(t, root, listedModule())
+		writeTree(t, root, map[string]string{"assets/assets.go": "package assets\n\nimport \"embed\"\n\n//go:embed static/index.html\nvar FS embed.FS\n"})
+		writeTree(t, root, module)
+		digest, ok := packageListDigest(t, new(watch.PackageListInputs), root)
+		c.Assert(ok, qt.IsTrue)
+		digests[i] = digest
+	}
+	c.Assert(digests[0], qt.Not(qt.Equals), digests[1])
 }
 
 // The go command reports a second TestMain in one file, so the digest must not

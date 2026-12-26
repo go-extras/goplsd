@@ -303,7 +303,9 @@ func (m *listedModule) embedded(directory string, patterns []string) (names []st
 			if directory != "." {
 				relative = strings.TrimPrefix(path, directory+"/")
 			}
-			if slices.ContainsFunc(patterns, func(pattern string) bool { return embedSelects(pattern, relative) }) {
+			// The go command embeds nothing from another module.
+			if strings.EqualFold(entry.Name(), "go.mod") ||
+				slices.ContainsFunc(patterns, func(pattern string) bool { return embedSelects(pattern, relative) }) {
 				names = append(names, entry.Type().String()+" "+relative)
 			}
 			if entry.IsDir() && (entry.Name() == ".git" ||

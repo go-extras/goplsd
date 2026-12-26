@@ -30,6 +30,9 @@ type listedSession struct {
 
 func newListedSession(t *testing.T, cgo string) *listedSession {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the core keeps no list of a directory with a colon in its path")
+	}
 	if version := runtime.Version(); version != "go1.27.4" && version != "go1.27.5" {
 		t.Skip("the core keeps lists of Go 1.27.4 and 1.27.5 only")
 	}
