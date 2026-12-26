@@ -316,7 +316,8 @@ func (m *listedModule) embedded(directory string, patterns []string) (names []st
 		if !entry.IsDir() {
 			return nil
 		}
-		info, err := entry.Info()
+		// The entry can have an older time on Windows.
+		info, err := m.names.Lstat(filepath.FromSlash(path))
 		if err == nil {
 			m.directories = append(m.directories, fmt.Sprintf("%q %d\n", path, info.ModTime().UnixNano()))
 		}
