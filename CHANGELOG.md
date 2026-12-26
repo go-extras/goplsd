@@ -10,13 +10,26 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 ## Unreleased
 
+### For agents
+
+- `goplsd query --changed origin/main` lists the declarations that are new, changed
+  or removed since the last common commit. `--source`, `--refs` and `--callers` add
+  the code and the uses. An agent that runs `git diff` gets a reminder about it. See
+  the [guide](https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#ask-about-a-change).
+- A question can name the directory of a package and a name in it, as in
+  `goplsd query ./store:Open`. For a name that the package does not have, the answer
+  says so and lists similar names of the package.
 - The tools say that they only read, and have a title. A client can then use them
   without a question for each call.
-- For a name that a package does not have, as in `goplsd query ./store:OpenStore`, the
-  answer says so and lists similar names of the package. Before, it blamed the form
-  of the question.
+- A package created after the project was loaded is in the next answer.
+
+### Service
+
+- During an update of goplsd, an editor waits for the old service for as long as it
+  needs to stop. Before, it gave up after five seconds.
 - A page about
-  [data and privacy](https://github.com/go-extras/goplsd/blob/master/docs/privacy.md).
+  [data and privacy](https://github.com/go-extras/goplsd/blob/master/docs/privacy.md)
+  says what goplsd reads, stores and sends.
 
 ## v0.2.0 - 2026-12-25
 
