@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/tools/gopls/goplsdengine"
 
+	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -146,8 +149,124 @@ func TestReusedPackageListAfterAnEdit(t *testing.T) {
 	c.Assert(os.WriteFile(path, []byte("package use\n\nimport \"example.com/shared/model\"\n\nvar Side = model.Square{}.Side\n"), 0o600), qt.IsNil)
 	after := second.settle(t)
 	c.Assert(second.NotifyChanges(t.Context(), watch.Diff(second.before, after)), qt.IsNil)
+	// The manager asks for the next generation before the first answer. That
+	// waits until the session has processed the changes.
+	reconciler, ok := second.Session.(manager.SnapshotReconciler)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(reconciler.ReconcileSnapshot(t.Context(), 2, second.before, after, nil,
+		func(context.Context, watch.SnapshotInputProof) error { return nil }), qt.IsNil)
 	answer := references(t, second.Session, filepath.Join(root, "model", "model.go"), "Square")
 	c.Assert(answer, qt.Contains, filepath.Join("use", "use.go"))
+}
+
+// The inventory can leave out a directory with embedded files. A change there
+// while the session loads must not reach another session.
+func TestPackageListNeedsTheSameEmbeddedFiles(t *testing.T) {
+	for name, added := range map[string]string{"no change": "", "new file": "b.txt"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			sessions := newListedSession(t, "0")
+			files := with(uniqueModule(sharedModule), "assets/assets.go", "package assets\n\nimport \"embed\"\n\n//go:embed static\nvar FS embed.FS\n")
+			files = with(files, "assets/static/a.txt", "a")
+			root := writeWorktree(t, files)
+			first := sessions.open(root)
+			if added != "" {
+				c.Assert(os.WriteFile(filepath.Join(root, "assets", "static", added), []byte("b"), 0o600), qt.IsNil)
+			}
+			settler, ok := first.Session.(manager.LoadSettler)
+			c.Assert(ok, qt.IsTrue)
+			settler.SettleLoad(first.before, first.before)
+			c.Assert(sessions.open(writeWorktree(t, files)).reused == 1, qt.Equals, added == "")
+		})
+	}
+}
+
+// An editor session loads its packages in the background. It gives its list to
+// other sessions only if the files are looked at after the load.
+func TestEditorGivesItsPackageList(t *testing.T) {
+	c := qt.New(t)
+	sessions := newListedSession(t, "0")
+	files := uniqueModule(sharedModule)
+	root := writeWorktree(t, files)
+	spec := factorySpec(t, root)
+	options, err := watch.Pin(watch.Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	c.Assert(err, qt.IsNil)
+	before, err := watch.Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	upstream, err := sessions.factory.OpenEditor(t.Context(), supervisor.SessionSpec{Root: root, Roots: []string{root},
+		Environment: spec.Environment, GoExecutable: spec.GoExecutable, Inventory: before, InventoryScope: options})
+	c.Assert(err, qt.IsNil)
+	loader, ok := upstream.(interface {
+		manager.LoadSettler
+		EndLoads() bool
+	})
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(loader.EndLoads(), qt.IsFalse)
+
+	answers := make(chan []byte, 64)
+	var workers sync.WaitGroup
+	defer func() {
+		c.Check(upstream.Close(), qt.IsNil)
+		workers.Wait()
+	}()
+	workers.Go(func() {
+		defer close(answers)
+		for {
+			raw, err := lspwire.Read(upstream.Reader())
+			var message struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					Items []any `json:"items"`
+				} `json:"params"`
+			}
+			if err != nil || json.Unmarshal(raw, &message) != nil {
+				return
+			}
+			switch {
+			case message.ID == nil:
+			case message.Method == "":
+				answers <- nil // the result of initialize
+			default:
+				answer, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": make([]any, len(message.Params.Items))})
+				if err != nil {
+					return
+				}
+				answers <- answer
+			}
+		}
+	})
+	send := func(message any) {
+		data, ok := message.([]byte)
+		if !ok {
+			var err error
+			data, err = json.Marshal(message)
+			c.Assert(err, qt.IsNil)
+		}
+		c.Assert(lspwire.Write(t.Context(), upstream.Connection(), data), qt.IsNil)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{
+		"rootUri": watch.PathURI(root), "capabilities": map[string]any{}, "initializationOptions": map[string]any{"buildFlags": []any{"-mod=readonly"}},
+		"workspaceFolders": []any{map[string]any{"uri": watch.PathURI(root), "name": "test"}}}})
+	deadline := time.After(time.Minute)
+	for initialized := false; !initialized || !loader.EndLoads(); {
+		select {
+		case answer, ok := <-answers:
+			c.Assert(ok, qt.IsTrue, qt.Commentf("the session ended"))
+			if answer == nil {
+				initialized = true
+				answer = []byte(`{"jsonrpc":"2.0","method":"initialized","params":{}}`)
+			}
+			send(answer)
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("the session did not load its packages")
+		}
+	}
+	after, err := watch.ScanReuse(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	loader.SettleLoad(before, after)
+	c.Assert(sessions.open(writeWorktree(t, files)).reused, qt.Equals, int64(1))
 }
 
 func TestPackageListsNeedASelfContainedModule(t *testing.T) {
@@ -197,4 +316,24 @@ func TestSDKDigest(t *testing.T) {
 	c.Assert(digest(&lists), qt.Not(qt.Equals), second)
 	_, err := lists.sdk(t.Context(), filepath.Join(root, "missing"))
 	c.Assert(err, qt.IsNotNil)
+
+	// A replacement can have the same sizes and times.
+	replaced := digest(&lists)
+	library := filepath.Join(root, "src")
+	times := make(map[string]time.Time)
+	for _, name := range []string{library, filepath.Join(library, "builtin")} {
+		info, err := os.Stat(name)
+		c.Assert(err, qt.IsNil)
+		times[name] = info.ModTime()
+	}
+	c.Assert(os.Rename(library, filepath.Join(root, "old")), qt.IsNil)
+	for name, content := range map[string]string{"net/net.go": "package net // other\n", "builtin/builtin.go": "package builtin\n"} {
+		path := filepath.Join(library, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	}
+	for _, name := range []string{filepath.Join(library, "builtin"), library} {
+		c.Assert(os.Chtimes(name, times[name], times[name]), qt.IsNil)
+	}
+	c.Assert(digest(&lists), qt.Not(qt.Equals), replaced)
 }

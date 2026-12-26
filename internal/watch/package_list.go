@@ -46,8 +46,18 @@ type listedFile struct {
 	patterns []string // of //go:embed
 }
 
+// A PackageListDigest describes a module for [PackageListInputs.Digest].
+type PackageListDigest struct {
+	Inputs [sha256.Size]byte // what decides the list
+
+	// Embeds is zero if no file has an embed directive. If not, it changes with
+	// each file that is created, removed or renamed in the directories that the
+	// digest has read for them. An inventory can leave these directories out.
+	Embeds [sha256.Size]byte
+}
+
 // Digest describes the module at root in a complete inventory. If two modules
-// have the same digest, the go command finds the same packages for root/...
+// have the same Inputs, the go command finds the same packages for root/...
 // with tests in both, with the same files, imports and embedded files, as long
 // as the target, the dependencies and the Go SDK are the same, too.
 //
@@ -55,7 +65,7 @@ type listedFile struct {
 // name begins with a period. The go command does not visit the latter for a
 // pattern, but it finds an imported package there. The result is false if the
 // inventory cannot decide the list.
-func (p *PackageListInputs) Digest(ctx context.Context, options Options, snapshot Snapshot, root string) (digest [sha256.Size]byte, ok bool) {
+func (p *PackageListInputs) Digest(ctx context.Context, options Options, snapshot Snapshot, root string) (digest PackageListDigest, ok bool) {
 	if snapshot.GoAliases || !slices.ContainsFunc(options.Roots, func(scope string) bool { return Within(scope, root) }) {
 		return digest, false
 	}
@@ -66,7 +76,7 @@ func (p *PackageListInputs) Digest(ctx context.Context, options Options, snapsho
 	module := listedModule{ctx: ctx, options: options, snapshot: snapshot, root: root}
 	defer func() {
 		if module.close() != nil {
-			digest, ok = [sha256.Size]byte{}, false
+			digest, ok = PackageListDigest{}, false
 		}
 	}()
 	var records []string
@@ -99,13 +109,21 @@ func (p *PackageListInputs) Digest(ctx context.Context, options Options, snapsho
 			records = append(records, fmt.Sprintf("%q %q %q\n", name, file.patterns, embedded))
 		}
 	}
+	digest.Inputs = sumRecords(records)
+	if len(module.directories) != 0 {
+		digest.Embeds = sumRecords(module.directories)
+	}
+	return digest, true
+}
+
+func sumRecords(records []string) (sum [sha256.Size]byte) {
 	slices.Sort(records)
 	hash := sha256.New()
 	for _, record := range records {
 		hash.Write([]byte(record))
 	}
-	hash.Sum(digest[:0])
-	return digest, true
+	hash.Sum(sum[:0])
+	return sum
 }
 
 // outsideModule returns a function that reports whether a directory below root
@@ -206,6 +224,9 @@ func ordinaryTests(data []byte) (testMain, ok bool) {
 			if name != "TestMain" || !testFunction(function, "M") {
 				return false, false
 			}
+			if testMain {
+				return false, false // The list has an error for the second one.
+			}
 			testMain = true
 		}
 	}
@@ -246,6 +267,8 @@ type listedModule struct {
 	sources  *selectedSourceReader
 	names    *os.Root
 	visits   int
+
+	directories []string // with embedded files, and when they changed
 }
 
 func (m *listedModule) read(path string) ([]byte, error) {
@@ -272,21 +295,30 @@ func (m *listedModule) embedded(directory string, patterns []string) (names []st
 		if m.visits++; m.visits > maxEmbeddedVisits {
 			err = errors.New("too many files in directories with embedded files")
 		}
-		if err = errors.Join(err, m.ctx.Err()); err != nil || path == directory {
+		if err = errors.Join(err, m.ctx.Err()); err != nil {
 			return err
 		}
-		relative := path
-		if directory != "." {
-			relative = strings.TrimPrefix(path, directory+"/")
+		if path != directory {
+			relative := path
+			if directory != "." {
+				relative = strings.TrimPrefix(path, directory+"/")
+			}
+			if slices.ContainsFunc(patterns, func(pattern string) bool { return embedSelects(pattern, relative) }) {
+				names = append(names, entry.Type().String()+" "+relative)
+			}
+			if entry.IsDir() && (entry.Name() == ".git" ||
+				!slices.ContainsFunc(patterns, func(pattern string) bool { return embedReaches(pattern, relative) })) {
+				return fs.SkipDir
+			}
 		}
-		if slices.ContainsFunc(patterns, func(pattern string) bool { return embedSelects(pattern, relative) }) {
-			names = append(names, entry.Type().String()+" "+relative)
+		if !entry.IsDir() {
+			return nil
 		}
-		if entry.IsDir() && (entry.Name() == ".git" ||
-			!slices.ContainsFunc(patterns, func(pattern string) bool { return embedReaches(pattern, relative) })) {
-			return fs.SkipDir
+		info, err := entry.Info()
+		if err == nil {
+			m.directories = append(m.directories, fmt.Sprintf("%q %d\n", path, info.ModTime().UnixNano()))
 		}
-		return nil
+		return err
 	})
 	return names, err
 }

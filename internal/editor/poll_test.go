@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +42,10 @@ func answerFence(t *testing.T, f *proxyFixture, request envelope) {
 type settlingUpstream struct {
 	Upstream
 	settled chan bool // whether the files were unchanged
+	loaded  *atomic.Bool
 }
+
+func (u settlingUpstream) EndLoads() bool { return u.loaded.Load() }
 
 func (u settlingUpstream) SettleLoad(before, after watch.Snapshot) {
 	u.settled <- before.Revision == after.Revision
@@ -52,7 +56,7 @@ func (u settlingUpstream) SettleLoad(before, after watch.Snapshot) {
 func TestEditorSettlesItsLoadBeforeChanges(t *testing.T) {
 	c := qt.New(t)
 	settled := make(chan bool, 2)
-	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled} })
+	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled, new(atomic.Bool)} })
 	s := f.session
 	path := filepath.Join(s.spec.Root, "source.go")
 	for _, content := range []string{"package first\n", "package second\n"} {
@@ -65,6 +69,25 @@ func TestEditorSettlesItsLoadBeforeChanges(t *testing.T) {
 		c.Assert(<-refreshed, qt.IsNil)
 	}
 	c.Assert(<-settled, qt.IsFalse)
+}
+
+// Only a look at the files after the load can show that they are the ones that
+// were loaded.
+func TestEditorSettlesAnUnchangedLoadAfterItsEnd(t *testing.T) {
+	c := qt.New(t)
+	settled, loaded := make(chan bool, 2), new(atomic.Bool)
+	f := refreshingProxyWith(t, func(s *session) { s.upstream = settlingUpstream{s.upstream, settled, loaded} })
+	s := f.session
+	early, err := s.observeRefresh(t.Context(), requestRefresh)
+	c.Assert(err, qt.IsNil)
+	loaded.Store(true)
+	c.Assert(s.commitRefresh(t.Context(), early), qt.IsNil)
+	c.Assert(settled, qt.HasLen, 0, qt.Commentf("the look at the files began before the end of the load"))
+	for range 2 {
+		c.Assert(s.refresh(t.Context()), qt.IsNil)
+		c.Assert(settled, qt.HasLen, 1)
+	}
+	c.Assert(<-settled, qt.IsTrue)
 }
 
 func TestEditorRefreshInvalidatesDeliveryAfterConcurrentDiskWrite(t *testing.T) {

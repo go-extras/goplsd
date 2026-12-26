@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/tools/gopls/goplsdengine"
-
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/gosdk"
@@ -129,13 +127,13 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		watcher = subscriptions
 	}
 
-	var lists *goplsdengine.PackageLists
+	var lists *sessionLists
 	if f.options.Sharing && subscriptions != nil {
 		if scope, inventory, ok := subscriptions.Startup(); ok {
 			lists = engine.lists.forSession(scope, inventory, true)
 		}
 	}
-	serveCtx, stop := context.WithCancel(goplsdengine.WithPackageLists(context.Background(), lists))
+	serveCtx, stop := context.WithCancel(lists.context(context.Background()))
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
 	serve := engine.ServeLSP
@@ -147,7 +145,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
-		lists.Settle(false)
+		lists.drop()
 		stop()
 		return nil, errors.Join(err, server.Close(), cgo.release(), release())
 	}
@@ -155,7 +153,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo, releaseOverlay: release}
 	s.sessionID, err = client.InitializeInProcess(ctx)
 	if err != nil {
-		lists.Settle(false)
+		lists.drop()
 		client.Abort()
 		stop()
 		// Wait until the core stops using the cache. The connection ended
@@ -200,7 +198,7 @@ type engineSession struct {
 	// cgo is nil when disabled in the session profile.
 	cgo            *cgoInputs
 	releaseOverlay func() error
-	lists          *goplsdengine.PackageLists // nil without sharing
+	lists          *sessionLists // nil without sharing
 
 	mu       sync.Mutex
 	identity contract.Identity
@@ -293,7 +291,7 @@ func (s *engineSession) inspect(ctx context.Context, identity contract.Identity)
 
 // SettleLoad shares the package list with other sessions if nobody has written
 // to the checkout during the load.
-func (s *engineSession) SettleLoad(before, after watch.Snapshot) { settleLists(s.lists, before, after) }
+func (s *engineSession) SettleLoad(before, after watch.Snapshot) { s.lists.settle(before, after) }
 
 // cleanLoad reports whether the core has a complete package list without
 // errors for the only module of the session, and no package needs cgo. A
@@ -449,7 +447,7 @@ func (s *engineSession) Close(ctx context.Context) error {
 			defer close(s.closed)
 			cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			defer cancel()
-			s.lists.Settle(false)
+			s.lists.drop()
 			err := s.keeper.Close(cleanup)
 			s.stop()
 			select {

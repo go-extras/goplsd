@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"golang.org/x/tools/gopls/goplsdengine"
-
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/lspwire"
@@ -36,11 +34,11 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	if err := checkGo(identity, spec.GoExecutable, spec.Environment); err != nil {
 		return nil, err
 	}
-	var lists *goplsdengine.PackageLists
+	var lists *sessionLists
 	if f.options.Sharing && spec.Inventory.Revision != "" {
 		lists = engine.lists.forSession(spec.InventoryScope, spec.Inventory, false)
 	}
-	serveCtx, stop := context.WithCancel(goplsdengine.WithPackageLists(context.Background(), lists))
+	serveCtx, stop := context.WithCancel(lists.context(context.Background()))
 	server, conn := net.Pipe()
 	u := &editorUpstream{engine: engine, identity: identity, conn: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), lists: lists,
 		stop: stop, done: make(chan struct{}), cacheRoot: filepath.Join(f.runtimeDir, "editor-cgo", rand.Text()),
@@ -52,7 +50,7 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	}
 	go func() {
 		serveErr := engine.ServeLSP(serveCtx, server)
-		lists.Settle(false)
+		lists.drop()
 		u.inputsMu.Lock()
 		u.inputsClosed = true
 		u.servedErr = errors.Join(serveErr, os.RemoveAll(u.cacheRoot))
@@ -77,7 +75,7 @@ type editorUpstream struct {
 	stop      context.CancelFunc
 	done      chan struct{}
 	servedErr error
-	lists     *goplsdengine.PackageLists // nil without sharing
+	lists     *sessionLists // nil without sharing
 
 	spec           manager.Spec
 	cacheRoot      string
@@ -137,11 +135,12 @@ func (u *editorUpstream) Connection() net.Conn        { return u.conn }
 func (u *editorUpstream) Reader() *bufio.Reader       { return u.reader }
 func (u *editorUpstream) Initial() [][]byte           { return u.initial }
 
+// EndLoads reports whether the session has loaded its packages.
+func (u *editorUpstream) EndLoads() bool { return u.lists == nil || u.lists.EndLoads() }
+
 // SettleLoad ends the use of package lists of other sessions. It implements
 // [manager.LoadSettler].
-func (u *editorUpstream) SettleLoad(before, after watch.Snapshot) {
-	settleLists(u.lists, before, after)
-}
+func (u *editorUpstream) SettleLoad(before, after watch.Snapshot) { u.lists.settle(before, after) }
 
 // Initialized has nothing to verify: the engine runs in this process.
 func (u *editorUpstream) Initialized(context.Context, json.RawMessage) error {
@@ -215,7 +214,7 @@ func (u *editorUpstream) OpenMCP(ctx context.Context) (manager.Client, error) {
 
 func (u *editorUpstream) Close() error {
 	u.closeOnce.Do(func() {
-		u.lists.Settle(false)
+		u.lists.drop()
 		u.closeErr = u.conn.Close()
 		if errors.Is(u.closeErr, net.ErrClosed) {
 			u.closeErr = nil

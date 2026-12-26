@@ -309,8 +309,8 @@ The key of a list is a digest of what decides it, not its directory:
   has the names of embedded files from the disk, because the inventory can leave
   them out.
 - `packageLists` in `internal/engine` adds the standard library of the Go SDK
-  by name, size and time. It keeps that digest for up to ten minutes, but looks
-  at the `VERSION` file each time.
+  by name, size and time. It keeps that digest for up to ten minutes, but checks
+  each time that the SDK has not been replaced.
 - The engine itself adds the target, the build flags and the other variables of
   the go command, and compares the directories of the dependencies in the module
   cache.
@@ -321,8 +321,11 @@ if the inventory cannot decide the list. A package in a directory whose name
 begins with a period, or that the directory filters exclude, is not described.
 The list of a module that imports one stays with its session.
 
-`SettleLoad` ends the use of the lists after the second look at the files. If
-nothing was written since the first inventory, other sessions get the list. If
+`SettleLoad` ends the use of the lists after the second look at the files, which
+has to begin after the load. An editor session loads in the background, so it
+asks `EndLoads` before each look. If nothing was written since the first
+inventory, and the directories with embedded files are the same as for the
+digest, other sessions get the list. If
 the files differ, the list is dropped, and a session that reused one loads the
 packages of each changed file again with its first change event, even if it has
 read only the new content. Sessions that start in the meantime with the same
@@ -330,9 +333,9 @@ content wait for the list. The engine keeps up to 16 lists and 32,768 packages,
 about 90 MB. The list of a module with 3,676 packages takes 10 MB.
 `Stats.ReusedLists` counts the loads without a go command.
 
-After a load without errors for its only module, the barrier does not run
-goplsd's own `go list` check. For any other load it does, as before, and reports
-the packages that are missing.
+After a load without errors, the barrier does not run goplsd's own `go list`
+check for a single module with `GOWORK=off`. For any other load it does, as
+before, and reports the packages that are missing.
 
 With cgo enabled on macOS, the engine first tries the list without the build
 cache, because `net` and `os/user` need no cgo there. If a package does need

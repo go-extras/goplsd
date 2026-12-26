@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -43,7 +44,8 @@ func packageListDigest(t *testing.T, inputs *watch.PackageListInputs, root strin
 	qt.New(t).Assert(err, qt.IsNil)
 	snapshot, err := watch.Scan(t.Context(), options)
 	qt.New(t).Assert(err, qt.IsNil)
-	return inputs.Digest(t.Context(), options, snapshot, root)
+	digest, ok := inputs.Digest(t.Context(), options, snapshot, root)
+	return digest.Inputs, ok
 }
 
 func TestPackageListDigest(t *testing.T) {
@@ -78,6 +80,7 @@ func TestPackageListDigest(t *testing.T) {
 		{name: "embedded file in a filtered directory", write: map[string]string{"assets/static/node_modules/x.js": "x"}},
 		{name: "embed pattern", write: map[string]string{"assets/assets.go": "package assets\n\nimport \"embed\"\n\n//go:embed static a.txt\nvar FS embed.FS\n"}},
 		{name: "TestMain", write: map[string]string{"m_test.go": "package m\n\nimport \"testing\"\n\nfunc TestM(t *testing.T) {}\n\nfunc TestMain(m *testing.M) {}\n"}},
+		{name: "second TestMain", write: map[string]string{"n_test.go": "package m\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestMain(m *testing.M) {}\n"}},
 		{name: "test with a wrong signature", write: map[string]string{"m_test.go": "package m\n\nimport \"testing\"\n\nfunc TestM(t testing.T) {}\n"}},
 		{name: "generic test", write: map[string]string{"m_test.go": "package m\n\nimport \"testing\"\n\nfunc TestM[T any](t *testing.T) {}\n"}},
 		{name: "syntax error in a test", write: map[string]string{"m_test.go": "package m\n\nimport \"testing\"\n\nfunc TestM(t *testing.T) {\n"}},
@@ -143,7 +146,7 @@ func TestPackageListDigestReadsNoKnownContent(t *testing.T) {
 	// The digest belongs to the inventory, not to the files of this moment.
 	digest, ok := inputs.Digest(t.Context(), options, snapshot, second)
 	c.Assert(ok, qt.IsTrue)
-	c.Assert(digest, qt.Equals, want)
+	c.Assert(digest.Inputs, qt.Equals, want)
 	_, ok = new(watch.PackageListInputs).Digest(t.Context(), options, snapshot, second)
 	c.Assert(ok, qt.IsFalse)
 }
@@ -191,4 +194,63 @@ func TestPackageListDigestFollowsGoList(t *testing.T) {
 			c.Check(list(root), qt.Equals, list(base), qt.Commentf("%s: equal digests, different lists", name))
 		}
 	}
+}
+
+// The go command reports a second TestMain in one file, so the digest must not
+// be that of the file with one.
+func TestPackageListDigestTellsASecondTestMain(t *testing.T) {
+	c := qt.New(t)
+	var digests [2][32]byte
+	for i, file := range []string{
+		"package m\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n",
+		"package m\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestMain(m *testing.M) {}\n",
+	} {
+		root := physicalDir(t)
+		writeTree(t, root, listedModule())
+		writeTree(t, root, map[string]string{"m_test.go": file})
+		digest, ok := packageListDigest(t, new(watch.PackageListInputs), root)
+		c.Assert(ok, qt.IsTrue)
+		digests[i] = digest
+	}
+	c.Assert(digests[0], qt.Not(qt.Equals), digests[1])
+}
+
+// An inventory can leave out a directory with embedded files. Embeds shows a
+// change of the names there, even if the names are the same again.
+func TestPackageListDigestShowsEmbeddedDirectories(t *testing.T) {
+	c := qt.New(t)
+	root := physicalDir(t)
+	writeTree(t, root, listedModule())
+	writeTree(t, root, map[string]string{"assets/static/node_modules/x.js": "x"})
+	options, err := watch.Pin(watch.Options{Roots: []string{root}, Filters: []string{"-**/node_modules"}, FilterRoot: root, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	c.Assert(err, qt.IsNil)
+	snapshot, err := watch.Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	var inputs watch.PackageListInputs
+	digest := func() watch.PackageListDigest {
+		result, ok := inputs.Digest(t.Context(), options, snapshot, root)
+		c.Assert(ok, qt.IsTrue)
+		return result
+	}
+	before := digest()
+	c.Assert(digest(), qt.Equals, before)
+	c.Assert(before.Embeds, qt.Not(qt.Equals), [32]byte{})
+
+	directory := filepath.Join(root, "assets", "static", "node_modules")
+	c.Assert(os.Rename(filepath.Join(directory, "x.js"), filepath.Join(directory, "y.js")), qt.IsNil)
+	c.Assert(digest().Inputs, qt.Not(qt.Equals), before.Inputs)
+	c.Assert(os.Rename(filepath.Join(directory, "y.js"), filepath.Join(directory, "x.js")), qt.IsNil)
+	c.Assert(os.Chtimes(directory, time.Now(), time.Now().Add(time.Minute)), qt.IsNil)
+	after := digest()
+	c.Assert(after.Inputs, qt.Equals, before.Inputs)
+	c.Assert(after.Embeds, qt.Not(qt.Equals), before.Embeds)
+
+	plain := physicalDir(t)
+	writeTree(t, plain, map[string]string{"go.mod": "module example.com/p\n\ngo 1.26\n", "p.go": "package p\n"})
+	options, err = watch.Pin(watch.Options{Roots: []string{plain}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	c.Assert(err, qt.IsNil)
+	root = plain
+	snapshot, err = watch.Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(digest().Embeds, qt.Equals, [32]byte{})
 }

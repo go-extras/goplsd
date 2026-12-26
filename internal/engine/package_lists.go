@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,10 +29,23 @@ type packageLists struct {
 	sdks map[string]*sdkDigest
 }
 
+// sessionLists are the lists for one session. The methods of a nil value do
+// nothing.
+type sessionLists struct {
+	*goplsdengine.PackageLists
+	modules *watch.PackageListInputs
+	options watch.Options
+
+	mu     sync.Mutex
+	root   string // empty before the first digest
+	module watch.PackageListDigest
+}
+
 // forSession returns the lists for a session that starts from an inventory. If
 // shared is set, later sessions wait for the list of this one.
-func (p *packageLists) forSession(options watch.Options, inventory watch.Snapshot, shared bool) *goplsdengine.PackageLists {
-	return p.core.PackageLists(func(ctx context.Context, root, sdk string) (digest [sha256.Size]byte, ok bool) {
+func (p *packageLists) forSession(options watch.Options, inventory watch.Snapshot, shared bool) *sessionLists {
+	lists := &sessionLists{modules: &p.modules, options: options}
+	lists.PackageLists = p.core.PackageLists(func(ctx context.Context, root, sdk string) (digest [sha256.Size]byte, ok bool) {
 		module, ok := p.modules.Digest(ctx, options, inventory, root)
 		if !ok || !selfContainedModule(ctx, root) {
 			return digest, false
@@ -40,18 +54,52 @@ func (p *packageLists) forSession(options watch.Options, inventory watch.Snapsho
 		if err != nil {
 			return digest, false
 		}
-		return sha256.Sum256(append(module[:], toolchain[:]...)), true
+		lists.mu.Lock()
+		lists.root, lists.module = root, module
+		lists.mu.Unlock()
+		return sha256.Sum256(append(module.Inputs[:], toolchain[:]...)), true
 	}, shared)
+	return lists
 }
 
-// settleLists ends the use of the lists of a session. The inventories are from
-// before its load and from a moment before the session learns about any change.
-func settleLists(lists *goplsdengine.PackageLists, before, after watch.Snapshot) {
-	if before.Revision != after.Revision {
-		lists.Outdate()
-		return
+// context returns a context for the core to serve the session with.
+func (l *sessionLists) context(ctx context.Context) context.Context {
+	if l == nil {
+		return ctx
 	}
-	lists.Settle(watch.Untouched(before, after))
+	return goplsdengine.WithPackageLists(ctx, l.PackageLists)
+}
+
+// drop ends the use of the lists without a look at the files.
+func (l *sessionLists) drop() {
+	if l != nil {
+		l.Settle(false)
+	}
+}
+
+// settle ends the use of the lists. The inventories are from before the load
+// and from a moment after it, before the session learns about any change.
+func (l *sessionLists) settle(before, after watch.Snapshot) {
+	switch {
+	case l == nil:
+	case before.Revision != after.Revision:
+		l.Outdate()
+	default:
+		l.Settle(watch.Untouched(before, after) && l.sameEmbeds(after))
+	}
+}
+
+// sameEmbeds looks at the embedded files again, because the inventory can
+// leave out directories with such files.
+func (l *sessionLists) sameEmbeds(after watch.Snapshot) bool {
+	l.mu.Lock()
+	root, module := l.root, l.module
+	l.mu.Unlock()
+	if module.Embeds == (watch.PackageListDigest{}).Embeds {
+		return true
+	}
+	now, ok := l.modules.Digest(context.Background(), l.options, after, root)
+	return ok && now == module
 }
 
 // Local replacements have packages outside of the inventory.
@@ -83,7 +131,7 @@ const sdkDigestAge = 10 * time.Minute
 type sdkDigest struct {
 	mu    sync.Mutex
 	taken time.Time
-	marks [sha256.Size]byte
+	marks []fs.FileInfo
 	sum   [sha256.Size]byte
 }
 
@@ -102,9 +150,9 @@ func (p *packageLists) sdk(ctx context.Context, path string) ([sha256.Size]byte,
 	defer digest.mu.Unlock()
 	marks, err := sdkMarks(path)
 	if err != nil {
-		return marks, err
+		return [sha256.Size]byte{}, err
 	}
-	if !digest.taken.IsZero() && marks == digest.marks && time.Since(digest.taken) < sdkDigestAge {
+	if slices.EqualFunc(marks, digest.marks, sameFile) && time.Since(digest.taken) < sdkDigestAge {
 		return digest.sum, nil
 	}
 	taken := time.Now()
@@ -112,31 +160,45 @@ func (p *packageLists) sdk(ctx context.Context, path string) ([sha256.Size]byte,
 	if err != nil {
 		return sum, err
 	}
-	digest.taken, digest.marks, digest.sum = taken, marks, sha256.Sum256(append(marks[:], sum[:]...))
+	digest.taken, digest.marks, digest.sum = taken, marks, sum
 	return digest.sum, nil
 }
 
-func sdkMarks(path string) (sum [sha256.Size]byte, err error) {
-	hash := sha256.New()
+// sdkMarks returns files that show a replacement of the SDK.
+func sdkMarks(path string) ([]fs.FileInfo, error) {
+	var marks []fs.FileInfo
 	for _, name := range []string{"VERSION", "src", filepath.Join("src", "builtin")} {
 		info, err := os.Stat(filepath.Join(path, name))
 		if err != nil {
-			return sum, err
+			return nil, err
 		}
-		hash.Write(fmt.Appendf(nil, "%q %d %s %d\n", name, info.Size(), info.Mode(), info.ModTime().UnixNano()))
+		// On Windows, only this comparison reads the identity of the file.
+		if !os.SameFile(info, info) {
+			return nil, fmt.Errorf("the identity of %s in the Go SDK is unknown", name)
+		}
+		marks = append(marks, info)
 	}
-	hash.Sum(sum[:0])
-	return sum, nil
+	return marks, nil
 }
 
-// sdkSources describes the files of the standard library by name, size and
-// time. A module cannot import the packages of the Go tools.
+func sameFile(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime())
+}
+
+// sdkSources describes the version of the SDK and the files of the standard
+// library by name, size and time. A module cannot import the packages of the Go
+// tools.
 func sdkSources(ctx context.Context, path string) (sum [sha256.Size]byte, err error) {
+	version, err := os.ReadFile(filepath.Join(path, "VERSION")) // #nosec G304 -- the profile selects this SDK.
+	if err != nil {
+		return sum, err
+	}
 	library, err := safefs.OpenRoot(filepath.Join(path, "src"))
 	if err != nil {
 		return sum, err
 	}
 	hash := sha256.New()
+	hash.Write(fmt.Appendf(nil, "%q\n", version))
 	err = fs.WalkDir(library.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err = errors.Join(err, ctx.Err()); err != nil {
 			return err
