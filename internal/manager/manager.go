@@ -255,7 +255,11 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		cachedFailure := e != nil && e.state == "failed"
 		// A canceled request can leave a loaded context without a session. Its
 		// failure says nothing about the next load.
-		unloaded := e != nil && !cachedFailure && e.session == nil && transientStartupFailure(e.failure)
+		var canceled error
+		if e != nil && !cachedFailure && e.session == nil && transientStartupFailure(e.failure) {
+			canceled = e.failure
+		}
+		unloaded := canceled != nil
 		retryStartup := abandoned || cachedFailure && transientStartupFailure(e.failure) || unloaded
 		if e != nil && !reflect.DeepEqual(e.spec, spec) {
 			m.mu.Unlock()
@@ -368,7 +372,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			// that starts or joins a new build gets that build's failure.
 			if retryStartup || cachedFailure && startupInputsChanged(err) {
 				m.mu.Lock()
-				if unloaded && (e.active > 0 || e.session != nil || e.failure != err) {
+				if unloaded && (e.active > 0 || e.session != nil || e.failure != canceled) {
 					m.mu.Unlock()
 					continue // Another client has loaded it meanwhile, or tries to.
 				}

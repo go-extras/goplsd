@@ -42,7 +42,7 @@ func RepositoryOf(checkout string) (string, error) {
 	}
 	git = filepath.Join(checkout, ".git")
 	info, err := os.Stat(git)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return project.CanonicalPath(git)
 	}
 	// A submodule and git init --separate-git-dir have a file here, too.
@@ -50,7 +50,7 @@ func RepositoryOf(checkout string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	target, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), "gitdir: ")
 	if !ok {
 		return project.CanonicalPath(git)
 	}
