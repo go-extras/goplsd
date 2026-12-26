@@ -319,5 +319,5 @@ func (e elsewhere) rest(wanted missing) string {
 	case len(absent) == 0:
 		return ""
 	}
-	return "Not found in their source files either: " + strings.Join(absent, ", ") + ".\n"
+	return "No other module of the checkout has " + strings.Join(absent, " or ") + ".\n"
 }

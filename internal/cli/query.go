@@ -64,9 +64,16 @@ files or directories that limit it:
 
 These flags are about all questions:
 
-  --tests        --search looks in _test.go files, too
+  --tests        --search, --callers and --callees look in _test.go files, too;
+                 the other answers always do
   -C DIR         answer about the project of this directory
   --runtime-dir  the runtime directory of the service
+
+The names of the go_query tool work, too: --references, --diagnostics, --outline,
+--include-tests, --dir and --show callers,callees.
+
+Files with other build tags need no flag. If the build of the project leaves a
+declaration out, the answer reads it from the source.
 
 The project is the one of the current directory, also in a new worktree or
 clone. While it loads, the answer can be partial, and says so. The exit status
@@ -80,6 +87,7 @@ type queryOptions struct {
 	runtimeDir string
 	dir        string
 	tests      bool
+	tags       string // without a meaning
 	questions  []queryArgument
 
 	changed string   // a revision or a range, or "" without --changed
@@ -98,9 +106,10 @@ const (
 	packageFlag = "package"
 )
 
-// queryShows are the flags that select parts of an answer, in its order.
+// queryShows are the flags that select parts of an answer, in its order. The
+// name of a part works as a flag, too, because agents know it from the tool.
 var queryShows = []struct{ flag, show string }{
-	{"source", "source"}, {"refs", "references"}, {"callers", "callers"}, {"callees", "callees"}, {"errors", "diagnostics"},
+	{"outline", "outline"}, {"source", "source"}, {"refs", "references"}, {"callers", "callers"}, {"callees", "callees"}, {"errors", "diagnostics"},
 }
 
 type queryQuestion struct {
@@ -120,6 +129,9 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
+	if opt.tags != "" {
+		write(stderr, stderr, "goplsd: --tags has no effect. If the build of the project leaves a declaration out, the answer reads it from the source.\n")
+	}
 	if opt.changed != "" {
 		return runChanged(ctx, opt, stdout, stderr, build)
 	}
@@ -133,7 +145,7 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 	}
 	if !answered {
 		// The text has the words of the MCP tools.
-		write(stderr, stderr, text+"\nIn goplsd query, -C sets dir, and --search is go_search.\n")
+		write(stderr, stderr, text+"\nIn goplsd query, -C sets dir, --search is go_search, and --tests sets include_tests.\n")
 		return exitFailure
 	}
 	if code := write(stdout, stderr, text+"\n"); code != exitOK || !cut {
@@ -163,28 +175,54 @@ func parseQuery(args []string) (queryOptions, error) {
 	fs := flag.NewFlagSet("query", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&opt.runtimeDir, "runtime-dir", filepath.Join(cache, "goplsd", "run"), "")
-	fs.StringVar(&opt.dir, "C", ".", "")
-	fs.BoolVar(&opt.tests, "tests", false, "")
+	opt.dir = "."
+	for _, name := range []string{"C", "dir"} {
+		fs.StringVar(&opt.dir, name, opt.dir, "")
+	}
+	for _, name := range []string{"tests", "include-tests", "include_tests"} {
+		fs.BoolVar(&opt.tests, name, false, "")
+	}
+	fs.StringVar(&opt.tags, "tags", "", "")
 	fs.StringVar(&opt.changed, changedFlag, "", "")
 	var flags, next []string // for the questions so far, and since the last one
-	choose := func(name string) {
-		fs.BoolFunc(name, "", func(value string) error {
+	add := func(name string) {
+		if !slices.Contains(next, name) {
+			next = append(next, name)
+		}
+	}
+	choose := func(alias, name string) {
+		fs.BoolFunc(alias, "", func(value string) error {
 			on, err := strconv.ParseBool(value)
-			if on && !slices.Contains(next, name) {
-				next = append(next, name)
+			if on {
+				add(name)
 			}
 			return err
 		})
 	}
-	choose(searchFlag)
-	choose(packageFlag)
+	choose(searchFlag, searchFlag)
+	choose(packageFlag, packageFlag)
 	for _, s := range queryShows {
-		choose(s.flag)
+		choose(s.flag, s.flag)
+		if s.show != s.flag {
+			choose(s.show, s.flag)
+		}
 	}
+	fs.Func("show", "", func(value string) error {
+		for name := range strings.FieldsFuncSeq(value, func(r rune) bool { return r == ',' || r == '|' }) {
+			i := slices.IndexFunc(queryShows, func(s struct{ flag, show string }) bool { return name == s.flag || name == s.show })
+			if i < 0 {
+				return fmt.Errorf("%q is none of outline, source, references, callers, callees and diagnostics", name)
+			}
+			add(queryShows[i].flag)
+		}
+		return nil
+	})
 	first := 0 // of the questions with the same flags
 	for rest, plain := args, false; !plain; rest = fs.Args()[1:] {
-		if err := fs.Parse(rest); err != nil {
+		if err := fs.Parse(rest); errors.Is(err, flag.ErrHelp) {
 			return opt, err
+		} else if err != nil {
+			return opt, fmt.Errorf("%w; goplsd query --help lists the flags", err)
 		}
 		if fs.NArg() == 0 {
 			break
@@ -236,15 +274,10 @@ func (opt *queryOptions) endFlags(first int, flags, last []string) error {
 	for i := range opt.questions[first:] {
 		opt.questions[first+i].flags = flags
 	}
-	searches := false
 	for _, question := range opt.questions {
-		searches = searches || slices.Contains(question.flags, searchFlag)
 		if len(question.flags) > 1 && (slices.Contains(question.flags, searchFlag) || slices.Contains(question.flags, packageFlag)) {
 			return errors.New("--search and --package cannot be combined with each other or with another answer")
 		}
-	}
-	if opt.tests && !searches {
-		return errors.New("--tests requires --search; the other answers include the test files")
 	}
 	return nil
 }
@@ -260,11 +293,11 @@ func (opt *queryOptions) aboutChange(flags []string) error {
 		flags = append(flags, argument.flags...)
 	}
 	opt.questions = nil
-	if opt.tests || slices.Contains(flags, searchFlag) || slices.Contains(flags, packageFlag) {
-		return errors.New("--changed cannot be combined with --search, --package or --tests")
+	if slices.Contains(flags, searchFlag) || slices.Contains(flags, packageFlag) {
+		return errors.New("--changed cannot be combined with --search or --package")
 	}
 	for _, s := range queryShows {
-		if slices.Contains(flags, s.flag) {
+		if s.show != "outline" && slices.Contains(flags, s.flag) {
 			opt.shows = append(opt.shows, s.show)
 		}
 	}
@@ -288,6 +321,7 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 			show = append(show, s.show)
 		}
 	}
+	tests := opt.tests && (slices.Contains(show, "callers") || slices.Contains(show, "callees"))
 	existing := func(path string) string {
 		if absolute := filepath.Join(opt.dir, path); !filepath.IsAbs(path) && exists(absolute) {
 			return absolute
@@ -295,22 +329,30 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 		return path
 	}
 	if place, name, ok := bridge.SymbolIn(argument); ok {
-		return queryQuestion{Symbol: name, File: existing(place), Show: show}
+		return queryQuestion{Symbol: name, File: existing(place), Tests: tests, Show: show}
 	}
 	if file, lines, ok := strings.Cut(argument, ".go:"); ok {
-		return queryQuestion{Symbol: existing(file+".go") + ":" + lines, Show: show}
+		return queryQuestion{Symbol: existing(file+".go") + ":" + lines, Tests: tests, Show: show}
+	}
+	if place, name, ok := strings.Cut(argument, ":"); ok && name != "" && isDirectory(filepath.Join(opt.dir, place)) {
+		return queryQuestion{Symbol: name, File: existing(place), Tests: tests, Show: show}
 	}
 	// A name such as store could also be a directory. A shell command would
 	// mean the directory only with a separator.
-	if filepath.Ext(argument) == ".go" || argument == "." || argument == ".." || strings.ContainsAny(argument, `/`+string(filepath.Separator)) && exists(existing(argument)) {
+	if filepath.Ext(argument) == ".go" || bridge.IsPath(argument) || strings.ContainsAny(argument, `/`+string(filepath.Separator)) && exists(existing(argument)) {
 		return queryQuestion{File: existing(argument), Show: show}
 	}
-	return queryQuestion{Symbol: argument, Show: show}
+	return queryQuestion{Symbol: argument, Tests: tests, Show: show}
 }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // projectDir returns the directory that selects the project. Above the only

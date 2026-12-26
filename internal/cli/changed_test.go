@@ -20,12 +20,11 @@ func TestQueryChangedUsage(t *testing.T) {
 		{"--changed= store", "--changed needs a revision.*"},
 		{"--changed main --search Open", "--changed cannot be combined with --search.*"},
 		{"--changed main --package net/http", "--changed cannot be combined with --search.*"},
-		{"--changed main --tests", "--changed cannot be combined with --search.*"},
 	} {
 		_, err := parseQuery(strings.Fields(test.arguments))
 		c.Check(err, qt.ErrorMatches, test.want, qt.Commentf(test.arguments))
 	}
-	opt, err := parseQuery(strings.Fields("--refs --changed main store --source --errors ./lease"))
+	opt, err := parseQuery(strings.Fields("--refs --changed main store --source --outline --errors ./lease --tests"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(opt.changed, qt.Equals, "main")
 	c.Assert(opt.paths, qt.DeepEquals, []string{"store", "./lease"})

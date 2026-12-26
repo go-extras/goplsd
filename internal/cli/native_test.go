@@ -227,6 +227,13 @@ func exerciseQuery(t *testing.T, ctx context.Context, runtimeDir, root string) {
 	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
 	c.Assert(stdout, qt.Contains, "store.Open()")
 
+	// Agents also use the names of the tool, and a flag of the go command.
+	code, stdout, stderr = query("-C", fresh, "-tags", "integration", "--show", "callers", "store:Open", "./absent")
+	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))
+	c.Assert(stdout, qt.Contains, "cache/cache.go:6")
+	c.Assert(stdout, qt.Contains, "absent` does not exist.")
+	c.Assert(stderr, qt.Contains, "--tags has no effect")
+
 	// The new file is not in the index yet.
 	code, stdout, stderr = query("-C", fresh, "--changed", "HEAD", "--callees", "--errors")
 	c.Assert(code, qt.Equals, 0, qt.Commentf(stderr))

@@ -15,7 +15,20 @@ import (
 	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
-// An answer that does not find something says which module has it.
+// aboutModules returns the part of an answer about the other modules, without
+// its first title.
+func aboutModules(text string) string {
+	if _, list, found := strings.Cut(text, "The project does not include these modules of the checkout. Set dir to ask about one of them:\n"); found {
+		return list
+	}
+	if i := strings.Index(text, "No other module of the checkout has "); i >= 0 {
+		return text[i:]
+	}
+	return ""
+}
+
+// An answer that does not find something says which module has it. Others that
+// have been searched are not in the list.
 func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 	c := qt.New(t)
 	view, root := newView(t, map[string]string{
@@ -38,15 +51,14 @@ func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 	tree.scan(in("app"))
 	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
 	c.Assert(err, qt.IsNil)
-	const title = "The project does not include these modules of the checkout. Set dir to ask about one of them:\n"
 	zeta, empty, tools, works := "\t"+in("app/zeta")+"\n", "\t"+in("empty")+"\n", "\t"+in("tools")+"\n", "\t"+in("works")+"\n"
-	const nowhere = "Not found in their source files either: "
+	const nowhere = "No other module of the checkout has "
 
 	for _, test := range []struct{ name, tool, arguments, answer, want string }{
 		{name: "search", tool: "go_search", arguments: `{"query":"lint"}`, answer: "No symbols found.\n",
-			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5, and 2 more\n" + tools + "\t\thas Lint (function) lint/lint.go:4\n" + empty + works},
+			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5, and 2 more\n" + tools + "\t\thas Lint (function) lint/lint.go:4\n"},
 		{name: "several searches", tool: "go_search", arguments: `{"query":"Run|Checker|Nothing"}`, answer: "Run: Symbols\nChecker: No symbols found.\nNothing: No symbols found.\n",
-			want: zeta + "\t\thas Checker (struct) z_plan9.go:3\n" + empty + tools + works + nowhere + "Nothing.\n"},
+			want: zeta + "\t\thas Checker (struct) z_plan9.go:3\n" + nowhere + "Nothing.\n"},
 		{name: "similar names", tool: "go_search", arguments: `{"query":"Checker"}`, answer: "No symbol contains the query. These match it roughly, the best first.\n\tCheck (function) app.go:9\n",
 			want: zeta + "\t\thas Checker (struct) z_plan9.go:3\n"},
 		{name: "similar names only", tool: "go_search", arguments: `{"query":"Nothing"}`, answer: "No symbol contains the query. These match it roughly, the best first.\n\tCheck (function) app.go:9\n"},
@@ -58,33 +70,31 @@ func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 		{name: "another spelling in the answer", tool: "go_symbol_references", arguments: `{"symbol":"Checker"}`, answer: "no symbol app.Checker in the workspace or in a package that it imports.",
 			want: zeta + empty + tools + works},
 		{name: "references", tool: "go_symbol_references", arguments: `{"symbol":"(*Checker).Lint"}`, answer: "no symbol Checker.Lint in the workspace or in a package that it imports.",
-			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + empty + tools + works},
+			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n"},
 		{name: "references of several symbols", tool: "go_symbol_references", arguments: `{"symbol":"Run|(*Checker).Lint|Nothing"}`,
 			answer: "Run: References: 1 in 1 files\n(*Checker).Lint: no symbol Checker.Lint in the workspace\nNothing: no symbol Nothing in the workspace\n",
-			want:   zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + empty + tools + works + nowhere + "Nothing.\n"},
+			want:   zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + nowhere + "Nothing.\n"},
 		{name: "package name", tool: "go_symbol_source", arguments: `{"symbols":["app.Run","lint.Lint"]}`, answer: "app.go:3\nno symbol lint.Lint in the workspace or in a package that it imports.",
-			want: tools + "\t\thas Lint (function) lint/lint.go:4\n" + zeta + empty + works},
+			want: tools + "\t\thas Lint (function) lint/lint.go:4\n"},
 		{name: "start of a path", tool: "go_call_hierarchy", arguments: `{"from":"Checker.Lint","symbol":"Run"}`, answer: "no function or method Checker.Lint in the workspace.",
-			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n" + empty + tools + works},
+			want: zeta + "\t\thas Checker.Lint (method) z_plan9.go:5\n"},
 		{name: "package", tool: "go_package_api", arguments: `{"packagePaths":["example.com/tools/lint","example.com/tools"]}`,
-			want: tools + "\t\thas package \"example.com/tools/lint\"\n" + zeta + empty + works + nowhere + "example.com/tools.\n"},
+			want: tools + "\t\thas package \"example.com/tools/lint\"\n" + nowhere + "example.com/tools.\n"},
 		{name: "testdata", tool: "go_search", arguments: `{"query":"OnlyInTestdata"}`, answer: "No symbols found.\n",
-			want: zeta + empty + tools + works + nowhere + "OnlyInTestdata.\n"},
+			want: nowhere + "OnlyInTestdata.\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			got, err := files.Supplement(t.Context(), tree.read, test.tool, json.RawMessage(test.arguments), sourceview.Outcome{Texts: []string{test.answer}})
 			c.Assert(err, qt.IsNil)
-			_, text, _ := strings.Cut(got.Text, title)
-			c.Check(text, qt.Equals, test.want)
+			c.Check(aboutModules(got.Text), qt.Equals, test.want)
 		})
 	}
 
 	// An answer during the load says the same.
 	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"Run", "lint.Lint", "Nothing"}})
 	c.Assert(err, qt.IsNil)
-	_, text, _ = strings.Cut(text, title)
-	c.Check(text, qt.Equals, tools+"\t\thas Lint (function) lint/lint.go:4\n"+zeta+empty+works+nowhere+"Nothing.\n")
+	c.Check(aboutModules(text), qt.Equals, tools+"\t\thas Lint (function) lint/lint.go:4\n"+nowhere+"Nothing.\n")
 
 	// A module that cannot be searched can have the name, and one that the
 	// session cannot select is searched, too.
@@ -94,8 +104,7 @@ func TestAnswersNameTheModuleWithTheSymbol(t *testing.T) {
 	}
 	text, err = ask(t, view, "go_search", map[string]any{"query": "Nothing|lint.Lint"})
 	c.Assert(err, qt.IsNil)
-	_, text, _ = strings.Cut(text, title)
-	c.Check(text, qt.Equals, zeta+empty+works+
+	c.Check(aboutModules(text), qt.Equals, zeta+empty+works+
 		"The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:\n"+
 		tools+"\t\thas Lint (function) lint/lint.go:4\n"+
 		"goplsd could not search the whole checkout for Nothing.\n")
@@ -135,7 +144,7 @@ func TestImportsDecideInOtherModules(t *testing.T) {
 			got, err := files.Supplement(t.Context(), tree.read, test.tool, json.RawMessage(test.arguments), sourceview.Outcome{Failed: test.tool != "go_symbol_source", Texts: []string{test.answer}})
 			c.Assert(err, qt.IsNil)
 			c.Check(got.Text, qt.Contains, "\t"+in("tools")+"\n\t\thas Lint (function) "+test.place+"\n")
-			c.Check(got.Text, qt.Not(qt.Contains), "Not found in their")
+			c.Check(got.Text, qt.Not(qt.Contains), "No other module")
 		})
 	}
 	// Another build declares the first name.
@@ -186,39 +195,38 @@ func TestFileChoosesTheModule(t *testing.T) {
 	)
 	a, b := "\t"+in("a")+"\n", "\t"+in("b")+"\n"
 	for _, test := range []struct{ name, tool, arguments, symbol, want string }{
-		{name: "import", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"app.go"}`, symbol: "store.New", want: b + inB + a},
+		{name: "import", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"app.go"}`, symbol: "store.New", want: b + inB},
 		{name: "no file", tool: "go_call_hierarchy", arguments: `{"symbol":"Run","from":"store.New"}`, symbol: "store.New", want: a + inA + b + inB},
 		{name: "own declaration", tool: "go_call_hierarchy", arguments: `{"symbol":"store.New"}`, symbol: "store.New"},
-		{name: "other build", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"use_windows.go"}`, symbol: "store.New", want: b + inB + a},
-		{name: "source", tool: "go_symbol_source", arguments: `{"symbols":["store.New"],"file":"app.go"}`, symbol: "store.New", want: b + inB + a},
+		{name: "other build", tool: "go_symbol_references", arguments: `{"symbol":"store.New","file":"use_windows.go"}`, symbol: "store.New", want: b + inB},
+		{name: "source", tool: "go_symbol_source", arguments: `{"symbols":["store.New"],"file":"app.go"}`, symbol: "store.New", want: b + inB},
 		{name: "own import", tool: "go_symbol_source", arguments: `{"symbols":["store.New"],"file":"own.go"}`, symbol: "store.New"},
 		{name: "own renamed import", tool: "go_symbol_source", arguments: `{"symbols":["local.New"],"file":"renamed.go"}`, symbol: "local.New"},
 		{name: "own path", tool: "go_symbol_source", arguments: `{"symbols":["example.com/app/store.New"],"file":"app.go"}`, symbol: "example.com/app/store.New"},
 		{name: "own name", tool: "go_symbol_source", arguments: `{"symbols":["New"],"file":"app.go"}`, symbol: "New"},
 		{name: "source without a file", tool: "go_symbol_source", arguments: `{"symbols":["store.New"]}`, symbol: "store.New"},
 		{name: "method of another package", tool: "go_symbol_references", arguments: `{"symbol":"Close","file":"use_windows.go"}`, symbol: "Close",
-			want: a + b + "Not found in their source files either: Close.\n"},
+			want: "No other module of the checkout has Close.\n"},
 		{name: "both ends", tool: "go_call_hierarchy", arguments: `{"symbol":"db.New","file":"second.go","from":"db.New","from_file":"first.go"}`, symbol: "db.New", want: a + inA + b + inB},
-		{name: "end", tool: "go_call_hierarchy", arguments: `{"symbol":"db.New","file":"second.go","from":"Run","from_file":"first.go"}`, symbol: "db.New", want: b + inB + a},
+		{name: "end", tool: "go_call_hierarchy", arguments: `{"symbol":"db.New","file":"second.go","from":"Run","from_file":"first.go"}`, symbol: "db.New", want: b + inB},
 		// The imports of these files are not known, so the name can mean more.
 		{name: "filtered file", tool: "go_symbol_references", arguments: `{"symbol":"db.New","file":"private/hidden.go"}`, symbol: "db.New", want: a + b + unclear},
 		{name: "no package clause", tool: "go_symbol_references", arguments: `{"symbol":"db.New","file":"broken.go"}`, symbol: "db.New", want: a + b + unclear},
-		{name: "plain name", tool: "go_symbol_references", arguments: `{"symbol":"Absent","file":"broken.go"}`, symbol: "Absent", want: a + b + "Not found in their source files either: Absent.\n"},
+		{name: "plain name", tool: "go_symbol_references", arguments: `{"symbol":"Absent","file":"broken.go"}`, symbol: "Absent", want: "No other module of the checkout has Absent.\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			got, err := files.Supplement(t.Context(), tree.read, test.tool, json.RawMessage(test.arguments),
 				sourceview.Outcome{Failed: test.tool != "go_symbol_source", Texts: []string{"no symbol " + test.symbol + " in the workspace or in a package that it imports."}})
 			c.Assert(err, qt.IsNil)
-			_, text, _ := strings.Cut(got.Text, "Set dir to ask about one of them:\n")
-			c.Check(text, qt.Equals, test.want)
+			c.Check(aboutModules(got.Text), qt.Equals, test.want)
 		})
 	}
 
 	// The code of another build does not hide the module that the file means.
 	for _, test := range []struct{ name, file, symbols, want string }{
 		{name: "another import", file: "app.go", symbols: `"store.New"`, want: b + inB},
-		{name: "another import and an absent name", file: "app.go", symbols: `"store.New","Absent"`, want: b + inB + a + "Not found in their source files either: Absent.\n"},
+		{name: "another import and an absent name", file: "app.go", symbols: `"store.New","Absent"`, want: b + inB + "No other module of the checkout has Absent.\n"},
 		{name: "its import", file: "own.go", symbols: `"store.New"`},
 		{name: "no module has it", file: "app.go", symbols: `"store.DB"`},
 		{name: "a name that the engine knows", file: "own.go", symbols: `"store.New","Known"`},
@@ -230,8 +238,7 @@ func TestFileChoosesTheModule(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Partial, qt.IsNotNil)
 			c.Check(got.Partial.Text, qt.Contains, "store/store_windows.go:")
-			_, text, _ := strings.Cut(got.Partial.Text, "Set dir to ask about one of them:\n")
-			c.Check(text, qt.Equals, test.want)
+			c.Check(aboutModules(got.Partial.Text), qt.Equals, test.want)
 		})
 	}
 }
@@ -256,7 +263,7 @@ func TestSearchInOtherModulesKeepsItsLimits(t *testing.T) {
 	view.Filters = []string{"-examples/private", "-**/node_modules"}
 	text, err := ask(t, view, "go_search", map[string]any{"query": "Secret|Shown|Installed|Elsewhere"})
 	c.Assert(err, qt.IsNil)
-	c.Check(text, qt.Contains, "\t"+in("app/examples")+"\n\t\thas Shown (function) shown/a.go:3\n\t"+in("tools")+"\nNot found in their source files either: Secret, Installed, Elsewhere.\n")
+	c.Check(text, qt.Contains, "\t"+in("app/examples")+"\n\t\thas Shown (function) shown/a.go:3\nNo other module of the checkout has Secret or Installed or Elsewhere.\n")
 
 	// The time ends during the search.
 	ctx, cancel := context.WithCancel(t.Context())
@@ -290,7 +297,7 @@ func TestModuleWithManyNamesIsShort(t *testing.T) {
 	text, err := ask(t, view, "go_search", map[string]any{"query": strings.Join(names, "|")})
 	c.Assert(err, qt.IsNil)
 	c.Check(text, qt.Contains, "\t\thas Name4 (variable) b.go:11\n\t\t... and 2 more\n")
-	c.Check(text, qt.Not(qt.Contains), "Not found in their")
+	c.Check(text, qt.Not(qt.Contains), "No other module")
 
 	// A module above the limit for files is not searched.
 	view.MaxFiles = 1

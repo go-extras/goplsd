@@ -81,6 +81,9 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		for _, test := range []struct{ name, arguments, want string }{
 			{"names", `{"queries":[{"symbol":"T.M|G"}]}`, askedFor(`# 1. source of T.M|G`, `main {"symbols":["T.M","G"]}`)},
+			{"names in a package", `{"queries":[{"symbol":"store:T.M|G"},{"symbol":"G","show":["callers"],"include_tests":true}]}`, askedFor(
+				`# 1. source of store.T.M|store.G`, `main {"symbols":["store.T.M","store.G"]}`, ``,
+				`# 2. callers of G`, `main {"direction":"callers","include_tests":true,"symbol":"G"}`)},
 			{"without a list", `{"symbol":"G"}`, askedFor(`# 1. source of G`, `main {"symbols":["G"]}`)},
 			{"everything about a name", `{"queries":[{"symbol":"G","file":"a.go","show":["callees","callers","references","source"]}]}`, askedFor(
 				`# 1. source of G`, `main {"file":"a.go","symbols":["G"]}`, ``,
@@ -114,13 +117,13 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 			{"dir", `{"queries":[{"symbol":"G"}],"dir":` + strings.TrimSuffix(string(quoted), filepathSuffix(c)) + `"}`, askedFor(`# 1. source of G`, `other {"symbols":["G"]}`)},
 			// A problem of one question is its answer.
 			{"wrong questions", `{"queries":[{"symbol":"absent.go:7|G","show":["references"]},{},{"symbol":"G","search":"G"},{"symbol":"G","show":["outline"]},{"file":"pkg","show":["source","callers"]}]}`, askedFor(
+				`Paths are relative to `+roots[0], ``,
 				`# 1. references of G`, `main {"symbol":"G"}`, ``,
 				`# 1. references of absent.go:7 (failed)`, "`absent.go` does not exist.", ``,
 				`# 2. not answered (failed)`, `This query is not clear. `+queryArguments, ``,
 				`# 3. not answered (failed)`, `This query is not clear. `+queryArguments, ``,
 				`# 4. not answered (failed)`, `For a symbol, show has source, references, callers and callees. For the declarations or the errors of a file, name only the file.`, ``,
-				`# 5. not answered (failed)`, `For a file, show has outline, source and diagnostics. For callers, name a symbol.`, ``,
-				`# 5. not answered (failed)`, `show source needs a Go file or a symbol.`)},
+				`# 5. declarations of pkg`, `For callers and source, name a symbol, such as one of these.`, `files go_symbol_source {"file":"pkg"}`)},
 		} {
 			var arguments map[string]any
 			c.Assert(json.Unmarshal([]byte(test.arguments), &arguments), qt.IsNil, qt.Commentf(test.name))
@@ -254,6 +257,19 @@ func filepathSuffix(c *qt.C) string {
 	data, err := json.Marshal(string(filepath.Separator) + "x.go")
 	c.Assert(err, qt.IsNil)
 	return string(data[1:])
+}
+
+func TestQuestionsThatArePaths(t *testing.T) {
+	c := qt.New(t)
+	for question, want := range map[string]bool{
+		".": true, "..": true, "./store": true, "../store": true, "./store.v2": true, "internal/store": true, "internal/store/": true, "./store.go": true,
+		"store": false, "Store.Open": false, "example.com/lib.Open": false, "example.com/lib.T.Open": false, "(*example.com/lib.T).Open": false,
+		"./store:Open": false, "internal/store:Open": false, "./store/store.go:12": false, "./store|./lease": false, "": false,
+	} {
+		c.Check(IsPath(question), qt.Equals, want, qt.Commentf(question))
+	}
+	c.Check(IsPath(filepath.Join(t.TempDir(), "store")), qt.IsTrue)
+	c.Check(IsPath(filepath.Join(t.TempDir(), "store.go")+":12"), qt.IsFalse)
 }
 
 func TestQueryRefusesAnUnclearCall(t *testing.T) {
