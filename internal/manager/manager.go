@@ -253,7 +253,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		e := m.entries[spec.Key]
 		abandoned := e != nil && e.startupAbandoned
 		cachedFailure := e != nil && e.state == "failed"
-		retryStartup := abandoned || cachedFailure && transientStartupFailure(e.failure)
+		// A canceled request can leave a loaded context without a session. Its
+		// failure says nothing about the next load.
+		unloaded := e != nil && !cachedFailure && e.session == nil && transientStartupFailure(e.failure)
+		retryStartup := abandoned || cachedFailure && transientStartupFailure(e.failure) || unloaded
 		if e != nil && !reflect.DeepEqual(e.spec, spec) {
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
@@ -328,7 +331,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			m.mu.Unlock()
 			return nil, requestError(ctx, identity, contract.CodeStaleGeneration, nil)
 		}
-		if e.failure != nil && (e.session == nil || e.state == "failed") {
+		// The request of another client can already load the context again. The
+		// new lease then waits for it.
+		reloading := unloaded && e.active > 0
+		if e.failure != nil && !reloading && (e.session == nil || e.state == "failed") {
 			err, revision, retained := e.failure, e.inventory.Revision, e.session
 			used := len(e.leases) != 0
 			m.mu.Unlock()
