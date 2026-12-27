@@ -111,7 +111,7 @@ func TestForeignFilesystemBelowTheRootLeavesNoJournal(t *testing.T) {
 			journal := setup.open(options)
 			c.Assert(journal, qt.IsNotNil)
 			if row.file {
-				c.Assert(journal.watchFile(t.Context(), proc, filepath.Base(row.path), row.path, version, version, Fingerprint{}), qt.IsNil)
+				c.Assert(journal.watchFile(t.Context(), proc, filepath.Base(row.path), row.path, version, version, Fingerprint{}, make([]byte, 512)), qt.IsNil)
 			} else {
 				journal.watchDirectory(row.path)
 			}

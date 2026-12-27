@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +18,52 @@ import (
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
 )
+
+// The index, a saved-file agent and an editor of one checkout read its files
+// once. On Linux, the first look also starts the watches, and nobody walks the
+// checkout again.
+func TestEngineUsersOfACheckoutReadItOnce(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true, sharing: true,
+		profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}}})
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+	path, err := project.CanonicalPath(filepath.Join(f.root, "api.go"))
+	c.Assert(err, qt.IsNil)
+	arguments := map[string]any{"uri": watch.PathURI(path), "byteOffset": strings.LastIndex(editorSource("Disk"), "DiskMarker")}
+	c.Assert(callIndexedTool(t, ctx, indexed, indexDefinition, arguments).Locations, qt.HasLen, 1)
+	disk, closeDisk := nativeClient(t, ctx, f.runtimeDir, f.root)
+	defer closeDisk()
+	c.Assert(nativeText(t, ctx, disk, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "DiskMarker")
+	client, _, abort := openEditor(t, ctx, f, "editor", "Disk")
+	defer abort()
+	var locations json.RawMessage
+	c.Assert(client.Call(ctx, "textDocument/definition", map[string]any{
+		"textDocument": map[string]any{"uri": keeper.FileURI(filepath.Join(f.root, "api.go"))},
+		"position":     map[string]int{"line": 3, "character": 15}}, &locations), qt.IsNil)
+	c.Assert(string(locations), qt.Contains, `"line":2`)
+
+	sessions := f.s.editors.List()
+	c.Assert(sessions, qt.HasLen, 1)
+	status := f.s.manager.Status()
+	if runtime.GOOS != "linux" {
+		c.Assert(status.IndexedInventoryScans >= sessions[0].DiskScans, qt.IsTrue)
+		return
+	}
+	for _, watched := range status.Contexts {
+		if watched.FullScans == watch.FullScansFilesystem {
+			t.Skip("the system cannot watch this directory")
+		}
+	}
+	c.Assert(status.IndexedInventoryScans, qt.Equals, uint64(1))
+	c.Assert(sessions[0].DiskScans, qt.Equals, uint64(0))
+}
 
 // Two editors with different buffers of one file, an agent attached to one
 // of them, saved-file agents and an editor of an identical sibling worktree

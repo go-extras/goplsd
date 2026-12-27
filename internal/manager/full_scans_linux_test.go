@@ -26,15 +26,16 @@ func TestStatusNamesTheReasonForFullScans(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	index.entry.indexedInventory.Close()
 	index.entry.indexedInventory = watch.NewSnapshotObservation(linked, watch.Snapshot{}, nil)
-
-	// The request of the native context uses the observation of its indexed
-	// peer, so both contexts have the same reason.
-	_, err = m.scan(t.Context(), native.entry)
+	_, err = m.scan(t.Context(), index.entry)
 	c.Assert(err, qt.IsNil)
-	c.Assert(native.entry.nativeInventory.FullScans(), qt.Equals, "")
 	contexts := m.Status().Contexts
 	c.Assert(contexts, qt.HasLen, 2)
 	for _, status := range contexts {
-		c.Assert(status.FullScans, qt.Equals, watch.FullScansFilesystem, qt.Commentf("%+v", status))
+		want := ""
+		if status.Indexed {
+			want = watch.FullScansFilesystem
+		}
+		c.Assert(status.FullScans, qt.Equals, want, qt.Commentf("%+v", status))
 	}
+	c.Assert(native.entry.nativeInventory.FullScans(), qt.Equals, "")
 }

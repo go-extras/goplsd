@@ -10,9 +10,8 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
-// revalidationFake verifies keys by opening a real file and drains one event
-// per key verified since the previous drain, plus any injected events. Batch
-// membership follows map iteration order, so injected events name keys by the
+// revalidationFake verifies keys by opening a real file and drains the
+// injected events. Batch membership follows map iteration order, so injected events name keys by the
 // batches recorded in members, never by a fixed key.
 type revalidationFake struct {
 	t        *testing.T
@@ -50,10 +49,7 @@ func (f *revalidationFake) drain() (map[int]int, bool, error) {
 	batch := len(f.batches)
 	f.batches = append(f.batches, len(f.since))
 	f.members = append(f.members, f.since)
-	opened := make(map[int]int, len(f.since))
-	for _, key := range f.since {
-		opened[key]++
-	}
+	opened := make(map[int]int)
 	f.since = nil
 	if f.extra != nil {
 		for key, count := range f.extra(batch, f.members) {
@@ -130,7 +126,7 @@ func TestSnapshotRevalidationVerifiesFilesOpenedDuringABatchAgain(t *testing.T) 
 
 // A reader such as gopls may open a file while a batch verifies it. That open
 // must not discard the whole revalidation; the file is verified again under a
-// lease of its own, and the snapshot is current once it shows one open.
+// lease of its own, and the snapshot is current once nobody else opens it.
 func TestSnapshotRevalidationVerifiesAFileOpenedTwiceInItsBatchAgain(t *testing.T) {
 	c := qt.New(t)
 	fake := newRevalidationFake(t)
@@ -186,14 +182,6 @@ func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 		setup  func(*revalidationFake)
 	}{
 		{name: "change event in a later batch", proofs: 200, setup: func(f *revalidationFake) { f.changed = 1 }},
-		{name: "missing open of a batch file", proofs: 200, setup: func(f *revalidationFake) {
-			f.extra = func(batch int, members [][]int) map[int]int {
-				if batch == 1 {
-					return map[int]int{members[1][3]: -1}
-				}
-				return nil
-			}
-		}},
 		{name: "batch file opened again in every batch", proofs: 200, setup: func(f *revalidationFake) {
 			f.extra = func(batch int, members [][]int) map[int]int { return map[int]int{members[batch][0]: 1} }
 		}},

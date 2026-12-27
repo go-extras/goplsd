@@ -219,9 +219,9 @@ func (s *session) start(ctx context.Context) error {
 	// A refused inventory, for example one above the file or byte limit,
 	// answers the editor's initialize request below. A closed stream alone
 	// would look like a crashed server.
-	inventory, scanErr := watch.Scan(ctx, options)
+	s.refreshInputs = s.registry.observe(options, s.recordInputScan)
+	inventory, scanErr := s.refreshInputs.ObserveUndisturbed(ctx)
 	if scanErr == nil {
-		s.refreshInputs = watch.NewCheckoutSnapshotObservation(options, inventory, s.recordInputScan)
 		s.mu.Lock()
 		s.inventory = inventory
 		s.info.DiskSequence = 1

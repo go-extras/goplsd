@@ -33,16 +33,17 @@ type fanotifyFileJournal struct {
 	proofs       map[fanotifyFileKey]snapshotFileProof
 	fsidByDevice map[uint64][2]int32
 	// opens and changed collect the events the group delivered to this
-	// journal. The group mutex guards them and revalidating.
+	// journal. The opens are those of other processes. The group mutex guards
+	// them and revalidating.
 	opens   map[fanotifyFileKey]int
 	changed bool
 	// A nonzero written key identifies the only changed inode, and only
 	// if all its events were ordinary writes. Loss of coverage clears it.
 	written       fanotifyFileKey
 	multiplePaths bool
-	// revalidating protects this journal's own verification opens, which
-	// it must count, from being settled by another journal. Closing the
-	// channel wakes waiting checks that share at least one tracked file.
+	// revalidating lets checks that share a tracked file wait, so that the
+	// first one settles the opens for all of them. Closing the channel wakes
+	// the waiting checks.
 	revalidating chan struct{}
 	// idle verifies this journal's queued opens when no request is
 	// checking it. The group calls it without holding its mutex.
@@ -83,7 +84,11 @@ type fanotifyGroup struct {
 	stop context.CancelFunc
 	done chan struct{}
 	// source reads queued events; it reads fd unless a test replaces it.
-	source   func([]byte) (int, error)
+	source func([]byte) (int, error)
+	// self is the ID of this process. Its opens of the tracked files only
+	// read, so they prove nothing about the content. The kernel reports the
+	// ID of the listening process also to an unprivileged group.
+	self     int32
 	tracking map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}
 	members  map[*fanotifyFileJournal]struct{}
 	// unmarked holds the files whose marks were removed since the queue was
@@ -148,7 +153,8 @@ func newFanotifyFileJournal(maximum int, idle func()) *fanotifyFileJournal {
 			return nil
 		}
 		reading, stop := context.WithCancel(context.Background())
-		group = &fanotifyGroup{fd: fd, file: file, stop: stop, done: make(chan struct{}),
+		// #nosec G115 -- A Linux process ID is a positive signed 32-bit value.
+		group = &fanotifyGroup{self: int32(os.Getpid()), fd: fd, file: file, stop: stop, done: make(chan struct{}),
 			source:   func(buffer []byte) (int, error) { return unix.Read(fd, buffer) },
 			tracking: make(map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}),
 			members:  make(map[*fanotifyFileJournal]struct{}),
@@ -239,9 +245,9 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 // records the content that verifier has just verified under a read lease that
 // is still current. Every such open happened before the lease was checked: a
 // writer among them would hold the file open and so prevent or break the
-// lease, or would have closed it and emitted a change event of its own.
-// Without this, overlapping journals would revalidate each other's
-// verification opens forever. The caller holds the group mutex.
+// lease, or would have closed it and emitted a change event of its own. So
+// one check of a file is enough for all overlapping journals. The caller holds
+// the group mutex.
 func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKey, proof snapshotFileProof) {
 	for member := range g.tracking[key] {
 		if member == verifier || member.revalidating != nil {
@@ -257,9 +263,9 @@ func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKe
 	}
 }
 
-// Two verifiers of the same file would both have to count their own
-// opens, so neither could settle the other's. Wait before taking any
-// leases, without holding the group lock. Check the entire proof set:
+// Two verifiers of the same file would both read it. Wait for the first one,
+// which settles the opens of both, before taking any leases and without
+// holding the group lock. Check the entire proof set:
 // later batches can pick up opens outside the initial set. Disjoint
 // checks and journals with no opens never have to wait for each other.
 func (j *fanotifyFileJournal) beginRevalidation(ctx context.Context) bool {
@@ -539,6 +545,7 @@ func (g *fanotifyGroup) deliver(data []byte) error {
 		}
 		mask := binary.NativeEndian.Uint64(event[8:16])
 		reportedFD := fanotifyInt32(event[16:20])
+		process := fanotifyInt32(event[20:24])
 		if reportedFD >= 0 {
 			if closeErr := unix.Close(int(reportedFD)); closeErr != nil {
 				g.everyone()
@@ -548,6 +555,9 @@ func (g *fanotifyGroup) deliver(data []byte) error {
 		offset += eventLength
 		if mask&unix.FAN_Q_OVERFLOW != 0 {
 			g.everyone()
+			continue
+		}
+		if mask == unix.FAN_OPEN && process == g.self && process != 0 {
 			continue
 		}
 		key, ok := fanotifyEventKey(event[:eventLength], metadataLength)

@@ -85,7 +85,7 @@ const maxDisturbedScans = 5
 
 // untilUndisturbed repeats a scan that has met a Go file at the moment when
 // another program saved it. The next scan reads the new content.
-func untilUndisturbed(ctx context.Context, scan func() (Snapshot, error)) (Snapshot, error) {
+func untilUndisturbed[T any](ctx context.Context, scan func() (T, error)) (T, error) {
 	for disturbed := 1; ; disturbed++ {
 		snapshot, err := scan()
 		refusal, ok := errors.AsType[*contract.Error](err)
@@ -314,7 +314,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	parallel := runtime.GOOS == "linux" && len(options.Roots) > 0 ||
 		runtime.GOOS == "darwin" && len(options.Roots) == 1
 	for index, scope := range s.scopes {
-		if index == 0 && parallel && journal == nil && s.previous == nil && !equivalent {
+		if index == 0 && parallel && s.previous == nil && !equivalent {
 			if err := s.walkInitialRoot(scope); err != nil {
 				return Snapshot{}, err
 			}
@@ -758,7 +758,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		if s.journal != nil {
-			s.journal.watchDirectory(physical)
+			s.journal.watchOpenedDirectory(physical, opened)
 		}
 		for _, ancestor := range ancestors {
 			if os.SameFile(ancestor, opened) {
@@ -894,6 +894,11 @@ func (s *scanner) observeFile(parent *os.Root, name, logical, physical string, i
 	if shallow {
 		headerLimit = s.options.goHeaderLimit(logical)
 	}
+	if headerLimit == 0 && s.journal != nil && info.Size() <= budget {
+		if file, after, read := s.journal.readFile(s.ctx, parent, name, physical, info, beforeIdentity, s.buffer[:]); read {
+			return s.recordHashedFile(logical, physical, after, file)
+		}
+	}
 	if headerLimit == 0 {
 		digest, after, err = safefs.HashObservedFile(s.ctx, parent, name, info, budget, s.buffer[:])
 	} else {
@@ -938,7 +943,7 @@ func (s *scanner) watchFile(parent *os.Root, name, logical, physical string, obs
 	if s.journal == nil {
 		return nil
 	}
-	err := s.journal.watchFile(s.ctx, parent, name, physical, observed, expected, file)
+	err := s.journal.watchFile(s.ctx, parent, name, physical, observed, expected, file, s.buffer[:])
 	if err != nil && s.ctx.Err() == nil && !GoInputName(filepath.Base(logical)) {
 		return nil
 	}

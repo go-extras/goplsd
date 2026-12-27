@@ -455,6 +455,15 @@ func (s *session) observeInputs(ctx context.Context, previous watch.Snapshot, tr
 	return watch.ScanReuse(ctx, s.watchOptions, previous)
 }
 
+// inputsAfterFence looks at the inputs once more after native has taken up the
+// snapshot.
+func (s *session) inputsAfterFence(ctx context.Context, snapshot watch.Snapshot) (watch.Snapshot, error) {
+	if s.refreshInputs != nil {
+		return s.refreshInputs.ObserveUndisturbed(ctx)
+	}
+	return watch.ScanReuse(ctx, s.watchOptions, snapshot)
+}
+
 func (s *session) recordInputScan(snapshot watch.Snapshot) {
 	s.mu.Lock()
 	s.info.DiskScans++
@@ -571,7 +580,7 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 	}
 	finished()
 	finished = trace.begin(refreshStageVerify)
-	after, err := watch.ScanReuse(ctx, s.watchOptions, snapshot)
+	after, err := s.inputsAfterFence(ctx, snapshot)
 	finished()
 	if err != nil {
 		return err

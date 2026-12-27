@@ -278,7 +278,7 @@ func (s *scanner) leaveCheckoutOut(directory *os.Root, info fs.FileInfo, logical
 	}
 	if err == nil && nested && s.journal != nil {
 		// The journal has to notice when the Git metadata goes away.
-		s.journal.watchDirectory(physical)
+		s.journal.watchOpenedDirectory(physical, info)
 		nested, err = nestedCheckout(directory)
 	}
 	if err != nil {
