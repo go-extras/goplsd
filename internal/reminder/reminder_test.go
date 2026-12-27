@@ -686,6 +686,45 @@ func TestOneReminderForCallsAtTheSameTime(t *testing.T) {
 	}
 }
 
+// An agent that uses goplsd gets the next reminder sooner.
+func TestShorterPauseForAUserOfGoplsd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tool string
+		input      toolInput
+		uses       bool
+	}{
+		{"shell command", "Bash", toolInput{"command": "cd app && goplsd query NewLease | head -50"}, true},
+		{"tool", "mcp__plugin_goplsd_goplsd__go_search", toolInput{"query": "NewLease"}, true},
+		{"other command of goplsd", "Bash", toolInput{"command": "goplsd status"}, false},
+		{"its name in a text", "Bash", toolInput{"command": "echo goplsd query NewLease"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			app := filepath.Join(project(c), "app")
+			marks := filepath.Join(c.TempDir(), "reminders")
+			now := time.Now()
+			search := func(session string, after time.Duration) bool {
+				return run(c, marks, session, app, "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, now.Add(after)) != ""
+			}
+			c.Assert(search("one", 0), qt.IsTrue)
+			c.Assert(run(c, marks, "one", app, tc.tool, tc.input, now.Add(30*time.Second)), qt.Equals, "")
+			c.Assert(search("one", time.Minute), qt.IsFalse)
+			c.Assert(search("one", 3*time.Minute), qt.Equals, tc.uses)
+			c.Assert(search("one", 4*time.Minute), qt.IsFalse)
+			c.Assert(search("one", 6*time.Minute), qt.Equals, tc.uses)
+			// The use says nothing about another agent.
+			c.Assert(search("two", 6*time.Minute), qt.IsTrue)
+			c.Assert(search("two", 9*time.Minute), qt.IsFalse)
+			// After half an hour without another question, the pause is the longer one.
+			c.Assert(search("one", 32*time.Minute), qt.IsTrue)
+			c.Assert(search("one", 35*time.Minute), qt.IsFalse)
+			c.Assert(search("one", 43*time.Minute), qt.IsTrue)
+		})
+	}
+}
+
 func TestPauseBetweenReminders(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

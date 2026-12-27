@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -41,6 +40,10 @@ const (
 	// pause is the time without a reminder after one. An agent that prefers
 	// its own way must not read the same text at every command.
 	pause = 10 * time.Minute
+	// usersPause replaces the pause for an agent that has used goplsd in the time
+	// of recentUse. It has shown that the text helps it.
+	usersPause = 2 * time.Minute
+	recentUse  = 30 * time.Minute
 	// forget is the age at which the mark of a session is removed.
 	forget   = 24 * time.Hour
 	maxInput = 1 << 20
@@ -153,6 +156,11 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	default:
 		return nil
 	}
+	if c.asksGoplsd(s.Environment) {
+		if err := noteUse(s.Marks, c.agent(), s.Now); err != nil {
+			return err
+		}
+	}
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
 		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
 	}
@@ -175,11 +183,14 @@ func writeIfDue(stdout io.Writer, text, topic string, c call, s Session) (writte
 	if text == "" {
 		return false, nil
 	}
-	session := c.Session + "\x00" + c.Agent
+	session, wait := c.agent(), pause
+	if usedLately(s.Marks, session, s.Now) {
+		wait = usersPause
+	}
 	if topic != "" {
 		session += "\x00" + topic
 	}
-	due, err := mark(s.Marks, session, s.Now)
+	due, err := mark(s.Marks, session, s.Now, wait)
 	if err != nil || !due {
 		return false, err
 	}
@@ -544,7 +555,7 @@ func readSource(ctx context.Context, file string) ([]byte, error) {
 
 // mark reports whether a session is due for a reminder, and notes the time.
 // The name of its file is a hash, and the file is empty.
-func mark(dir, session string, now time.Time) (bool, error) {
+func mark(dir, session string, now time.Time, wait time.Duration) (bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, err
 	}
@@ -552,24 +563,30 @@ func mark(dir, session string, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	due, err := markIn(root, session, now)
+	due, err := markIn(root, session, now, wait)
 	return due, errors.Join(err, root.Close())
 }
 
 // markIn uses one file for each period with the length of the pause. Several
 // calls of a session can run at the same time, and only one of them creates the
 // file. It never changes later, so its removal cannot take a new mark away.
-func markIn(root *os.Root, session string, now time.Time) (bool, error) {
-	sum := sha256.Sum256([]byte(session))
-	period := now.UnixNano() / int64(pause)
-	name := func(period int64) string { return hex.EncodeToString(sum[:16]) + "-" + strconv.FormatInt(period, 10) }
-	switch info, err := root.Lstat(name(period - 1)); {
-	case err == nil && now.Sub(info.ModTime()) < pause:
-		return false, nil
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return false, err
+func markIn(root *os.Root, session string, now time.Time, wait time.Duration) (bool, error) {
+	name := func(length time.Duration, back int64) string {
+		return fmt.Sprintf("%s-%d-%d", markName(session), int(length.Minutes()), now.UnixNano()/int64(length)-back)
 	}
-	file, err := root.OpenFile(name(period), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	// The pause can have changed since the last reminder.
+	for _, length := range []time.Duration{pause, usersPause} {
+		for back := range int64(wait/length) + 2 {
+			switch info, err := root.Lstat(name(length, back)); {
+			case err == nil && now.Sub(info.ModTime()) < wait:
+				return false, nil
+			case err != nil && !errors.Is(err, fs.ErrNotExist):
+				return false, err
+			}
+		}
+	}
+	mark := name(wait, 0)
+	file, err := root.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}
@@ -579,10 +596,51 @@ func markIn(root *os.Root, session string, now time.Time) (bool, error) {
 	if err := file.Close(); err != nil {
 		return false, err
 	}
-	if err := root.Chtimes(name(period), now, now); err != nil {
+	if err := root.Chtimes(mark, now, now); err != nil {
 		return false, err
 	}
 	return true, removeOld(root, now)
+}
+
+func markName(session string) string {
+	sum := sha256.Sum256([]byte(session))
+	return hex.EncodeToString(sum[:16])
+}
+
+// agent tells the agents of a session apart.
+func (c call) agent() string { return c.Session + "\x00" + c.Agent }
+
+// asksGoplsd reports whether an agent asks goplsd in this call.
+func (c call) asksGoplsd(environment func(string) (string, bool)) bool {
+	if c.Tool != "Bash" {
+		return strings.HasPrefix(c.Tool, "mcp__")
+	}
+	return slices.ContainsFunc(parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment}), func(command command) bool {
+		name, arguments := program(&command)
+		return name == "goplsd" && len(arguments) != 0 && arguments[0].text == "query"
+	})
+}
+
+// noteUse keeps the time of the last question to goplsd in an empty file.
+func noteUse(dir, agent string, now time.Time) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	name := markName(agent) + "-used"
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		err = errors.Join(file.Close(), root.Chtimes(name, now, now))
+	}
+	return errors.Join(err, root.Close())
+}
+
+func usedLately(dir, agent string, now time.Time) bool {
+	info, err := os.Lstat(filepath.Join(dir, markName(agent)+"-used"))
+	return err == nil && now.Sub(info.ModTime()) < recentUse
 }
 
 func removeOld(root *os.Root, now time.Time) error {

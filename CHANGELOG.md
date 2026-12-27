@@ -33,6 +33,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   example on a busy machine, goplsd answers from the source files. The answer says that it
   is partial. Before, the agent got only an error. In `goplsd query` with many questions, a
   few slow ones no longer make the others fail.
+- The plugin reminds an agent that has used goplsd in the last half hour every two minutes
+  in place of ten, if it searches Go files with `grep` or `sed` again.
 - `goplsd query` answers questions of different kinds for a loaded project at the same time.
 - An answer during the load of a project tells how long the project has been loading. With
   `goplsd query`, the time began again with each question.

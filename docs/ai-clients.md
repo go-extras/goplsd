@@ -227,10 +227,11 @@ which the session started, unless they name another one. If the shell of the
 agent is in another worktree, the agent gets a line with the `dir` to add.
 
 The plugin runs `goplsd remind` from `PATH`. It does not change, block or
-approve a command, and the command runs also if the reminder fails. A session
-gets at most one reminder about a search in 10 minutes. The commands are not stored and not
+approve a command, and the command runs also if the reminder fails. An agent
+gets at most one reminder about a search in 10 minutes, or in 2 minutes if it has
+used goplsd in the last half hour. The commands are not stored and not
 sent anywhere. The cache directory of goplsd only gets an empty file for each
-reminder, named by a hash of the session. The next reminder of any session
+reminder and for the last use of goplsd, named by a hash of the session. The next reminder of any session
 removes the files that are older than a day.
 
 If a command names or searches Go files, the hook also asks the running service
