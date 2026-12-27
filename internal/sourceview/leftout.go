@@ -190,7 +190,8 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	hint, supplement.Replaces = outcome.replaces(hint)
 	if err == nil && hint == "" {
 		wanted := l.view.withImports(ctx, missingIn(tool, params, outcome), params).without(supplement.found)
-		hint, err = l.inOwners(ctx, read, wanted, len(wanted.names) > 1)
+		several := len(wanted.names) > 1
+		hint, err = l.inOwners(ctx, read, wanted.without(slices.Collect(maps.Keys(outcome.instead()))), several)
 	}
 	supplement.Text += hint
 	said := Outcome{Texts: append(slices.Clone(outcome.Texts), hint)}
@@ -235,7 +236,7 @@ func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params
 		hint, err := l.hint(ctx, read, tool, params, part)
 		if err == nil && hint == "" {
 			wanted := l.view.withImports(ctx, missingIn(tool, params, part), params).without(supplement.found)
-			hint, err = l.inOwners(ctx, read, wanted, false)
+			hint, err = l.inOwners(ctx, read, wanted.without(slices.Collect(maps.Keys(part.instead()))), false)
 		}
 		if err != nil {
 			return all.upTo(i, several, err)
@@ -279,6 +280,10 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 			if params.File, err = l.declaration(ctx, read, params.Symbol, true); err != nil {
 				return Supplement{}, err
 			}
+		}
+		// The answer has the uses of another name. These files can have more.
+		if instead := outcome.instead()[plainName(params.Symbol)]; len(instead) == 1 && l.files[params.File].out == nil {
+			params.File, params.Symbol = "", instead[0]
 		}
 	}
 	switch tool {

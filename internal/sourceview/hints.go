@@ -71,7 +71,8 @@ func (o Outcome) split(symbols []string) []Outcome {
 		if i+1 < len(symbols) {
 			part, _, _ = strings.Cut(part, "\n"+symbols[i+1]+": ")
 		}
-		parts[i] = Outcome{Texts: []string{part}, Failed: !strings.HasPrefix(part, "References: ") && !strings.HasPrefix(part, "The object has ")}
+		parts[i] = Outcome{Texts: []string{part}}
+		parts[i].Failed = !strings.HasPrefix(part, "References: ") && !strings.HasPrefix(part, "The object has ") && len(parts[i].instead()) == 0
 	}
 	return parts
 }

@@ -91,9 +91,21 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 	meanings := used.meanings(names)
 	files, found, err := v.usesOf(ctx, tree, meanings)
 	absent := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return len(found[name]) != 0 })
-	notFound := ""
+	var unfound unfound
 	if err == nil {
-		notFound, err = v.notFound(ctx, tree, absent, meanings, len(absent) == len(names))
+		unfound, err = v.notFound(ctx, tree, absent, params.File, meanings)
+	}
+	// Without types, only a single close match is worth its uses.
+	followed := make(map[string][]string)
+	for _, near := range unfound.near {
+		if len(near) == 1 && show == showReferences {
+			followed[near[0].qualifiedName()] = []string{near[0].importPath + "." + near[0].name}
+		}
+	}
+	var nearFiles []*using
+	var nearFound map[string][]place
+	if err == nil && len(followed) != 0 {
+		nearFiles, nearFound, err = v.usesOf(ctx, tree, followed)
 	}
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
@@ -118,14 +130,26 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 			v.writeUses(&text, name, meant, files, show, len(names))
 		}
 	}
-	missing := "symbols of dependencies and the standard library"
-	if len(absent) == len(names) {
-		if notFound == "" {
-			return Answer{}, ErrNoAnswer // The symbol can be one of a dependency.
+	for _, name := range absent {
+		near := unfound.near[name]
+		if len(near) == 0 {
+			continue
 		}
-		return Answer{Text: notFound, CanMiss: tree.canMiss(missing)}, nil
+		text.WriteString(insteadOf(name, near))
+		if instead := near[0].qualifiedName(); len(near) == 1 && len(nearFound[instead]) != 0 {
+			v.writeUses(&text, instead, nearFound[instead], nearFiles, show, len(names))
+		} else {
+			text.WriteString(v.placeList(near, nil))
+		}
 	}
-	text.WriteString(notFound)
+	missing := "symbols of dependencies and the standard library"
+	if len(absent) == len(names) && len(unfound.near) == 0 {
+		if unfound.unclear {
+			return Answer{}, ErrNoAnswer
+		}
+		return Answer{Text: unfound.text(), CanMiss: tree.canMiss(missing)}, nil
+	}
+	text.WriteString(unfound.text())
 	switch {
 	case show == showReferences || params.Depth == 1:
 	case show == showCallees:
