@@ -76,7 +76,7 @@ func TestMountElsewhereDuringAScanKeepsItsJournal(t *testing.T) {
 			c.Assert(got.Revision, qt.Equals, snapshot.Revision)
 			c.Assert(tracked != nil, qt.Equals, tc.journal)
 			if tracked == nil {
-				c.Assert(got.HashedBytes, qt.Equals, int64(0)) // The files need no other read.
+				c.Assert(got.HashedBytes, qt.Equals, snapshot.HashedBytes) // Another scan has read the files.
 				return
 			}
 			current, err := tracked.Current(t.Context())

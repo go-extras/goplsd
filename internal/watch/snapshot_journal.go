@@ -55,12 +55,7 @@ func finishTrackedScan(ctx context.Context, options Options, previous, snapshot 
 		return Snapshot{}, nil, err
 	}
 	// The observation saw a change during the inventory. Start a new
-	// portable proof from the previously published inputs, not this scan. A
-	// first scan has none. Its files then need the same checks as any
-	// inventory, but not another read.
-	if previous.Revision == "" {
-		previous = snapshot
-	}
+	// portable proof from the previously published inputs, not this scan.
 	snapshot, err = ScanReuse(ctx, options, previous)
 	return snapshot, nil, err
 }

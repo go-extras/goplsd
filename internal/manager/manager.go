@@ -685,7 +685,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			return err
 		}
 		if m.observed(e) {
-			subscriptions.ObserveWith(func(ctx context.Context) (watch.Snapshot, error) { return m.scan(ctx, e) })
+			subscriptions.ObserveWith(func(ctx context.Context) (watch.Snapshot, error) { return m.observeUndisturbed(ctx, e) })
 		}
 		m.mu.Lock()
 		if !e.spec.Indexed && m.shardUses[e.spec.ShardKey] >= m.options.MaxSessionsPerShard {
