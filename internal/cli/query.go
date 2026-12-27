@@ -142,20 +142,38 @@ func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer, buil
 	for i, argument := range opt.questions {
 		queries[i] = opt.question(argument)
 	}
-	text, answered, cut, err := ask(ctx, opt, queries, build)
+	answer, err := ask(ctx, opt, queries, build)
 	if err != nil {
 		return fail(stderr, withoutService(err), exitFailure)
 	}
-	if !answered {
+	if answer.failed {
 		// The text has the words of the MCP tools.
-		write(stderr, stderr, text+"\nIn goplsd query, -C sets dir, --search is go_search, and --tests sets include_tests.\n")
+		write(stderr, stderr, answer.text+"\nIn goplsd query, -C sets dir, --search is go_search, and --tests sets include_tests.\n")
 		return exitFailure
 	}
-	if code := write(stdout, stderr, text+"\n"); code != exitOK || !cut {
-		return code
+	return writeAnswer(stdout, stderr, answer.text+"\n", answer, "Ask for less in one command.")
+}
+
+// queryAnswer is an answer of the service.
+type queryAnswer struct {
+	text       string
+	failed     bool // No question has an answer.
+	cut        bool
+	incomplete bool // There was no time to find all errors.
+}
+
+// writeAnswer repeats the notes in the text for standard error, because a
+// filter such as grep hides them. Without a line about an error, an agent would
+// take the packages for checked.
+func writeAnswer(stdout, stderr io.Writer, text string, answer queryAnswer, shorter string) int {
+	code := write(stdout, stderr, text)
+	if code == exitOK && answer.incomplete {
+		code = write(stderr, stderr, "goplsd: There was no time for a complete check. The line with INCOMPLETE says what is missing. Repeat the command for the rest.\n")
 	}
-	// A filter such as grep hides the note in the text.
-	return write(stderr, stderr, "goplsd: The answer is long, so a part of it is cut. Ask for less in one command.\n")
+	if code == exitOK && answer.cut {
+		code = write(stderr, stderr, "goplsd: The answer is long, so a part of it is cut. "+shorter+"\n")
+	}
+	return code
 }
 
 // withoutService says what helps if the command cannot reach the service.
@@ -401,44 +419,46 @@ func projectDir(ctx context.Context, dir string) string {
 
 // ask sends the questions to the service as an MCP client. The project of the
 // directory loads or stays loaded as for any other client.
-func ask(ctx context.Context, opt queryOptions, queries []queryQuestion, build version.Info) (text string, answered, cut bool, resultErr error) {
+func ask(ctx context.Context, opt queryOptions, queries []queryQuestion, build version.Info) (answer queryAnswer, resultErr error) {
 	// With a look-up, the service can register the project. The look-up itself
 	// finds none, because each call names its directory.
 	request := service.Request{Version: service.ProtocolVersion, Operation: "mcp", Lookup: rand.Text(),
 		Selection: bridge.Selection{CWD: opt.dir, Multi: true, Resilient: true}}
 	conn, reader, reply, err := send(ctx, opt.runtimeDir, request)
 	if err != nil {
-		return "", false, false, err
+		return queryAnswer{}, err
 	}
 	if reply.Error != nil {
-		return "", false, false, errors.Join(fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message), closeSocket(conn))
+		return queryAnswer{}, errors.Join(fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message), closeSocket(conn))
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
-		return "", false, false, errors.Join(err, closeSocket(conn))
+		return queryAnswer{}, errors.Join(err, closeSocket(conn))
 	}
 	chosen, err := control(ctx, opt.runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "mcp.select", Lookup: request.Lookup, Selection: request.Selection})
 	if err == nil && chosen.Error != nil {
 		err = fmt.Errorf("%s: %s", chosen.Error.Code, chosen.Error.Message)
 	}
 	if err != nil {
-		return "", false, false, errors.Join(err, closeSocket(conn))
+		return queryAnswer{}, errors.Join(err, closeSocket(conn))
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "goplsd-query", Version: build.Version}, nil)
 	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(reader), Writer: conn}, nil)
 	if err != nil {
-		return "", false, false, errors.Join(err, closeSocket(conn))
+		return queryAnswer{}, errors.Join(err, closeSocket(conn))
 	}
 	defer func() { resultErr = errors.Join(resultErr, session.Close()) }()
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: queryTool, Meta: mcp.Meta{bridge.ShellKey: true}, Arguments: map[string]any{"queries": queries, "dir": projectDir(ctx, opt.dir)}})
 	if err != nil {
-		return "", false, false, err
+		return queryAnswer{}, err
 	}
-	var answer strings.Builder
+	var text strings.Builder
 	for _, content := range result.Content {
 		if part, ok := content.(*mcp.TextContent); ok {
-			answer.WriteString(part.Text)
+			text.WriteString(part.Text)
 		}
 	}
-	_, cut = result.Meta[bridge.ShellKey]
-	return strings.TrimRight(answer.String(), "\n"), !result.IsError, cut, nil
+	answer = queryAnswer{text: strings.TrimRight(text.String(), "\n"), failed: result.IsError}
+	_, answer.cut = result.Meta[bridge.ShellKey]
+	_, answer.incomplete = result.Meta[bridge.IncompleteKey]
+	return answer, nil
 }

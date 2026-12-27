@@ -14,6 +14,26 @@ import (
 	"github.com/go-extras/goplsd/internal/version"
 )
 
+// The answer often goes to a filter, which hides the notes in the text.
+func TestNotesForStandardError(t *testing.T) {
+	const incomplete, cut = "goplsd: There was no time for a complete check. The line with INCOMPLETE says what is missing. Repeat the command for the rest.\n", "goplsd: The answer is long, so a part of it is cut. Ask for less.\n"
+	for _, test := range []struct {
+		answer queryAnswer
+		want   string
+	}{
+		{queryAnswer{}, ""},
+		{queryAnswer{incomplete: true}, incomplete},
+		{queryAnswer{cut: true}, cut},
+		{queryAnswer{cut: true, incomplete: true}, incomplete + cut},
+	} {
+		c := qt.New(t)
+		var stdout, stderr strings.Builder
+		c.Check(writeAnswer(&stdout, &stderr, "text\n", test.answer, "Ask for less."), qt.Equals, exitOK)
+		c.Check(stdout.String(), qt.Equals, "text\n")
+		c.Check(stderr.String(), qt.Equals, test.want)
+	}
+}
+
 func TestQueryQuestions(t *testing.T) {
 	c := qt.New(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())

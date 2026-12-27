@@ -31,6 +31,15 @@ const MinimumSequenceKey = "go-extras.github.io/goplsd/minSequence"
 // line for each result, and no declarations of the standard library.
 const briefKey = "go-extras.github.io/gopls/brief"
 
+// The engine answers a question for errors before this Unix time in
+// milliseconds, even if it has not checked all packages. Its answer says so in
+// a line that begins with incompleteErrors.
+const (
+	deadlineKey      = "go-extras.github.io/gopls/deadline"
+	incompleteErrors = "INCOMPLETE: "
+	maxErrorReserve  = 5 * time.Second // to write the errors and to deliver them
+)
+
 // Selection is immutable launcher intent. Client roots are consulted only when
 // no explicit root/context was selected. CWD is captured by the launcher once.
 type Selection struct {
@@ -536,7 +545,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		case binding == nil:
 			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		default:
-			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
+			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(ctx, params.Name, params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 		}
 		if err != nil {
@@ -640,8 +649,9 @@ func (c *connection) pinResult(ctx context.Context, binding Binding, meta manage
 }
 
 // callMeta asks for short answers on a connection for an agent, which pays for
-// every byte. All others compare or parse the texts of gopls.
-func (c *connection) callMeta(meta mcp.Meta) mcp.Meta {
+// every byte, and for the errors that are found in time. All others compare or
+// parse the texts of gopls.
+func (c *connection) callMeta(ctx context.Context, tool string, meta mcp.Meta) mcp.Meta {
 	if !c.selection.Resilient {
 		return meta
 	}
@@ -651,6 +661,12 @@ func (c *connection) callMeta(meta mcp.Meta) mcp.Meta {
 	}
 	if _, chosen := meta[briefKey]; !chosen {
 		meta[briefKey] = true
+	}
+	if end, ok := ctx.Deadline(); ok && tool == errorTool {
+		at := float64(end.Add(-min(maxErrorReserve, time.Until(end)/5)).UnixMilli())
+		if earlier, ok := meta[deadlineKey].(float64); !ok || at < earlier {
+			meta[deadlineKey] = at
+		}
 	}
 	return meta
 }
@@ -823,7 +839,7 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 	if err != nil {
 		return nil, manager.Metadata{}, binding, err
 	}
-	result, metadata, err := binding.CallTool(ctx, &mcp.CallToolParams{Name: arguments.Tool, Arguments: arguments.Arguments, Meta: c.callMeta(params.Meta)}, minimum)
+	result, metadata, err := binding.CallTool(ctx, &mcp.CallToolParams{Name: arguments.Tool, Arguments: arguments.Arguments, Meta: c.callMeta(ctx, arguments.Tool, params.Meta)}, minimum)
 	return result, metadata, binding, err
 }
 

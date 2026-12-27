@@ -529,7 +529,11 @@ is one that follows each question, as in `a.go --errors b.go --errors`.
 `--errors` always covers the whole module, so one question after an edit is
 enough: `goplsd query --errors`. With files or packages, the answer also has what
 `go vet` and the other checks of gopls find in them, for example with
-`goplsd query ./internal/store --errors`.
+`goplsd query ./internal/store --errors`. It is useful to name the files that you
+have changed: goplsd checks their packages first, then those that import them. If
+the time of a call is not enough for the whole module, the answer has the errors
+found so far and begins with `INCOMPLETE`. The command says so on standard error,
+too. Repeat it for the rest: goplsd keeps the results of the finished packages.
 
 The names of `go_query` work, too, such as `--references`, `--diagnostics`,
 `--include-tests` and `--show callers,callees`. There is no flag for build tags. The
@@ -889,6 +893,7 @@ because goplsd always refuses it. Run `govulncheck ./...` in a shell.
 | `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
 | "goplsd cannot read" a directory "until the user allows it in macOS" | Answer the macOS dialog about `goplsd`, or allow the access in System Settings > Privacy & Security > Files and Folders. It can come back [after an update](install.md#cache-access-at-login). |
 | "The call took too long and was stopped" | The call reached the limit of 30 seconds. Repeat it: goplsd keeps what it has loaded, so the next call is usually faster. If it does not help, ask about one package or one file. |
+| The errors begin with `INCOMPLETE` | There was no time to check all packages, for example after an edit of a package that many others import. The other packages can have errors, too. Repeat the call: goplsd goes on with the rest. |
 | An answer begins with `PARTIAL ANSWER` | The project is not loaded, or the complete answer took too long. The answer comes from the source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. If the text says that the build leaves out the file, a repeated call gives the same answer: see the next row. |
 | A symbol is only found in "files that the build … leaves out" | The file is for another platform or needs a build tag. The text gives the setting. Add a [profile](runtime.md#profiles-and-dependency-scope) with it for answers with type information. |
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
