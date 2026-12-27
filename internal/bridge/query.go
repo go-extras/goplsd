@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 // queryTool answers several questions in one call. An agent would otherwise
@@ -83,7 +85,9 @@ type queryPart struct {
 	note      string // before an answer that is not exactly what the question asks for
 	advice    string // after a failure
 	failed    bool
-	loading   bool // It failed because the project is not loaded yet.
+	loading   bool        // It failed because the project is not loaded yet.
+	answered  bool        // No other call is necessary.
+	separate  []queryPart // the questions that this one joins
 	forget    func()
 }
 
@@ -140,7 +144,17 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		defer stop()
 		answering = withSourceReserve(answering)
 	}
-	c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
+	answerAll := func(parts []queryPart) {
+		c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
+	}
+	parts = c.joinErrors(parts)
+	answerAll(parts)
+	// A file that does not exist, or one of another project, must not take the
+	// answer from the others.
+	if again, split := separated(parts); split && answering.Err() == nil {
+		parts = again
+		answerAll(parts)
+	}
 	forget := func(sent bool) {
 		for _, part := range parts {
 			if part.forget != nil && !sent {
@@ -190,11 +204,15 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 	for i := range parts {
 		part := &parts[i]
 		switch {
-		case part.failed:
+		case part.failed || part.answered:
 		case part.needsNoProject():
 			all.Go(func() { within(c.sourceParts, part) })
 		case attached && part.arguments["dir"] == nil && !part.selectsProject():
-			all.Go(func() { within(c.parts, part) })
+			slots := c.parts
+			if slices.Contains(c.sourceTools(), part.tool) {
+				slots = c.sourceParts // Slow questions without a partial answer must not take their time.
+			}
+			all.Go(func() { within(slots, part) })
 		case slices.Contains(c.sourceTools(), part.tool):
 			all.Go(func() {
 				early := time.NewTimer(patience(ctx))
@@ -368,7 +386,6 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 		}
 		parts = append(parts, next...)
 	}
-	parts = joinErrors(parts)
 	if len(parts) > maxQueryParts {
 		return nil, fmt.Sprintf("This call asks for %d answers, and the limit is %d. Make several calls.", len(parts), maxQueryParts)
 	}
@@ -377,7 +394,7 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 
 // joinErrors makes one question of those for the errors in a module. The tool
 // lists the errors of all packages each time.
-func joinErrors(parts []queryPart) []queryPart {
+func (c *connection) joinErrors(parts []queryPart) []queryPart {
 	first := make(map[string]int) // of each module
 	joined := make([]queryPart, 0, len(parts))
 	for _, part := range parts {
@@ -385,29 +402,79 @@ func joinErrors(parts []queryPart) []queryPart {
 			joined = append(joined, part)
 			continue
 		}
-		files, _ := part.arguments["files"].([]string) //nolint:errcheck // Without files, it asks for the module.
-		dir, _ := part.arguments["dir"].(string)       //nolint:errcheck // As above.
-		module := dir
-		if len(files) != 0 {
-			if path := absolutePath(files[0]); path != "" {
-				module = moduleOf(path)
-			}
-		}
+		module := c.moduleOfErrors(part)
 		at, known := first[module]
 		if !known {
 			first[module] = len(joined)
 			joined = append(joined, part)
 			continue
 		}
-		number, title, _ := strings.Cut(part.title, ". ")
-		numbers, titles, _ := strings.Cut(joined[at].title, ". ")
-		joined[at].title = numbers + ", " + number + ". " + titles + ", " + strings.TrimPrefix(title, errorTitle)
-		if len(files) != 0 {
-			others, _ := joined[at].arguments["files"].([]string) //nolint:errcheck // As above.
-			joined[at].arguments["files"] = append(slices.Clip(others), files...)
-		}
+		joined[at] = joined[at].join(part)
 	}
 	return joined
+}
+
+// moduleOfErrors returns the directory of the module that a question for errors
+// is about. Files of the project can have a relative path.
+func (c *connection) moduleOfErrors(part queryPart) string {
+	files, _ := part.arguments["files"].([]string) //nolint:errcheck // Without files, it asks for the module.
+	within, _ := part.arguments["dir"].(string)    //nolint:errcheck // Without it, this is the own project.
+	if len(files) != 0 && absolutePath(files[0]) != "" {
+		within = files[0]
+	}
+	if within = absolutePath(within); within == "" {
+		within = c.inProject(".")
+	}
+	if within == "" {
+		return "" // The project is not known yet.
+	}
+	directory := cmp.Or(moduleOf(within), within)
+	if canonical, err := project.CanonicalPath(directory); err == nil {
+		return canonical
+	}
+	return directory
+}
+
+// join adds a question for errors to another one about the same module. It keeps
+// both, for the case that one of them has no answer.
+func (p queryPart) join(other queryPart) queryPart {
+	joined := p
+	joined.separate = append(slices.Clip(p.separate), other)
+	if len(p.separate) == 0 {
+		joined.separate = []queryPart{p, other}
+	}
+	number, title, _ := strings.Cut(other.title, ". ")
+	numbers, titles, _ := strings.Cut(p.title, ". ")
+	joined.title = numbers + ", " + number + ". " + titles + ", " + strings.TrimPrefix(title, errorTitle)
+	joined.arguments = maps.Clone(p.arguments)
+	files, _ := p.arguments["files"].([]string)      //nolint:errcheck // Without files, it asks for the module.
+	others, _ := other.arguments["files"].([]string) //nolint:errcheck // As above.
+	if files = slices.Concat(files, others); len(files) != 0 {
+		joined.arguments["files"] = files
+	}
+	if directory, ok := other.arguments["dir"]; ok {
+		joined.arguments["dir"] = directory // for the relative paths
+	}
+	return joined
+}
+
+// separated replaces the joined questions without an answer by those that they
+// consist of. It reports whether there are any.
+func separated(parts []queryPart) ([]queryPart, bool) {
+	var next []queryPart
+	split := false
+	for _, part := range parts {
+		if part.failed && !part.loading && len(part.separate) != 0 {
+			if part.forget != nil {
+				part.forget()
+			}
+			next, split = append(next, part.separate...), true
+			continue
+		}
+		part.answered = true
+		next = append(next, part)
+	}
+	return next, split
 }
 
 // selectsProject reports whether the arguments have an absolute path. It can

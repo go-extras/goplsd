@@ -45,7 +45,8 @@ question, as in a.go --errors b.go --errors:
   --callees      the functions that it calls
   --source       the source, together with the others, or of a whole file
   --errors       the compiler errors of the module, and what go vet finds in
-                 these files or packages; goplsd query --errors needs neither
+                 these files or packages; goplsd query --errors and a pattern
+                 such as ./... are only about the module
   --search       the questions are parts of names
   --package      the questions are import paths: the API of these packages
 

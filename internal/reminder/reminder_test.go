@@ -665,6 +665,25 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 	}
 }
 
+// The agent needs the directory also if the time of its call cannot be noted.
+func TestCallAboutAnotherWorktreeWithoutACache(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app := filepath.Join(project(c), "app")
+	fix := filepath.Join(c.TempDir(), "fix")
+	c.Assert(os.Mkdir(fix, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(fix, "go.mod"), nil, 0o600), qt.IsNil)
+	marks := filepath.Join(c.TempDir(), "file")
+	c.Assert(os.WriteFile(marks, nil, 0o600), qt.IsNil)
+	call, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "one", "cwd": fix,
+		"tool_name": "mcp__goplsd__go_search", "tool_input": map[string]any{"query": "Lease"}})
+	c.Assert(err, qt.IsNil)
+	var out strings.Builder
+	err = reminder.Run(c.Context(), strings.NewReader(string(call)), &out, reminder.Session{Project: app, Marks: marks, Now: time.Now()})
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(out.String(), qt.Contains, "additionalContext")
+}
+
 func TestOneReminderForCallsAtTheSameTime(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

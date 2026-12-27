@@ -157,13 +157,12 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 	default:
 		return nil
 	}
+	var noted error // It must not keep the agent from its answer.
 	if c.asksGoplsd(s.Environment) {
-		if err := noteUse(s.Marks, c.agent(), s.Now); err != nil {
-			return err
-		}
+		noted = noteUse(s.Marks, c.agent(), s.Now)
 	}
 	if text := wrongPlace(ctx, c, s.Project); text != "" {
-		return write(stdout, c.Event, text) // Each such answer is about the wrong code.
+		return errors.Join(write(stdout, c.Event, text), noted) // Each such answer is about the wrong code.
 	}
 	lookups, modules := c.search(ctx, s.Environment)
 	written, err := writeIfDue(stdout, c.remind(lookups, s.Project), "", c, s)
@@ -175,7 +174,7 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer, s Session) erro
 			s.Load(ctx, module)
 		}
 	}
-	return err
+	return errors.Join(err, noted)
 }
 
 // writeIfDue writes a reminder, if there is one. Each topic has a pause of its
@@ -568,25 +567,24 @@ func mark(dir, session string, now time.Time, wait time.Duration) (bool, error) 
 	return due, errors.Join(err, root.Close())
 }
 
-// markIn uses one file for each period with the length of the pause. Several
+// markIn uses one file for each period with the length of the shorter pause. Several
 // calls of a session can run at the same time, and only one of them creates the
 // file. It never changes later, so its removal cannot take a new mark away.
 func markIn(root *os.Root, session string, now time.Time, wait time.Duration) (bool, error) {
-	name := func(length time.Duration, back int64) string {
-		return fmt.Sprintf("%s-%d-%d", markName(session), int(length.Minutes()), now.UnixNano()/int64(length)-back)
+	// The names do not depend on the pause of an agent, which can change
+	// between two calls at the same time.
+	name := func(back int64) string {
+		return fmt.Sprintf("%s-%d", markName(session), now.UnixNano()/int64(usersPause)-back)
 	}
-	// The pause can have changed since the last reminder.
-	for _, length := range []time.Duration{pause, usersPause} {
-		for back := range int64(wait/length) + 2 {
-			switch info, err := root.Lstat(name(length, back)); {
-			case err == nil && now.Sub(info.ModTime()) < wait:
-				return false, nil
-			case err != nil && !errors.Is(err, fs.ErrNotExist):
-				return false, err
-			}
+	for back := range int64(wait/usersPause) + 2 {
+		switch info, err := root.Lstat(name(back)); {
+		case err == nil && now.Sub(info.ModTime()) < wait:
+			return false, nil
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return false, err
 		}
 	}
-	mark := name(wait, 0)
+	mark := name(0)
 	file, err := root.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
