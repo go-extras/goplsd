@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -86,8 +87,10 @@ type queryPart struct {
 	advice    string // after a failure
 	failed    bool
 	loading   bool        // It failed because the project is not loaded yet.
-	answered  bool        // No other call is necessary.
 	separate  []queryPart // the questions that this one joins
+	split     bool        // They have their own answers.
+	position  int         // among the questions
+	pattern   string      // the directory of a pattern such as sub/...
 	forget    func()
 }
 
@@ -144,17 +147,20 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		defer stop()
 		answering = withSourceReserve(answering)
 	}
-	answerAll := func(parts []queryPart) {
-		c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
-	}
-	parts = c.joinErrors(parts)
-	answerAll(parts)
-	// A file that does not exist, or one of another project, must not take the
-	// answer from the others.
-	if again, split := separated(parts); split && answering.Err() == nil {
-		parts = again
-		answerAll(parts)
-	}
+	parts = c.joinErrors(c.locatePatterns(answering, parts))
+	c.answerParts(answering, parts, func(part *queryPart) {
+		c.answerPart(answering, part, params.Meta, minimum, short)
+		if !part.failed || part.loading || answering.Err() != nil {
+			return
+		}
+		// A file that does not exist, or one of another project, must not take
+		// the answer from the others.
+		for i := range part.separate {
+			part.split = true
+			c.answerPart(answering, &part.separate[i], params.Meta, minimum, short)
+		}
+	})
+	parts = separated(parts)
 	forget := func(sent bool) {
 		for _, part := range parts {
 			if part.forget != nil && !sent {
@@ -204,7 +210,7 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 	for i := range parts {
 		part := &parts[i]
 		switch {
-		case part.failed || part.answered:
+		case part.failed:
 		case part.needsNoProject():
 			all.Go(func() { within(c.sourceParts, part) })
 		case attached && part.arguments["dir"] == nil && !part.selectsProject():
@@ -386,6 +392,9 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 		}
 		parts = append(parts, next...)
 	}
+	for i := range parts {
+		parts[i].position = i
+	}
 	if len(parts) > maxQueryParts {
 		return nil, fmt.Sprintf("This call asks for %d answers, and the limit is %d. Make several calls.", len(parts), maxQueryParts)
 	}
@@ -398,7 +407,7 @@ func (c *connection) joinErrors(parts []queryPart) []queryPart {
 	first := make(map[string]int) // of each module
 	joined := make([]queryPart, 0, len(parts))
 	for _, part := range parts {
-		if part.tool != errorTool {
+		if part.tool != errorTool || part.failed {
 			joined = append(joined, part)
 			continue
 		}
@@ -458,23 +467,53 @@ func (p queryPart) join(other queryPart) queryPart {
 	return joined
 }
 
-// separated replaces the joined questions without an answer by those that they
-// consist of. It reports whether there are any.
-func separated(parts []queryPart) ([]queryPart, bool) {
-	var next []queryPart
-	split := false
+// separated replaces the joined questions without a common answer by those that
+// they consist of. The answers keep the order of the questions.
+func separated(parts []queryPart) []queryPart {
+	var all []queryPart
 	for _, part := range parts {
-		if part.failed && !part.loading && len(part.separate) != 0 {
-			if part.forget != nil {
-				part.forget()
-			}
-			next, split = append(next, part.separate...), true
+		if !part.split {
+			all = append(all, part)
 			continue
 		}
-		part.answered = true
-		next = append(next, part)
+		if part.forget != nil {
+			part.forget()
+		}
+		all = append(all, part.separate...)
 	}
-	return next, split
+	slices.SortStableFunc(all, func(a, b queryPart) int { return cmp.Compare(a.position, b.position) })
+	return all
+}
+
+// locatePatterns selects the module of a pattern such as sub/... by its
+// directory, which can have a module of its own.
+func (c *connection) locatePatterns(ctx context.Context, parts []queryPart) []queryPart {
+	for i := range parts {
+		part := &parts[i]
+		if part.pattern == "" {
+			continue
+		}
+		directory := absolutePath(part.pattern)
+		if directory == "" {
+			root, _ := part.arguments["dir"].(string) //nolint:errcheck // Without it, this is the own project.
+			if root = absolutePath(root); root != "" {
+				root = cmp.Or(moduleOf(root), root)
+			} else if err := c.awaitTarget(ctx); err == nil {
+				root = c.inProject(".")
+			}
+			if root == "" {
+				part.fail("The project is not known yet. Repeat the call.")
+				continue
+			}
+			directory = filepath.Join(root, part.pattern)
+		}
+		if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+			part.fail(fmt.Sprintf("`%s` is no directory.", filepath.ToSlash(directory)))
+			continue
+		}
+		part.arguments["dir"] = directory
+	}
+	return parts
 }
 
 // selectsProject reports whether the arguments have an absolute path. It can
@@ -644,8 +683,8 @@ const errorTitle = "diagnostics of "
 // one of the call.
 func errorsOfModule(directory string) queryPart {
 	part := queryPart{title: errorTitle + "the module", tool: errorTool, arguments: make(map[string]any)}
-	if absolutePath(directory) != "" {
-		part.arguments["dir"] = directory
+	if directory = filepath.Clean(directory); directory != "." {
+		part.pattern = directory
 	}
 	return part
 }

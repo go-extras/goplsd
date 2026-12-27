@@ -147,7 +147,7 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 // The tool for the errors lists those of the whole module each time.
 func TestQueryAboutErrors(t *testing.T) {
 	t.Parallel()
-	_, roots := checkouts(t, "main", "other")
+	_, roots := checkouts(t, "main", "other", "main/nested")
 	for _, name := range []string{"pkg", "above"} {
 		qt.New(t).Assert(os.Mkdir(filepath.Join(roots[0], name), 0o700), qt.IsNil)
 	}
@@ -157,7 +157,7 @@ func TestQueryAboutErrors(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
-		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots...)}, Selection{Root: roots[0]})
+		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots[2], roots[0], roots[1])}, Selection{Root: roots[0]})
 		defer closeClient()
 		for _, test := range []struct {
 			name    string
@@ -171,6 +171,9 @@ func TestQueryAboutErrors(t *testing.T) {
 			{name: "module", queries: []map[string]any{{"show": []string{"diagnostics"}}}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
 			{name: "pattern of the go command", queries: []map[string]any{errorsOf("./...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
 			{name: "pattern for a part of the module", queries: []map[string]any{errorsOf("pkg/...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern for a module below", queries: []map[string]any{errorsOf("nested/..."), errorsOf("a.go")}, want: askedFor(
+				`# 1. diagnostics of the module`, `nested {}`, ``, `# 2. diagnostics of a.go`, `main {"files":["a.go"]}`)},
+			{name: "pattern in another module", queries: []map[string]any{errorsOf("./...")}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "module and file", queries: []map[string]any{errorsOf("./..."), errorsOf("a.go")}, want: askedFor(`# 1, 2. diagnostics of the module, a.go`, `main {"files":["a.go"]}`)},
 			{name: "another module", queries: []map[string]any{errorsOf(in(1, "..."))}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "dir", queries: []map[string]any{{"show": []string{"diagnostics"}}}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
@@ -212,16 +215,35 @@ func TestErrorsWithoutAnAnswerForAllFiles(t *testing.T) {
 		}
 		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
 		defer closeClient()
-		var queries []map[string]any
-		for _, file := range []string{"a.go", "gone.go", "b.go"} {
-			queries = append(queries, map[string]any{"file": file, "show": []string{"diagnostics"}})
-		}
-		c.Assert(answer(t, client, queryTool, map[string]any{"queries": append(queries, map[string]any{"symbol": "G"})}), qt.Equals, askedFor(
+		errorsOf := func(file string) map[string]any { return map[string]any{"file": file, "show": []string{"diagnostics"}} }
+		// The answers keep the order of the questions.
+		queries := []map[string]any{errorsOf("a.go"), {"symbol": "G"}, errorsOf("gone.go"), errorsOf("b.go")}
+		c.Assert(answer(t, client, queryTool, map[string]any{"queries": queries}), qt.Equals, askedFor(
 			`# 1. diagnostics of a.go`, `main {"files":["a.go"]}`, ``,
-			`# 2. diagnostics of gone.go (failed)`, `no package metadata for gone.go`, ``,
-			`# 3. diagnostics of b.go`, `main {"files":["b.go"]}`, ``,
-			`# 4. source of G`, `main {"symbols":["G"]}`))
+			`# 2. source of G`, `main {"symbols":["G"]}`, ``,
+			`# 3. diagnostics of gone.go (failed)`, `no package metadata for gone.go`, ``,
+			`# 4. diagnostics of b.go`, `main {"files":["b.go"]}`))
 		c.Assert(router.calls.Load(), qt.Equals, int32(5)) // G only once
+
+		// The second try does not wait for a question that needs all the time.
+		withoutGone := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			if params.Name == callsTool {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return withoutGone(ctx, b, params)
+		}
+		queries = []map[string]any{{"symbol": "G", "show": []string{"callers"}}, errorsOf("a.go"), errorsOf("gone.go")}
+		text := answer(t, client, queryTool, map[string]any{"queries": queries})
+		c.Assert(text, qt.Contains, "# 1. callers of G (failed)\n")
+		c.Assert(text, qt.Contains, "# 2. diagnostics of a.go\nmain {")
+		// A directory that does not exist is no question about the own module.
+		absent := filepath.ToSlash(filepath.Join(roots[0], "absent"))
+		for _, pattern := range []string{"absent/...", absent + "/..."} {
+			c.Assert(answer(t, client, queryTool, map[string]any{"queries": []map[string]any{errorsOf(pattern), {"symbol": "G"}}}), qt.Contains,
+				"# 1. diagnostics of the module (failed)\n`"+absent+"` is no directory.\n")
+		}
 	})
 }
 

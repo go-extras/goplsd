@@ -253,7 +253,7 @@ func parseQuery(args []string) (queryOptions, error) {
 		opt.questions = []queryArgument{{flags: next}} // about the whole module
 	case len(opt.questions) == 0:
 		err = errors.New("query needs a name, a place or a file; run goplsd query --help")
-	case !plainQuestions && len(between[0]) == 0 && len(next) != 0 && !slices.ContainsFunc(between[1:], func(flags []string) bool { return !slices.Equal(flags, next) }):
+	case !plainQuestions && len(between[0]) == 0 && len(next) != 0 && !slices.ContainsFunc(between[1:], func(flags []string) bool { return !sameFlags(flags, next) }):
 		// In a.go --errors b.go --errors, each flag is for the question before it.
 		err = opt.endFlags(0, next, nil)
 	default:
@@ -272,6 +272,11 @@ func parseQuery(args []string) (queryOptions, error) {
 		opt.dir = canonical
 	}
 	return opt, nil
+}
+
+// sameFlags compares flags in any order. Each has them only once.
+func sameFlags(a, b []string) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(name string) bool { return !slices.Contains(b, name) })
 }
 
 // endFlags gives the flags after the last question to those from first on, which
@@ -334,7 +339,10 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 	}
 	// A pattern of the go command is no path. Windows ignores the dots at the
 	// end of a name and would find the directory.
-	if strings.HasSuffix(filepath.ToSlash(argument), "/...") {
+	if directory, all := strings.CutSuffix(filepath.ToSlash(argument), "/..."); all {
+		if directory = filepath.FromSlash(directory); directory != "." && !filepath.IsAbs(directory) {
+			argument = filepath.Join(opt.dir, directory) + "/..."
+		}
 		return queryQuestion{File: argument, Show: show}
 	}
 	tests := opt.tests && aboutCalls(show)

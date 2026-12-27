@@ -64,7 +64,10 @@ func TestQueryQuestions(t *testing.T) {
 		{"internal/store/store.go --errors", []queryQuestion{{File: in("internal/store/store.go"), Show: []string{"diagnostics"}}}},
 		{"--errors", []queryQuestion{{Show: []string{"diagnostics"}}}}, // of the whole module
 		{"./... --errors", []queryQuestion{{File: "./...", Show: []string{"diagnostics"}}}},
-		{"internal/... --errors", []queryQuestion{{File: "internal/...", Show: []string{"diagnostics"}}}},
+		{"internal/... --errors", []queryQuestion{{File: in("internal") + "/...", Show: []string{"diagnostics"}}}},
+		{"Open --errors --source Close --source --errors", []queryQuestion{
+			{Symbol: "Open", Show: []string{"source", "diagnostics"}}, {Symbol: "Close", Show: []string{"source", "diagnostics"}},
+		}},
 		{"./internal/store --errors", []queryQuestion{{File: in("internal/store"), Show: []string{"diagnostics"}}}},
 		{"--search Lease open", []queryQuestion{{Search: "Lease"}, {Search: "open"}}},
 		{"--search --tests Lease", []queryQuestion{{Search: "Lease", Tests: true}}},
