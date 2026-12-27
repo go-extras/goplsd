@@ -63,6 +63,16 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 	}
 	files["a/more.go"] = "package a\n\ntype Close int\n\nfunc Same() {}\n"
 	files["b/more.go"] = "package b\n\nfunc Same() {}\n"
+	lots, listed := "package lots\n", ""
+	for i := range 11 {
+		lots += fmt.Sprintf("\ntype t%02d struct{ Lots int }\n", i)
+		listed += fmt.Sprintf("\tlots.t%02d.Lots (field) lots/lots.go:%d\n", i, 2*i+3)
+	}
+	files["lots/lots.go"] = lots
+	for _, pkg := range []string{"a", "b", "c", "d"} {
+		files[pkg+"/huge.go"] = "package " + pkg + "\n\nconst Huge = \"" + strings.Repeat("x", 64<<10) + "\"\n"
+		files[pkg+"/long.go"] = "package " + pkg + "\n\nfunc Long() {\n" + strings.Repeat("\t// "+strings.Repeat("x", 100)+"\n", 20) + "}\n"
+	}
 	view, _ := newView(t, files)
 	source := func(arguments map[string]any) string {
 		t.Helper()
@@ -71,8 +81,17 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 		_, text, _ = strings.Cut(text, "\n\n")
 		return text
 	}
-	c.Assert(source(map[string]any{"symbols": []string{"T"}}), qt.Equals, "T is ambiguous. Qualify it with the package path and the type:\n"+
-		"\ta.T (struct) a/a.go:3\n\tb.T (struct) b/b.go:3\n\tc.T (struct) c/c.go:3\n\td.T (struct) d/d.go:3\n\n")
+	c.Assert(source(map[string]any{"symbols": []string{"Lots"}}), qt.Equals, "Lots is ambiguous. Qualify it with the package path and the type:\n"+listed+"\n")
+	c.Assert(source(map[string]any{"symbols": []string{"Long"}}), qt.Equals, "Long is ambiguous. Qualify it with the package path and the type:\n"+
+		"\ta.Long (function) a/long.go:3\n\tb.Long (function) b/long.go:3\n\tc.Long (function) c/long.go:3\n\td.Long (function) d/long.go:3\n\n")
+	c.Assert(source(map[string]any{"symbols": []string{"Huge"}}), qt.Equals, "Huge is ambiguous. Qualify it with the package path and the type:\n"+
+		"\ta.Huge (constant) a/huge.go:3\n\tb.Huge (constant) b/huge.go:3\n\tc.Huge (constant) c/huge.go:3\n\td.Huge (constant) d/huge.go:3\n\n")
+	// More of them are shown if they are small.
+	structs := ""
+	for _, pkg := range []string{"a", "b", "c", "d"} {
+		structs += codeAt(pkg+"/"+pkg+".go:3", "type T struct{}\n") + "Methods in " + pkg + ".go: Close:5\n\n"
+	}
+	c.Assert(source(map[string]any{"symbols": []string{"T"}}), qt.Equals, structs)
 	// A few declarations are shorter than another call.
 	c.Assert(source(map[string]any{"symbols": []string{"Same"}}), qt.Equals, codeAt("a/more.go:5", "func Same() {}\n")+"\n"+codeAt("b/more.go:3", "func Same() {}\n")+"\n")
 	// A type goes before methods with its name.

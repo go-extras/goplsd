@@ -101,7 +101,8 @@ func TestWrongNameInAKnownPackage(t *testing.T) {
 	c.Assert(text, qt.Contains, "Not found in the source files of the workspace: errors.New, Set.Release.\nerrors.New: The package \"example.com/app/errors\" declares no symbol \"New\".\nIt declares: Wrap.\nSet.Release: "+grants)
 }
 
-// savedLeftOut returns what goplsd adds to an error of the engine.
+// savedLeftOut returns what goplsd adds to an error of the engine, or to its
+// answer about another name.
 func savedLeftOut(t *testing.T, view *sourceview.View, root string) func(tool string, arguments map[string]any, said string) string {
 	t.Helper()
 	c := qt.New(t)
@@ -112,7 +113,7 @@ func savedLeftOut(t *testing.T, view *sourceview.View, root string) func(tool st
 	return func(tool string, arguments map[string]any, said string) string {
 		data, err := json.Marshal(arguments)
 		c.Assert(err, qt.IsNil)
-		got, err := left.Supplement(t.Context(), tree.read, tool, data, sourceview.Outcome{Failed: true, Texts: []string{said}})
+		got, err := left.Supplement(t.Context(), tree.read, tool, data, sourceview.Outcome{Failed: !strings.Contains(said, "The closest match"), Texts: []string{said}})
 		c.Assert(err, qt.IsNil)
 		c.Check(got.Replaces, qt.IsFalse)
 		return got.Text

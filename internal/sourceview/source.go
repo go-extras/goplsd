@@ -24,6 +24,8 @@ import (
 const (
 	maxSourceSymbols = 20
 	maxSameName      = 3        // declarations of one name with their code
+	maxSmallSame     = 10       // of them, if they are small
+	maxSmallBytes    = 8 << 10  // of small declarations together
 	maxSourceLines   = 400      // of one declaration
 	maxGroupLines    = 60       // of constants or variables that stay together
 	maxSourceBytes   = 60 << 10 // of all code and lists in an answer. Notes come on top.
@@ -217,6 +219,9 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		params.File = v.path(params.File)
 	}
 	names := plainNames(params.Symbols)
+	if len(names) == 0 {
+		return Answer{}, ErrNoAnswer
+	}
 	tree, err := v.files(ctx)
 	if err != nil {
 		return Answer{}, err
@@ -248,7 +253,15 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		meant, others := best(found[name], params.File, used.paths)
 		out.symbol(name, meant, others, func(p place) string { return v.methods(ctx, tree, p) })
 	}
-	notFound, err := v.notFound(ctx, tree, absent, meanings, len(absent) == len(names))
+	unfound, err := v.notFound(ctx, tree, absent, params.File, meanings)
+	for _, name := range absent {
+		if found := unfound.near[name]; len(found) != 0 {
+			out.text.WriteString(insteadOf(name, found) + "\n")
+			for _, p := range found {
+				out.code(p, "", func(p place) string { return v.methods(ctx, tree, p) })
+			}
+		}
+	}
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
 	}
@@ -256,13 +269,13 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		return Answer{}, err
 	}
 	missing := tree.canMiss("declarations in dependencies and the standard library, and methods of embedded types")
-	if len(found) == 0 {
-		if notFound == "" {
+	if len(found) == 0 && len(unfound.near) == 0 {
+		if unfound.unclear {
 			return Answer{}, ErrNoAnswer
 		}
-		return Answer{Text: notFound, CanMiss: missing}, nil
+		return Answer{Text: unfound.text(), CanMiss: missing}, nil
 	}
-	return Answer{Text: out.text.String() + notFound, CanMiss: missing}, nil
+	return Answer{Text: out.text.String() + unfound.text(), CanMiss: missing}, nil
 }
 
 func plainNames(symbols []string) (names []string) {
@@ -282,6 +295,7 @@ type sourceText struct {
 	methods map[string]bool // those of types whose methods are listed, too
 	size    int             // of the code and the lists so far
 	full    bool            // A list was left out.
+	omitted bool            // The code of a declaration was left out.
 }
 
 func newSourceText(view *View) sourceText {
@@ -312,7 +326,7 @@ func (s *sourceText) list(list string) string {
 
 // symbol writes the declarations that a name means.
 func (s *sourceText) symbol(name string, meant, others []place, methods func(place) string) {
-	if len(meant) > maxSameName {
+	if len(meant) > maxSameName && !s.small(meant) {
 		s.text.WriteString(s.list(fmt.Sprintf("%s is ambiguous. Qualify it with the package path and the type:\n%s\n", name, s.view.placeList(meant, nil))))
 		return
 	}
@@ -322,6 +336,19 @@ func (s *sourceText) symbol(name string, meant, others []place, methods func(pla
 	if len(others) != 0 {
 		s.text.WriteString(s.list(fmt.Sprintf("Other symbols have the name %s:\n%s\n", name, s.view.placeList(others, nil))))
 	}
+}
+
+// small reports whether declarations with the same name fit into a short part
+// of an answer.
+func (s *sourceText) small(places []place) bool {
+	if len(places) > maxSmallSame {
+		return false
+	}
+	together := newSourceText(s.view)
+	for _, p := range places {
+		together.code(p, "", func(place) string { return "" })
+	}
+	return !together.omitted && together.text.Len() <= maxSmallBytes
 }
 
 // code writes the declaration around a place in whole lines. A note follows
@@ -362,6 +389,7 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 	}
 	block := fmt.Sprintf("%s%s\n```go\n%s```\n%s", position, note, code, cut)
 	if !s.fits(block) {
+		s.omitted = true
 		fmt.Fprintf(&s.text, "%s%s\nLeft out, because the answer is long. Ask for it in another call.\n\n", position, note)
 		return
 	}

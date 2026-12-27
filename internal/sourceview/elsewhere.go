@@ -129,10 +129,12 @@ func missingIn(tool string, params callArguments, answer Outcome) missing {
 			absent = append(absent, strings.Split(line, ", ")...)
 		}
 	}
-	names := append(severalSymbols(params.Symbol), params.From)
-	return missing{names: slices.DeleteFunc(plainNames(append(names, params.Symbols...)), func(name string) bool {
+	names := plainNames(append(append(severalSymbols(params.Symbol), params.From), params.Symbols...))
+	names = slices.DeleteFunc(names, func(name string) bool {
 		return !answer.missing(name) && !slices.Contains(absent, name) && !says("no function or method "+name+" in the workspace")
-	})}
+	})
+	instead := answer.instead()
+	return missing{names: names, similar: len(names) != 0 && !slices.ContainsFunc(names, func(name string) bool { return len(instead[name]) == 0 })}
 }
 
 // elsewhere tells which modules of the checkout have what a call did not find.

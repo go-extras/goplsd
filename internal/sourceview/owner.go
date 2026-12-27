@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/go-extras/goplsd/internal/watch"
 )
 
 const (
@@ -273,29 +271,4 @@ func (o *owners) describeAll(names []string, several bool) string {
 		text.WriteString(hint)
 	}
 	return text.String()
-}
-
-// notFound is the end of a partial answer without some names. It returns an
-// empty text if none of the names has an answer and one of them can belong to
-// a dependency, which only the loaded project knows.
-func (v *View) notFound(ctx context.Context, tree *sources, absent []string, meanings map[string][]string, none bool) (string, error) {
-	if len(absent) == 0 {
-		return "", nil
-	}
-	found := v.newOwners(meanings)
-	if err := tree.each(ctx, func(file watch.GoFile, content []byte) {
-		if v.selected(file.Path, content) {
-			found.add(file.Path, content, absent)
-		}
-	}); err != nil {
-		return "", err
-	}
-	if none && slices.ContainsFunc(absent, func(name string) bool {
-		_, _, qualified := found.cut(name)
-		known, _ := found.of(name)
-		return qualified && (len(known) == 0 || found.imported[name])
-	}) {
-		return "", nil
-	}
-	return fmt.Sprintf(notInSources+"%s.\n", strings.Join(absent, ", ")) + found.describeAll(absent, len(absent) > 1), nil
 }

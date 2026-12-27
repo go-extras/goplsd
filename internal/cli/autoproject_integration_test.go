@@ -238,6 +238,7 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_search", map[string]any{"query": "TaggedMarker"}, "TaggedMarker (function) pkg/tagged.go:5"},
 		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
 		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_symbol_references", map[string]any{"symbol": "pkg.automaticMarker"}, "line 5 (selected with -tags="},
 		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_symbol_source", map[string]any{"symbols": []string{"TaggedMarker"}}, "func TaggedMarker()"},
 		{"go_symbol_source", map[string]any{"file": filepath.Dir(tagged)}, "5 func TaggedMarker()"},
@@ -293,11 +294,15 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_symbol_references", map[string]any{"symbol": "AutomaticMarker"}, false, "declaration: func AutomaticMarker()"},
 		{"go_symbol_references", map[string]any{"symbol": "Missing"}, true, "no symbol Missing"},
 		{"go_symbol_references", map[string]any{"symbol": "MarkerAuto"}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
-		{"go_symbol_source", map[string]any{"symbols": []string{"automatic"}}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
+		{"go_symbol_source", map[string]any{"symbols": []string{"automatic"}}, false, `closest match is pkg.AutomaticMarker:\n\npkg/pkg.go:`},
+		{"go_symbol_source", map[string]any{"symbols": []string{"pkg.automaticMarker"}}, false, `closest match is pkg.AutomaticMarker:\n\npkg/pkg.go:`},
+		{"go_symbol_source", map[string]any{"file": "pkg", "symbols": []string{"MarkerAutomatic"}}, false, `closest match is pkg.AutomaticMarker:\n\npkg/pkg.go:`},
+		{"go_symbol_references", map[string]any{"symbol": "pkg.automaticMarker"}, false, `closest match is pkg.AutomaticMarker:\nReferences: `},
+		{"go_query", map[string]any{"symbol": "pkg.automaticMarker", "show": []string{"source", "references"}}, false, `closest match is pkg.AutomaticMarker:\nReferences: `},
 		{"go_symbol_references", map[string]any{"symbol": "Missing|AutomaticMarker"}, false, `go_search finds similar names\nAutomaticMarker: References: `},
 		{"go_rename_symbol", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker", "new_name": "Renamed"}, true, "the name of this symbol is"},
-		{"go_symbol_source", map[string]any{"file": "pkg", "symbols": []string{"MarkerAutomatic"}}, true, `[{"type":"text","text":"In the build for `},
-		{"go_symbol_source", map[string]any{"file": "pkg/pkg.go", "symbols": []string{"MarkerAutomatic"}}, true, `with a similar name.`},
+		{"go_symbol_source", map[string]any{"file": "pkg", "symbols": []string{"AutomaticMarkerOld"}}, true, `[{"type":"text","text":"In the build for `},
+		{"go_symbol_source", map[string]any{"file": "pkg/pkg.go", "symbols": []string{"AutomaticMarkerOld"}}, true, `with a similar name.`},
 		{"go_symbol_references", map[string]any{"file": "pkg", "symbol": "Missing.Method"}, true, `declares no symbol \"Missing.Method\"`},
 		{"go_call_hierarchy", map[string]any{"symbol": "MarkerAuto"}, true, `Similar names:\n- pkg.AutomaticMarker pkg/pkg.go:`},
 		{"go_call_hierarchy", map[string]any{"file": "pkg", "symbol": "MarkerAutomatic"}, true, `AutomaticMarker (function) pkg/pkg.go:`},
@@ -312,6 +317,9 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		c.Check(string(text), qt.Contains, test.want)
 		if test.tool == "go_query" && !test.failed && !strings.Contains(test.want, "Missing") {
 			c.Check(string(text), qt.Not(qt.Contains), "(failed)")
+		}
+		if strings.Contains(test.want, "closest match") {
+			c.Check(string(text), qt.Not(qt.Contains), "declares no symbol")
 		}
 	}
 	tools, err := client.ListTools(ctx, nil)

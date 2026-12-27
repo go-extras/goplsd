@@ -229,7 +229,7 @@ agent is in another worktree, the agent gets a line with the `dir` to add.
 The plugin runs `goplsd remind` from `PATH`. It does not change, block or
 approve a command, and the command runs also if the reminder fails. An agent
 gets at most one reminder about a search in 10 minutes, or in 2 minutes if it has
-used goplsd in the last half hour. The commands are not stored and not
+asked goplsd about code in the last half hour, with `goplsd query` or a tool call. The commands are not stored and not
 sent anywhere. The cache directory of goplsd only gets an empty file for each
 reminder and for the last use of goplsd, named by a hash of the session. The next reminder of any session
 removes the files that are older than a day.
@@ -857,14 +857,21 @@ the root of the Go project. `go_package_api` needs import paths. On a
 
 `go_symbol_source`, `go_symbol_references` and `go_call_hierarchy` need only the
 name of a symbol, such as `Type.Method`. If several symbols have the name,
-`go_symbol_source` shows up to three of them, and `go_symbol_references` has the
-references of each for up to eight. Otherwise, the answer lists the symbols.
+`go_symbol_source` shows up to three of them, or up to ten small ones, and
+`go_symbol_references` has the references of each for up to eight. Otherwise, the
+answer lists the symbols.
 Then put the package name or path before it, as in `store.Type.Method` or
 `example.com/app/store.Type.Method`. `go_symbol_source` and
 `go_symbol_references` also find symbols of a dependency or the standard
 library, such as `json.Decoder.Decode`, if the project imports the package. With `file`, a name means what it means in that
-file. If no symbol has the name, both list up to five similar ones with their
-files and lines. `go_rename_symbol` always needs the file.
+file.
+
+If no symbol has the name, the answer says so and shows the closest match: the same
+name in another case, a method without its type, or the name in another package.
+`go_symbol_source` shows up to three of them, or the only similar name of the project.
+`go_symbol_references` has the references if there is a single match. Otherwise,
+both list up to five similar names with their files and lines. `go_rename_symbol`
+always needs the file and the exact name.
 
 On a `--resilient` connection, an answer without a result gives the reason: the
 file does not exist or belongs to no package, the argument is a directory, or
