@@ -2,11 +2,13 @@ package bridge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 // queryTool answers several questions in one call. An agent would otherwise
@@ -32,6 +35,7 @@ const ShellKey = "go-extras.github.io/goplsd/shell"
 const (
 	usesTool  = "go_symbol_references"
 	callsTool = "go_call_hierarchy"
+	errorTool = "go_diagnostics"
 
 	maxQueries      = 20
 	maxQueryParts   = 40 // calls of the single tools
@@ -54,7 +58,7 @@ const (
 
 Each query names one thing:
 - symbol: a function, method, type, field, variable or constant, such as Foo, T.Method or lib.Foo, or several, such as Foo|T.Method. It can also be a place from an error message, such as internal/cli/cli.go:133 or cli.go:120-160. By default you get its source. show selects source, references (all uses, also through interfaces), callers and callees.
-- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects source and diagnostics (compiler errors) of a file. Together with symbol, it is the file or the package in which the symbol means that.
+- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects the source of a file and diagnostics, the compiler errors in the whole module. {"show":["diagnostics"]} needs no file. Together with symbol, it is the file or the package in which the symbol means that.
 - package: an import path, also of a dependency or the standard library. You get its API.
 - search: a part of a name, if you do not know it exactly.
 
@@ -82,7 +86,11 @@ type queryPart struct {
 	note      string // before an answer that is not exactly what the question asks for
 	advice    string // after a failure
 	failed    bool
-	loading   bool // It failed because the project is not loaded yet.
+	loading   bool        // It failed because the project is not loaded yet.
+	separate  []queryPart // the questions that this one joins
+	split     bool        // They have their own answers.
+	position  int         // among the questions
+	pattern   string      // the directory of a pattern such as sub/...
 	forget    func()
 }
 
@@ -137,8 +145,11 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		var stop context.CancelFunc
 		answering, stop = context.WithDeadline(ctx, end.Add(-min(queryMargin, time.Until(end)/4)))
 		defer stop()
+		answering = withSourceReserve(answering)
 	}
-	c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
+	parts = separated(c.answerParts(answering, parts, func(part *queryPart) {
+		c.answerPart(answering, part, params.Meta, minimum, short)
+	}))
 	forget := func(sent bool) {
 		for _, part := range parts {
 			if part.forget != nil && !sent {
@@ -169,25 +180,48 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 	return result, nil
 }
 
-// answerParts answers all parts. While a project loads, the tools with a
-// partial answer do not wait for it. If another part has to wait, the complete
-// answers usually come at the same time, so these tools wait, too. But they
-// begin early enough for a partial answer.
-func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) {
+// answerParts answers all parts and joins those about the errors of a module.
+// While a project loads, the tools with a partial answer do not wait for it. If
+// another part has to wait, the complete answers usually come at the same time,
+// so these tools wait, too. But they begin early enough for a partial answer. In
+// a loaded project, nothing waits.
+func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) []queryPart {
 	// The service admits only a few calls of one client at a time.
 	within := func(slots chan struct{}, part *queryPart) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
 		answer(part)
 	}
+	run := func(group *sync.WaitGroup, slots chan struct{}, part *queryPart) {
+		group.Go(func() {
+			within(slots, part)
+			if !part.failed || part.loading || ctx.Err() != nil {
+				return
+			}
+			// A file that does not exist, or one of another project, must not
+			// take the answer from the others, and neither must a slow one.
+			part.split = len(part.separate) != 0
+			for i := range part.separate {
+				group.Go(func() { within(slots, &part.separate[i]) })
+			}
+		})
+	}
+	c.mu.Lock()
+	attached := c.workspace.State == stateAttached
+	c.mu.Unlock()
 	var all, waiting sync.WaitGroup
 	loaded := make(chan struct{})
-	for i := range parts {
-		part := &parts[i]
+	start := func(part *queryPart) {
 		switch {
 		case part.failed:
 		case part.needsNoProject():
-			all.Go(func() { within(c.sourceParts, part) })
+			run(&all, c.sourceParts, part)
+		case attached && part.arguments["dir"] == nil && !part.selectsProject():
+			slots := c.parts
+			if slices.Contains(c.sourceTools(), part.tool) {
+				slots = c.sourceParts // Slow questions without a partial answer must not take their time.
+			}
+			run(&all, slots, part)
 		case slices.Contains(c.sourceTools(), part.tool):
 			all.Go(func() {
 				early := time.NewTimer(patience(ctx))
@@ -199,12 +233,31 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 				within(c.sourceParts, part)
 			})
 		default:
-			waiting.Go(func() { within(c.parts, part) })
+			run(&waiting, c.parts, part)
 		}
 	}
+	var errorParts, joined []queryPart
+	parts = slices.DeleteFunc(slices.Clone(parts), func(part queryPart) bool {
+		if part.tool != errorTool {
+			return false
+		}
+		errorParts = append(errorParts, part)
+		return true
+	})
+	for i := range parts {
+		start(&parts[i])
+	}
+	// This looks for modules on the disk, and no other question waits for it.
+	waiting.Go(func() {
+		joined = c.joinErrors(c.locatePatterns(ctx, errorParts))
+		for i := range joined {
+			start(&joined[i])
+		}
+	})
 	waiting.Wait()
 	close(loaded)
 	all.Wait()
+	return append(parts, joined...)
 }
 
 // needsNoProject reports whether the saved files always have the complete
@@ -361,10 +414,128 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 		}
 		parts = append(parts, next...)
 	}
+	for i := range parts {
+		parts[i].position = i
+	}
 	if len(parts) > maxQueryParts {
 		return nil, fmt.Sprintf("This call asks for %d answers, and the limit is %d. Make several calls.", len(parts), maxQueryParts)
 	}
 	return parts, ""
+}
+
+// joinErrors makes one question of those for the errors in a module. The tool
+// lists the errors of all packages each time.
+func (c *connection) joinErrors(parts []queryPart) []queryPart {
+	first := make(map[string]int) // of each module
+	joined := make([]queryPart, 0, len(parts))
+	for _, part := range parts {
+		if part.failed {
+			joined = append(joined, part)
+			continue
+		}
+		module := c.moduleOfErrors(part)
+		at, known := first[module]
+		if !known {
+			first[module] = len(joined)
+			joined = append(joined, part)
+			continue
+		}
+		joined[at] = joined[at].join(part)
+	}
+	return joined
+}
+
+// moduleOfErrors returns the directory of the module that a question for errors
+// is about. Files of the project can have a relative path.
+func (c *connection) moduleOfErrors(part queryPart) string {
+	files, _ := part.arguments["files"].([]string) //nolint:errcheck // Without files, it asks for the module.
+	within, _ := part.arguments["dir"].(string)    //nolint:errcheck // Without it, this is the own project.
+	if len(files) != 0 && absolutePath(files[0]) != "" {
+		within = files[0]
+	}
+	if within = absolutePath(within); within == "" {
+		within = c.inProject(".")
+	}
+	if within == "" {
+		return "" // The project is not known yet.
+	}
+	directory := cmp.Or(moduleOf(within), within)
+	if canonical, err := project.CanonicalPath(directory); err == nil {
+		return canonical
+	}
+	return directory
+}
+
+// join adds a question for errors to another one about the same module. It keeps
+// both, for the case that one of them has no answer.
+func (p queryPart) join(other queryPart) queryPart {
+	joined := p
+	joined.separate = append(slices.Clip(p.separate), other)
+	if len(p.separate) == 0 {
+		joined.separate = []queryPart{p, other}
+	}
+	number, title, _ := strings.Cut(other.title, ". ")
+	numbers, titles, _ := strings.Cut(p.title, ". ")
+	joined.title = numbers + ", " + number + ". " + titles + ", " + strings.TrimPrefix(title, errorTitle)
+	joined.arguments = maps.Clone(p.arguments)
+	files, _ := p.arguments["files"].([]string)      //nolint:errcheck // Without files, it asks for the module.
+	others, _ := other.arguments["files"].([]string) //nolint:errcheck // As above.
+	if files = slices.Concat(files, others); len(files) != 0 {
+		joined.arguments["files"] = files
+	}
+	if directory, ok := other.arguments["dir"]; ok {
+		joined.arguments["dir"] = directory // for the relative paths
+	}
+	return joined
+}
+
+// separated replaces the joined questions without a common answer by those that
+// they consist of. The answers keep the order of the questions.
+func separated(parts []queryPart) []queryPart {
+	var all []queryPart
+	for _, part := range parts {
+		if !part.split {
+			all = append(all, part)
+			continue
+		}
+		if part.forget != nil {
+			part.forget()
+		}
+		all = append(all, part.separate...)
+	}
+	slices.SortStableFunc(all, func(a, b queryPart) int { return cmp.Compare(a.position, b.position) })
+	return all
+}
+
+// locatePatterns selects the module of a pattern such as sub/... by its
+// directory, which can have a module of its own.
+func (c *connection) locatePatterns(ctx context.Context, parts []queryPart) []queryPart {
+	for i := range parts {
+		part := &parts[i]
+		if part.pattern == "" {
+			continue
+		}
+		directory := absolutePath(part.pattern)
+		if directory == "" {
+			root, _ := part.arguments["dir"].(string) //nolint:errcheck // Without it, this is the own project.
+			if root = absolutePath(root); root != "" {
+				root = cmp.Or(moduleOf(root), root)
+			} else if err := c.awaitTarget(ctx); err == nil {
+				root = c.inProject(".")
+			}
+			if root == "" {
+				part.fail("The project is not known yet. Repeat the call.")
+				continue
+			}
+			directory = filepath.Join(root, part.pattern)
+		}
+		if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+			part.fail(fmt.Sprintf("`%s` is no directory.", filepath.ToSlash(directory)))
+			continue
+		}
+		part.arguments["dir"] = directory
+	}
+	return parts
 }
 
 // selectsProject reports whether the arguments have an absolute path. It can
@@ -431,11 +602,13 @@ func (q asked) parts() []queryPart {
 	if q.File != "" && q.Symbol == "" {
 		named++
 	}
-	if named != 1 {
+	if named != 1 && (named != 0 || !slices.Equal(q.Show, []string{showDiagnostics})) {
 		return wrongQuestion("This query is not clear. " + queryArguments)
 	}
 	show := slices.Compact(slices.Sorted(slices.Values(q.Show)))
 	switch {
+	case named == 0:
+		return []queryPart{errorsOfModule("")}
 	case q.Symbol != "":
 		if len(show) == 0 {
 			show = []string{showSource}
@@ -526,6 +699,25 @@ func (q asked) aboutSymbol(show []string) []queryPart {
 	return parts
 }
 
+const errorTitle = "diagnostics of "
+
+// errorsOfModule asks for the errors in the module with a directory, or in the
+// one of the call.
+func errorsOfModule(directory string) queryPart {
+	part := queryPart{title: errorTitle + "the module", tool: errorTool, arguments: make(map[string]any)}
+	if directory = cmp.Or(absolutePath(directory), filepath.Clean(directory)); directory != "." {
+		part.pattern = directory
+	}
+	return part
+}
+
+func (q asked) aboutErrors() queryPart {
+	if directory, all := strings.CutSuffix(filepath.ToSlash(q.File), "/..."); all {
+		return errorsOfModule(directory)
+	}
+	return queryPart{title: errorTitle + q.File, tool: errorTool, arguments: map[string]any{"files": []string{q.File}}}
+}
+
 func (q asked) aboutFile(show []string) []queryPart {
 	var parts []queryPart
 	var unnamed []string // kinds of answers that need a symbol
@@ -536,7 +728,7 @@ func (q asked) aboutFile(show []string) []queryPart {
 			outline = len(parts)
 			parts = append(parts, queryPart{title: "declarations of " + q.File, tool: outlineTool, arguments: map[string]any{"file": q.File}})
 		case showDiagnostics:
-			parts = append(parts, queryPart{title: "diagnostics of " + q.File, tool: "go_diagnostics", arguments: map[string]any{"files": []string{q.File}}})
+			parts = append(parts, q.aboutErrors())
 		case showSource:
 			if filepath.Ext(q.File) != ".go" {
 				unnamed = append(unnamed, kind)

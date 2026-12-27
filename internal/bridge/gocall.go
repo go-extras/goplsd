@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
@@ -57,6 +59,7 @@ const maxOutdatedAnswers = 3
 // question can meet a saved file and update the project while this answer is
 // being completed. Then callGo asks again.
 func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (goAnswer, error) {
+	ctx = withSourceReserve(ctx)
 	for outdated := 1; ; outdated++ {
 		answer, err := c.callGoOnce(ctx, asked, minimum, short)
 		if err != nil {
@@ -106,6 +109,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	if params, answer.result, err = serving.withPackage(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
+	if params, answer.result, err = serving.withDirectories(ctx, params); err != nil || answer.result != nil {
+		return answer, err
+	}
 	if params, answer.result, err = serving.withFiles(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
@@ -120,7 +126,12 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 			return answer, &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		}
 		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
-		answer.result, answer.meta, answer.temporary, err = callNative(ctx, answer.binding, call, minimum)
+		engine, stop := ctx, context.CancelFunc(func() {})
+		if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
+			engine, stop = beforeSourceReserve(ctx)
+		}
+		defer stop()
+		answer.result, answer.meta, answer.temporary, err = callNative(engine, answer.binding, call, minimum)
 		if isStale(err) {
 			if answer.temporary != nil {
 				c.releaseTemporary(answer.temporary)
@@ -135,11 +146,21 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 			}
 			answer.meta = manager.Metadata{}
 			if answer.result == nil {
-				answer.result, answer.meta, answer.temporary, err = callNative(ctx, answer.binding, call, minimum)
+				answer.result, answer.meta, answer.temporary, err = callNative(engine, answer.binding, call, minimum)
 			}
 		}
 		if err != nil {
-			return answer, err
+			if engine.Err() == nil || ctx.Err() != nil {
+				return answer, err
+			}
+			late := serving.lateResult(ctx, params)
+			if late == nil {
+				return answer, err
+			}
+			if answer.temporary != nil {
+				c.releaseTemporary(answer.temporary)
+			}
+			answer.result, answer.meta, answer.binding, answer.temporary, err = late, manager.Metadata{}, nil, nil, nil
 		}
 		if answer.binding != nil {
 			answer.result = addOtherBuilds(ctx, answer.source(), answer.meta, params, answer.result)
@@ -147,6 +168,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	}
 	if short {
 		answer.result = shortDeclarations(params.Name, answer.result)
+		if params.Name == errorTool {
+			answer.result = serving.shortErrors(answer.result)
+		}
 	}
 	answer.forget = c.noteIncomplete(answer.result, answer.source(), params.Name, answer.meta.Identity.ContextID)
 	return answer, nil
@@ -206,6 +230,88 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 	next := *params
 	next.Arguments = data
 	return &next, nil, nil
+}
+
+// withDirectories replaces the directories in a question for errors by the files
+// of their packages. The engine takes only files there. It lists the errors of
+// the whole module in any case, and more findings for these files. So the
+// question for a directory without a package is one for the module.
+func (c *connection) withDirectories(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolParamsRaw, *mcp.CallToolResult, error) {
+	if params.Name != errorTool {
+		return params, nil, nil
+	}
+	var named place
+	arguments := make(map[string]any)
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil {
+		return params, nil, nil // The engine explains wrong arguments.
+	}
+	var files []string
+	replaced := false
+	for _, name := range named.Files {
+		if !c.isDirectory(ctx, name) {
+			files = append(files, name)
+			continue
+		}
+		replaced = true
+		question, err := json.Marshal(map[string]string{"file": name})
+		if err != nil {
+			return nil, nil, err
+		}
+		found, err := c.sourceAnswer(ctx, &mcp.CallToolParamsRaw{Name: sourceview.PackageFile, Arguments: question})
+		if err != nil {
+			return nil, nil, err
+		}
+		if found != nil && found.Failed && !c.isDirectory(ctx, name) {
+			return nil, problem(found.Text), nil // Somebody has just removed it.
+		}
+		if found == nil || found.Failed {
+			continue
+		}
+		for _, file := range found.Declared {
+			files = append(files, file.File)
+		}
+	}
+	if !replaced {
+		return params, nil, nil
+	}
+	delete(arguments, "files")
+	if len(files) != 0 {
+		arguments["files"] = files
+	}
+	data, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := *params
+	next.Arguments = data
+	return &next, nil, nil
+}
+
+// shortErrors names the files below the project without its root, as the other
+// answers for an agent do.
+func (c *connection) shortErrors(result *mcp.CallToolResult) *mcp.CallToolResult {
+	c.mu.Lock()
+	root := c.target.Root
+	c.mu.Unlock()
+	if canonical, err := project.CanonicalPath(root); err == nil {
+		root = canonical
+	}
+	if root == "" || result == nil || len(result.Content) != 1 {
+		return result
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		return result
+	}
+	below := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+	header := regexp.MustCompile("(?m)^File `" + regexp.QuoteMeta(below) + "(.+)` has the following diagnostics:$")
+	short := header.ReplaceAllString(text.Text, "File `$1` has the following diagnostics:")
+	if short == text.Text {
+		return result
+	}
+	shortened := *result
+	shortened.Content = []mcp.Content{&mcp.TextContent{Text: "Paths are relative to " + filepath.ToSlash(root) + "\n\n" + short}}
+	return &shortened
 }
 
 // withFiles replaces a file name without its directory, such as cli.go, by the

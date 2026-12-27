@@ -33,6 +33,19 @@ versioning: a minor version may change commands, flags, or protocol details.
   for 5 minutes as before. In a replay of 647 questions of agents, that halved the number
   of loads. `goplsd serve --recent-contexts` and `--recent-ttl` change it. A project without
   a client no longer costs any checks of its files after five minutes (`--idle-ttl`).
+- If the complete answer of a loaded project does not come within the time of a call, for
+  example on a busy machine, goplsd answers from the source files. The answer says that it
+  is partial. Before, the agent got only an error. In `goplsd query` with many questions, a
+  few slow ones no longer make the others fail.
+- The plugin reminds an agent that has used goplsd in the last half hour every two minutes
+  in place of ten, if it searches Go files with `grep` or `sed` again.
+- `goplsd query --errors` lists the compiler errors of the whole module, and
+  `goplsd query ./internal/store --errors` adds the findings in a package. `go_query` and
+  `go_diagnostics` accept the directory of a package, too. The files of one command give
+  one list of errors. Before, each file repeated the errors of the module.
+- In `goplsd query a.go --errors b.go --errors`, the flag is for both files. Before, the
+  answer for the first one was the list of its declarations.
+- `goplsd query` answers questions of different kinds for a loaded project at the same time.
 - An answer during the load of a project tells how long the project has been loading. With
   `goplsd query`, the time began again with each question.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,
@@ -46,6 +59,11 @@ versioning: a minor version may change commands, flags, or protocol details.
   reported as such.
 - If a name is missing, the answer no longer lists other modules of the checkout that
   do not have it either.
+- For a wrong name in a known package or type, such as `store.Opne` or `Lease.Relase`,
+  the answer lists what this package or type declares. Before, it only had similar names
+  of any package.
+- While a project loads, a name that its source files do not declare is reported as
+  missing. Before, the answer only said that the project was still loading.
 - A worktree no longer gets answers from the main checkout if the project's profile
   names a `go.work` file outside the repository. A question at the root of a worktree
   finds its module. `goplsd doctor` shows a file without a module of the directory as

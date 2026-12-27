@@ -227,10 +227,11 @@ which the session started, unless they name another one. If the shell of the
 agent is in another worktree, the agent gets a line with the `dir` to add.
 
 The plugin runs `goplsd remind` from `PATH`. It does not change, block or
-approve a command, and the command runs also if the reminder fails. A session
-gets at most one reminder about a search in 10 minutes. The commands are not stored and not
+approve a command, and the command runs also if the reminder fails. An agent
+gets at most one reminder about a search in 10 minutes, or in 2 minutes if it has
+used goplsd in the last half hour. The commands are not stored and not
 sent anywhere. The cache directory of goplsd only gets an empty file for each
-reminder, named by a hash of the session. The next reminder of any session
+reminder and for the last use of goplsd, named by a hash of the session. The next reminder of any session
 removes the files that are older than a day.
 
 If a command names or searches Go files, the hook also asks the running service
@@ -490,7 +491,9 @@ While a project loads, the parts are [partial
 answers](runtime.md#keep-the-connection-open-during-a-load-failure). If one of them
 has to wait for the project, for example for references, the others wait, too, and
 all are complete if the load ends in time. Otherwise, the call returns what the
-source files tell, and the other parts say that the project is still loading.
+source files tell, and the other parts say that the project is still loading. A name
+that no source file declares is reported as missing, unless it can belong
+to a dependency.
 
 Only a `--resilient` connection has this tool.
 
@@ -519,8 +522,14 @@ goplsd query NewLease --refs Lease.Release --search Pool
 answers. `--search` finds parts of names, and `--package` shows the API of a
 package. Such a flag is for the questions after it, up to the next one. The third
 line above shows the source of `NewLease`, the uses of `Lease.Release` and the names
-with `Pool`. A flag at the end of the line is for the questions before it.
+with `Pool`. A flag at the end of the line is for the questions before it, and so
+is one that follows each question, as in `a.go --errors b.go --errors`.
 `goplsd query --help` lists all flags.
+
+`--errors` always covers the whole module, so one question after an edit is
+enough: `goplsd query --errors`. With files or packages, the answer also has what
+`go vet` and the other checks of gopls find in them, for example with
+`goplsd query ./internal/store --errors`.
 
 The names of `go_query` work, too, such as `--references`, `--diagnostics`,
 `--include-tests` and `--show callers,callees`. There is no flag for build tags. The
@@ -859,9 +868,10 @@ files and lines. `go_rename_symbol` always needs the file.
 
 On a `--resilient` connection, an answer without a result gives the reason: the
 file does not exist or belongs to no package, the argument is a directory, or
-the package has a symbol with a similar name. That connection does not list
-`go_vulncheck`, because goplsd always refuses it. Run `govulncheck ./...` in a
-shell.
+the package has a symbol with a similar name. If a name begins with a package or
+a type of the project, such as `store.Opne` or `Lease.Relase`, the answer lists what
+this package or type declares. That connection does not list `go_vulncheck`,
+because goplsd always refuses it. Run `govulncheck ./...` in a shell.
 
 ## Troubleshooting
 
@@ -872,7 +882,7 @@ shell.
 | `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
 | "goplsd cannot read" a directory "until the user allows it in macOS" | Answer the macOS dialog about `goplsd`, or allow the access in System Settings > Privacy & Security > Files and Folders. It can come back [after an update](install.md#cache-access-at-login). |
 | "The call took too long and was stopped" | The call reached the limit of 30 seconds. Repeat it: goplsd keeps what it has loaded, so the next call is usually faster. If it does not help, ask about one package or one file. |
-| An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. If the text says that the build leaves out the file, a repeated call gives the same answer: see the next row. |
+| An answer begins with `PARTIAL ANSWER` | The project is not loaded, or the complete answer took too long. The answer comes from the source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. If the text says that the build leaves out the file, a repeated call gives the same answer: see the next row. |
 | A symbol is only found in "files that the build … leaves out" | The file is for another platform or needs a build tag. The text gives the setting. Add a [profile](runtime.md#profiles-and-dependency-scope) with it for answers with type information. |
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |

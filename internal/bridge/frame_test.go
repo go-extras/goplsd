@@ -23,7 +23,7 @@ func newRawSession(t *testing.T) *rawSession {
 	t.Helper()
 	c := qt.New(t)
 	left, right := net.Pipe()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, NewTransport(left, nil), &testRouter{}, Selection{}, nil) }()
 	t.Cleanup(func() {

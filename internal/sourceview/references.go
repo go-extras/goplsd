@@ -88,7 +88,13 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 		return Answer{}, err
 	}
 	used := tree.imports(ctx, params.File)
-	files, found, err := v.usesOf(ctx, tree, used.meanings(names))
+	meanings := used.meanings(names)
+	files, found, err := v.usesOf(ctx, tree, meanings)
+	absent := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return len(found[name]) != 0 })
+	notFound := ""
+	if err == nil {
+		notFound, err = v.notFound(ctx, tree, absent, meanings, len(absent) == len(names))
+	}
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
 	}
@@ -100,12 +106,10 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 		text.WriteString("Found by name only, so a line can also mean another symbol with the same name. ")
 	}
 	text.WriteString(v.relativePaths() + "\n")
-	var absent []string
 	for _, name := range names {
 		meant, _ := best(found[name], params.File, used.paths)
 		switch {
 		case len(meant) == 0:
-			absent = append(absent, name)
 		case len(meant) > 1 && (show != showReferences || len(meant) > maxSameUses):
 			fmt.Fprintf(&text, "%s is ambiguous. Qualify it with the package path and the type:\n%s", name, v.placeList(meant, nil))
 		case show == showCallees:
@@ -114,13 +118,14 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 			v.writeUses(&text, name, meant, files, show, len(names))
 		}
 	}
-	if len(absent) == len(names) {
-		return Answer{}, ErrNoAnswer // The symbol can be one of a dependency.
-	}
-	if len(absent) != 0 {
-		fmt.Fprintf(&text, notInSources+"%s.\n", strings.Join(absent, ", "))
-	}
 	missing := "symbols of dependencies and the standard library"
+	if len(absent) == len(names) {
+		if notFound == "" {
+			return Answer{}, ErrNoAnswer // The symbol can be one of a dependency.
+		}
+		return Answer{Text: notFound, CanMiss: tree.canMiss(missing)}, nil
+	}
+	text.WriteString(notFound)
 	switch {
 	case show == showReferences || params.Depth == 1:
 	case show == showCallees:

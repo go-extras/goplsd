@@ -20,6 +20,7 @@ import (
 // file there. This question has such a directory as file, and the names as
 // symbols. Declared in its answer has the names in the order of the call, each
 // with the same file. In it, they mean the declarations of the package.
+// Without names, Declared has the files of the directory that the build selects.
 const PackageFile = "package_file"
 
 // fileOfPackage answers this question. It needs no types.
@@ -66,7 +67,21 @@ func (v *View) fileOfPackage(ctx context.Context, arguments json.RawMessage) (An
 		answer.Failed = true
 		return answer, err
 	}
+	if len(params.Symbols) == 0 {
+		return Answer{Declared: selectedFiles(files)}, nil
+	}
 	return Answer{Declared: declaredIn(files, importPath, params.Symbols)}, nil
+}
+
+func selectedFiles(files []declaring) []Declared {
+	var selected []Declared
+	for _, file := range files {
+		if file.selected {
+			selected = append(selected, Declared{File: file.path})
+		}
+	}
+	slices.SortFunc(selected, func(a, b Declared) int { return cmp.Compare(a.File, b.File) })
+	return selected
 }
 
 // declaring is a file with those of the names that it declares. It does not keep

@@ -665,6 +665,25 @@ func TestCallAboutAnotherWorktree(t *testing.T) {
 	}
 }
 
+// The agent needs the directory also if the time of its call cannot be noted.
+func TestCallAboutAnotherWorktreeWithoutACache(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	app := filepath.Join(project(c), "app")
+	fix := filepath.Join(c.TempDir(), "fix")
+	c.Assert(os.Mkdir(fix, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(fix, "go.mod"), nil, 0o600), qt.IsNil)
+	marks := filepath.Join(c.TempDir(), "file")
+	c.Assert(os.WriteFile(marks, nil, 0o600), qt.IsNil)
+	call, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "one", "cwd": fix,
+		"tool_name": "mcp__goplsd__go_search", "tool_input": map[string]any{"query": "Lease"}})
+	c.Assert(err, qt.IsNil)
+	var out strings.Builder
+	err = reminder.Run(c.Context(), strings.NewReader(string(call)), &out, reminder.Session{Project: app, Marks: marks, Now: time.Now()})
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(out.String(), qt.Contains, "additionalContext")
+}
+
 func TestOneReminderForCallsAtTheSameTime(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -683,6 +702,47 @@ func TestOneReminderForCallsAtTheSameTime(t *testing.T) {
 		}
 		group.Wait()
 		c.Assert(shown.Load(), qt.Equals, int32(1))
+	}
+}
+
+// An agent that uses goplsd gets the next reminder sooner.
+func TestShorterPauseForAUserOfGoplsd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tool string
+		input      toolInput
+		uses       bool
+	}{
+		{"shell command", "Bash", toolInput{"command": "cd app && goplsd query NewLease | head -50"}, true},
+		{"tool", "mcp__plugin_goplsd_goplsd__go_search", toolInput{"query": "NewLease"}, true},
+		{"shell command on Windows", "Bash", toolInput{"command": "goplsd.exe query NewLease"}, true},
+		{"upper case on Windows", "Bash", toolInput{"command": "GOPLSD.EXE query NewLease"}, true},
+		{"other command of goplsd", "Bash", toolInput{"command": "goplsd status"}, false},
+		{"its name in a text", "Bash", toolInput{"command": "echo goplsd query NewLease"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			app := filepath.Join(project(c), "app")
+			marks := filepath.Join(c.TempDir(), "reminders")
+			now := time.Now()
+			search := func(session string, after time.Duration) bool {
+				return run(c, marks, session, app, "Bash", toolInput{"command": "grep -rn 'func NewLease' ."}, now.Add(after)) != ""
+			}
+			c.Assert(search("one", 0), qt.IsTrue)
+			c.Assert(run(c, marks, "one", app, tc.tool, tc.input, now.Add(30*time.Second)), qt.Equals, "")
+			c.Assert(search("one", time.Minute), qt.IsFalse)
+			c.Assert(search("one", 3*time.Minute), qt.Equals, tc.uses)
+			c.Assert(search("one", 4*time.Minute), qt.IsFalse)
+			c.Assert(search("one", 6*time.Minute), qt.Equals, tc.uses)
+			// The use says nothing about another agent.
+			c.Assert(search("two", 6*time.Minute), qt.IsTrue)
+			c.Assert(search("two", 9*time.Minute), qt.IsFalse)
+			// After half an hour without another question, the pause is the longer one.
+			c.Assert(search("one", 32*time.Minute), qt.IsTrue)
+			c.Assert(search("one", 35*time.Minute), qt.IsFalse)
+			c.Assert(search("one", 43*time.Minute), qt.IsTrue)
+		})
 	}
 }
 

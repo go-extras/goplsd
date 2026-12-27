@@ -50,6 +50,11 @@ func TestQueryQuestions(t *testing.T) {
 		{"Open Close --refs", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}}},
 		{"--refs Open --refs Close Lease", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}, {Symbol: "Lease", Show: refs}}},
 		{"Open --refs Close --callers", []queryQuestion{{Symbol: "Open"}, {Symbol: "Close", Show: []string{"references", "callers"}}}},
+		{"Open --refs Close --refs", []queryQuestion{{Symbol: "Open", Show: refs}, {Symbol: "Close", Show: refs}}},
+		{"Open --refs --callers Close --refs --callers", []queryQuestion{
+			{Symbol: "Open", Show: []string{"references", "callers"}}, {Symbol: "Close", Show: []string{"references", "callers"}},
+		}},
+		{"Open --refs Close Lease --refs", []queryQuestion{{Symbol: "Open"}, {Symbol: "Close", Show: refs}, {Symbol: "Lease", Show: refs}}},
 		{"--callers Open --refs --source Close", []queryQuestion{{Symbol: "Open", Show: []string{"callers"}}, {Symbol: "Close", Show: []string{"source", "references"}}}},
 		{"Open --search Lease --package net/http --refs Close", []queryQuestion{{Symbol: "Open"}, {Search: "Lease"}, {Package: "net/http"}, {Symbol: "Close", Show: refs}}},
 		{"Lease --search", []queryQuestion{{Search: "Lease"}}},
@@ -57,6 +62,13 @@ func TestQueryQuestions(t *testing.T) {
 		{"--refs=false Open", []queryQuestion{{Symbol: "Open"}}},
 		{"--callees --callers --source Open", []queryQuestion{{Symbol: "Open", Show: []string{"source", "callers", "callees"}}}},
 		{"internal/store/store.go --errors", []queryQuestion{{File: in("internal/store/store.go"), Show: []string{"diagnostics"}}}},
+		{"--errors", []queryQuestion{{Show: []string{"diagnostics"}}}}, // of the whole module
+		{"./... --errors", []queryQuestion{{File: "./...", Show: []string{"diagnostics"}}}},
+		{"internal/... --errors", []queryQuestion{{File: in("internal") + "/...", Show: []string{"diagnostics"}}}},
+		{"Open --errors --source Close --source --errors", []queryQuestion{
+			{Symbol: "Open", Show: []string{"source", "diagnostics"}}, {Symbol: "Close", Show: []string{"source", "diagnostics"}},
+		}},
+		{"./internal/store --errors", []queryQuestion{{File: in("internal/store"), Show: []string{"diagnostics"}}}},
 		{"--search Lease open", []queryQuestion{{Search: "Lease"}, {Search: "open"}}},
 		{"--search --tests Lease", []queryQuestion{{Search: "Lease", Tests: true}}},
 		{"--package net/http", []queryQuestion{{Package: "net/http"}}},

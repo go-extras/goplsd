@@ -49,7 +49,7 @@ func TestSourceShowsDeclarationsByName(t *testing.T) {
 			c.Assert(text, qt.Equals, "Paths are relative to "+filepath.ToSlash(root)+"\n\n"+test.want)
 		})
 	}
-	for _, symbols := range [][]string{{"nowhere"}, {}, {" "}, make([]string, 21)} {
+	for _, symbols := range [][]string{{"fmt.Println"}, {}, {" "}, make([]string, 21)} {
 		_, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": symbols})
 		qt.New(t).Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
 	}

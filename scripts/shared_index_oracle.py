@@ -665,7 +665,7 @@ def verify_mirror(argv):
         parser.error("--timeout must be positive")
     go = scale.resolve_go(scale.absolute_program(args.go))
     spec = json.loads(args.scope.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix="si-mirror-proof-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="si-mirror-proof-", ignore_cleanup_errors=True) as scratch:
         work = Path(scratch)
         env, fixed = campaign_environment(go, spec, work, args.timeout)
         original = campaign_scope(spec["original"], env, work / "original-build")
@@ -861,7 +861,7 @@ def campaign_oracle(argv):
     prepared = args.prepared.resolve(strict=True)
     source, queries = read_campaign_queries(prepared, args.query)
     spec = json.loads(args.scope.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix="si-campaign-oracle-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="si-campaign-oracle-", ignore_cleanup_errors=True) as scratch:
         try:
             result = capture_campaign_oracle(args, spec, prepared, queries, go, Path(scratch).resolve())
         except (EOFError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

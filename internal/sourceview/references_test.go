@@ -140,7 +140,7 @@ store/store_test.go
 		})
 	}
 	// The symbol of a dependency needs the loaded project.
-	for _, symbol := range []string{"Println", "os.Open", "", " "} {
+	for _, symbol := range []string{"os.Open", "Println|os.Open", "", " "} {
 		_, err := ask(t, view, "go_symbol_references", map[string]any{"symbol": symbol})
 		qt.New(t).Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer, qt.Commentf(symbol))
 	}

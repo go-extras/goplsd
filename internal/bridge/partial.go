@@ -23,6 +23,29 @@ const PartialMetadataKey = "go-extras.github.io/goplsd/partial"
 // this long. Most projects with a cache are loaded by then.
 const partialWait = 5 * time.Second
 
+// A call keeps a quarter of its time for a partial answer if the complete one
+// takes too long, but not more than this.
+const maxSourceReserve = 8 * time.Second
+
+type sourceReserveKey struct{}
+
+// withSourceReserve fixes the end of the time for complete answers. All
+// questions of a request share it, also those that begin late.
+func withSourceReserve(ctx context.Context) context.Context {
+	end, ok := ctx.Deadline()
+	if !ok || ctx.Value(sourceReserveKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sourceReserveKey{}, end.Add(-min(maxSourceReserve, time.Until(end)/4)))
+}
+
+func beforeSourceReserve(ctx context.Context) (context.Context, context.CancelFunc) {
+	if end, ok := ctx.Value(sourceReserveKey{}).(time.Time); ok {
+		return context.WithDeadline(ctx, end)
+	}
+	return ctx, func() {}
+}
+
 // outlineTool also lists the declarations of a file, if a call has no symbols.
 const outlineTool = "go_symbol_source"
 
@@ -203,6 +226,10 @@ func (c *connection) expectsSource() bool {
 
 // sourceAnswer returns nil if there is no project.
 func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParamsRaw) (*SourceAnswer, error) {
+	return c.sourceAnswerWithin(ctx, patience(ctx), params)
+}
+
+func (c *connection) sourceAnswerWithin(ctx context.Context, limit time.Duration, params *mcp.CallToolParamsRaw) (*SourceAnswer, error) {
 	source, ok := c.router.(SourceRouter)
 	if !ok {
 		return nil, nil
@@ -216,7 +243,7 @@ func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParam
 	if !selected {
 		return nil, nil
 	}
-	reading, cancel := context.WithTimeout(ctx, patience(ctx))
+	reading, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	answer, err := source.SourceAnswer(reading, target, params.Name, params.Arguments)
 	if err != nil {
@@ -226,6 +253,31 @@ func (c *connection) sourceAnswer(ctx context.Context, params *mcp.CallToolParam
 		return nil, err
 	}
 	return &answer, nil
+}
+
+// lateResult answers a call from the source files after the loaded project has
+// used up its time. It returns nil if the source files do not answer the call.
+func (c *connection) lateResult(ctx context.Context, params *mcp.CallToolParamsRaw) *mcp.CallToolResult {
+	limit := maxSourceReserve
+	if end, ok := ctx.Deadline(); ok {
+		limit = time.Until(end) * 9 / 10 // The rest is for the delivery.
+	}
+	answer, err := c.sourceAnswerWithin(ctx, limit, params)
+	if answer == nil || err != nil || answer.Failed {
+		return nil
+	}
+	return partialResult(*answer, partial{Basis: "source files", CanMiss: answer.CanMiss, State: stateAttached, RetryAfterMillis: retryAfter.Milliseconds()},
+		"The complete answer took too long. Repeat the same call later for it: goplsd keeps what it has loaded, so the next call is usually faster.")
+}
+
+func partialResult(answer SourceAnswer, details partial, reason string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: fmt.Sprintf("PARTIAL ANSWER from the source files, without type information. It can miss %s. %s", answer.CanMiss, reason)},
+			&mcp.TextContent{Text: answer.Text},
+		},
+		Meta: mcp.Meta{PartialMetadataKey: details},
+	}
 }
 
 // sourceResult returns nil if the source files do not answer the call. The
@@ -258,11 +310,5 @@ func (c *connection) sourceResult(ctx context.Context, params *mcp.CallToolParam
 		failure := safeFailure(err)
 		reason, details.Failure = failure.Message, &failure
 	}
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{
-			&mcp.TextContent{Text: fmt.Sprintf("PARTIAL ANSWER from the source files, without type information. It can miss %s. %s", answer.CanMiss, reason)},
-			&mcp.TextContent{Text: answer.Text},
-		},
-		Meta: mcp.Meta{PartialMetadataKey: details},
-	}
+	return partialResult(answer, details, reason)
 }

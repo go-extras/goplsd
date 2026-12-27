@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/sourceview"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // queryRouter has an answer from the source files for some tools. The others,
@@ -39,7 +41,13 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 		if strings.HasSuffix(named.File, "absent") {
 			return SourceAnswer{Text: "`absent` does not exist.\n", Failed: true}, nil
 		}
+		if strings.HasSuffix(named.File, "removed") {
+			return SourceAnswer{Text: "`removed` does not exist.\n", Failed: true}, os.Remove(filepath.Join(selection.Root, "removed"))
+		}
 		var found SourceAnswer
+		if len(named.Symbols) == 0 && !strings.HasSuffix(named.File, "above") {
+			found.Declared = []sourceview.Declared{{File: named.File + "/a.go"}, {File: named.File + "/a_test.go"}}
+		}
 		for _, name := range named.Symbols {
 			found.Declared = append(found.Declared, sourceview.Declared{File: "found.go", Name: "its." + name})
 		}
@@ -137,6 +145,192 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		}
 		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// The tool for the errors lists those of the whole module each time.
+func TestQueryAboutErrors(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other", "main/nested")
+	for _, name := range []string{"pkg", "above", "removed"} {
+		qt.New(t).Assert(os.Mkdir(filepath.Join(roots[0], name), 0o700), qt.IsNil)
+	}
+	in := func(root int, name string) string { return filepath.ToSlash(filepath.Join(roots[root], name)) }
+	errorsOf := func(file string) map[string]any {
+		return map[string]any{"file": file, "show": []string{"diagnostics"}}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots[2], roots[0], roots[1])}, Selection{Root: roots[0]})
+		defer closeClient()
+		for _, test := range []struct {
+			name    string
+			queries []map[string]any
+			dir     string
+			want    string
+		}{
+			{name: "files", queries: []map[string]any{errorsOf("a.go"), {"symbol": "G"}, {"file": "b.go", "show": []string{"diagnostics"}}, errorsOf("c.go")}, want: askedFor(
+				`# 1, 3, 4. diagnostics of a.go, b.go, c.go`, `main {"files":["a.go","b.go","c.go"]}`, ``,
+				`# 2. source of G`, `main {"symbols":["G"]}`)},
+			{name: "module", queries: []map[string]any{{"show": []string{"diagnostics"}}}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern of the go command", queries: []map[string]any{errorsOf("./...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern for a part of the module", queries: []map[string]any{errorsOf("pkg/...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern for a module below", queries: []map[string]any{errorsOf("nested/..."), errorsOf("a.go")}, want: askedFor(
+				`# 1. diagnostics of the module`, `nested {}`, ``, `# 2. diagnostics of a.go`, `main {"files":["a.go"]}`)},
+			{name: "pattern with a URI", queries: []map[string]any{errorsOf(watch.PathURI(roots[1]) + "/...")}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "pattern in another module", queries: []map[string]any{errorsOf("./...")}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "module and file", queries: []map[string]any{errorsOf("./..."), errorsOf("a.go")}, want: askedFor(`# 1, 2. diagnostics of the module, a.go`, `main {"files":["a.go"]}`)},
+			{name: "another module", queries: []map[string]any{errorsOf(in(1, "..."))}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "dir", queries: []map[string]any{{"show": []string{"diagnostics"}}}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "package", queries: []map[string]any{errorsOf("pkg")}, want: askedFor(`# 1. diagnostics of pkg`, `main {"files":["pkg/a.go","pkg/a_test.go"]}`)},
+			{name: "directory without a package", queries: []map[string]any{errorsOf("above")}, want: askedFor(`# 1. diagnostics of above`, `main {}`)},
+			{name: "directory that somebody removes just then", queries: []map[string]any{errorsOf("removed")}, want: askedFor(
+				`# 1. diagnostics of removed (failed)`, "`removed` does not exist.")},
+			{name: "relative and absolute path", queries: []map[string]any{errorsOf("a.go"), errorsOf(in(0, "b.go")), {"show": []string{"diagnostics"}}}, want: askedFor(
+				`# 1, 2, 3. diagnostics of a.go, `+in(0, "b.go")+`, the module`, `main {"files":["a.go","`+in(0, "b.go")+`"]}`)},
+			{name: "relative path in another module", queries: []map[string]any{errorsOf(in(1, "a.go")), errorsOf("b.go")}, dir: in(1, ""), want: askedFor(
+				`# 1, 2. diagnostics of `+in(1, "a.go")+`, b.go`, `other {"files":["`+in(1, "a.go")+`","b.go"]}`)},
+			{name: "two modules", queries: []map[string]any{errorsOf(in(0, "a.go")), errorsOf(in(1, "b.go")), errorsOf(in(0, "c.go"))}, want: askedFor(
+				`# 1, 3. diagnostics of `+in(0, "a.go")+`, `+in(0, "c.go"), `main {"files":["`+in(0, "a.go")+`","`+in(0, "c.go")+`"]}`, ``,
+				`# 2. diagnostics of `+in(1, "b.go"), `other {"files":["`+in(1, "b.go")+`"]}`)},
+		} {
+			arguments := map[string]any{"queries": test.queries}
+			if test.dir != "" {
+				arguments["dir"] = test.dir
+			}
+			c.Check(answer(t, client, queryTool, arguments), qt.Equals, test.want, qt.Commentf(test.name))
+		}
+		// The tool itself takes a directory, too.
+		c.Check(answer(t, client, errorTool, map[string]any{"files": []string{"b.go", "pkg"}}), qt.Equals, `main {"files":["b.go","pkg/a.go","pkg/a_test.go"]}`)
+	})
+}
+
+// A file without an answer must not take it from the others.
+func TestErrorsWithoutAnAnswerForAllFiles(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			result, err := next(ctx, b, params)
+			if text, ok := result.Content[0].(*mcp.TextContent); ok && strings.Contains(text.Text, "gone.go") {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "no package metadata for gone.go"}}}, nil
+			}
+			return result, err
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		errorsOf := func(file string) map[string]any { return map[string]any{"file": file, "show": []string{"diagnostics"}} }
+		// The answers keep the order of the questions.
+		queries := []map[string]any{errorsOf("a.go"), {"symbol": "G"}, errorsOf("gone.go"), errorsOf("b.go")}
+		c.Assert(answer(t, client, queryTool, map[string]any{"queries": queries}), qt.Equals, askedFor(
+			`# 1. diagnostics of a.go`, `main {"files":["a.go"]}`, ``,
+			`# 2. source of G`, `main {"symbols":["G"]}`, ``,
+			`# 3. diagnostics of gone.go (failed)`, `no package metadata for gone.go`, ``,
+			`# 4. diagnostics of b.go`, `main {"files":["b.go"]}`))
+		c.Assert(router.calls.Load(), qt.Equals, int32(5)) // G only once
+
+		// The second try does not wait for a question that needs all the time.
+		withoutGone := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			if params.Name == callsTool {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return withoutGone(ctx, b, params)
+		}
+		queries = []map[string]any{{"symbol": "G", "show": []string{"callers"}}, errorsOf("a.go"), errorsOf("gone.go")}
+		text := answer(t, client, queryTool, map[string]any{"queries": queries})
+		c.Assert(text, qt.Contains, "# 1. callers of G (failed)\n")
+		c.Assert(text, qt.Contains, "# 2. diagnostics of a.go\nmain {")
+		// And no file waits for the answer about another one.
+		others := make(chan struct{})
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			data, err := json.Marshal(params.Arguments)
+			c.Check(err, qt.IsNil)
+			switch string(data) {
+			case `{"files":["slow.go"]}`:
+				select {
+				case <-others:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			case `{"files":["a.go"]}`:
+				close(others)
+			}
+			return withoutGone(ctx, b, params)
+		}
+		text = answer(t, client, queryTool, map[string]any{"queries": []map[string]any{errorsOf("slow.go"), errorsOf("gone.go"), errorsOf("a.go")}})
+		c.Assert(text, qt.Contains, "# 1. diagnostics of slow.go\nmain {")
+		c.Assert(text, qt.Contains, "# 3. diagnostics of a.go\nmain {")
+		// A directory that does not exist is no question about the own module.
+		absent := filepath.ToSlash(filepath.Join(roots[0], "absent"))
+		for _, pattern := range []string{"absent/...", absent + "/..."} {
+			c.Assert(answer(t, client, queryTool, map[string]any{"queries": []map[string]any{errorsOf(pattern), {"symbol": "G"}}}), qt.Contains,
+				"# 1. diagnostics of the module (failed)\n`"+absent+"` is no directory.\n")
+		}
+	})
+}
+
+// Diagnostics have no partial answer and can need all the time of a call.
+func TestSlowErrorsLeaveTimeForTheOthers(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "one", "two", "three", "four")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		next := router.onCall
+		slow := make(chan struct{}, parallelParts)
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			switch params.Name {
+			case errorTool:
+				slow <- struct{}{}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			case "go_search":
+				for range parallelParts { // All slow questions have begun, whichever came first.
+					select {
+					case <-slow:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+			}
+			return next(ctx, b, params)
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "G"}}}) // The project is loaded then.
+		var queries []map[string]any
+		for _, root := range roots[1:] {
+			queries = append(queries, map[string]any{"file": filepath.Join(root, "a.go"), "show": []string{"diagnostics"}})
+		}
+		c.Assert(queries, qt.HasLen, parallelParts)
+		text := answer(t, client, queryTool, map[string]any{"queries": append(queries, map[string]any{"search": "Op"})})
+		c.Assert(strings.Count(text, " (failed)"), qt.Equals, parallelParts)
+		c.Assert(text, qt.Contains, "# 5. search Op\nmain {")
+	})
+}
+
+func TestErrorsNameTheFilesBelowTheProject(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		inside, outside := filepath.Join(roots[0], "pkg", "a.go"), roots[0]+"-other"+string(filepath.Separator)+"b.go"
+		const errorText = "` has the following diagnostics:\n5:31-5:32: [Error] undefined: x\n\n"
+		router.onCall = func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "File `" + inside + errorText + "File `" + outside + errorText}}}, nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		want := "File `" + filepath.Join("pkg", "a.go") + errorText + "File `" + outside + errorText
+		c.Assert(answer(t, client, errorTool, map[string]any{}), qt.Equals, "Paths are relative to "+filepath.ToSlash(roots[0])+"\n\n"+want)
+		c.Assert(answer(t, client, queryTool, map[string]any{"show": []string{"diagnostics"}}), qt.Equals,
+			"Paths are relative to "+filepath.ToSlash(roots[0])+"\n\n# 1. diagnostics of the module\n"+strings.TrimRight(want, "\n")+"\n")
 	})
 }
 
@@ -350,6 +544,55 @@ func TestQueryDuringALongLoad(t *testing.T) {
 		c.Assert(text, qt.Contains, "\n# 3. declarations of a.go\nfiles go_symbol_source")
 		c.Assert(strings.Count(text, "(failed)"), qt.Equals, 7)
 		c.Assert(strings.Count(text, "Repeat the same call, it waits for the project."), qt.Equals, 1)
+	})
+}
+
+// Only a few questions can work at a time. If the loaded project is too slow for
+// them, the others must not fail for that.
+func TestQueryOfASlowProject(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		router.onCall = func(ctx context.Context, _ *testBinding, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		start := time.Now()
+		queries := make([]map[string]any, 3*parallelParts)
+		for i := range queries {
+			queries[i] = map[string]any{"symbol": fmt.Sprintf("F%d", i)}
+		}
+		text := answer(t, client, queryTool, map[string]any{"queries": queries})
+		c.Assert(time.Since(start), qt.Equals, (30*time.Second-queryMargin)*3/4)
+		c.Assert(text, qt.Contains, "without type information. The complete answer took too long. Repeat the same call later for it")
+		c.Assert(strings.Count(text, "\nPARTIAL ANSWER. It can miss some things.\nfiles go_symbol_source"), qt.Equals, len(queries))
+		c.Assert(text, qt.Not(qt.Contains), "(failed)")
+	})
+}
+
+// During a load, the source waits for the callers, because both are usually
+// complete then. In a loaded project, it does not.
+func TestQueryOfALoadedProjectWorksAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "F"}}})
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			time.Sleep(3 * time.Second)
+			return next(ctx, b, params)
+		}
+		start := time.Now()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "F", "show": []string{"source", "callers"}}}})
+		c.Assert(time.Since(start), qt.Equals, 3*time.Second)
 	})
 }
 
