@@ -189,8 +189,8 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	hint, err := l.hint(ctx, read, tool, params, outcome)
 	hint, supplement.Replaces = outcome.replaces(hint)
 	if err == nil && hint == "" {
-		names := missingIn(tool, params, outcome).without(supplement.found).names
-		hint, err = l.inOwners(ctx, read, names, len(names) > 1)
+		wanted := l.view.withImports(ctx, missingIn(tool, params, outcome), params).without(supplement.found)
+		hint, err = l.inOwners(ctx, read, wanted, len(wanted.names) > 1)
 	}
 	supplement.Text += hint
 	said := Outcome{Texts: append(slices.Clone(outcome.Texts), hint)}
@@ -234,7 +234,8 @@ func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params
 		}
 		hint, err := l.hint(ctx, read, tool, params, part)
 		if err == nil && hint == "" {
-			hint, err = l.inOwners(ctx, read, missingIn(tool, params, part).without(supplement.found).names, false)
+			wanted := l.view.withImports(ctx, missingIn(tool, params, part), params).without(supplement.found)
+			hint, err = l.inOwners(ctx, read, wanted, false)
 		}
 		if err != nil {
 			return all.upTo(i, several, err)

@@ -261,6 +261,9 @@ func (c *connection) withDirectories(ctx context.Context, params *mcp.CallToolPa
 		if err != nil {
 			return nil, nil, err
 		}
+		if found != nil && found.Failed && !c.isDirectory(ctx, name) {
+			return nil, problem(found.Text), nil // Somebody has just removed it.
+		}
 		if found == nil || found.Failed {
 			continue
 		}

@@ -88,11 +88,12 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 		return Answer{}, err
 	}
 	used := tree.imports(ctx, params.File)
-	files, found, err := v.usesOf(ctx, tree, used.meanings(names))
+	meanings := used.meanings(names)
+	files, found, err := v.usesOf(ctx, tree, meanings)
 	absent := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return len(found[name]) != 0 })
 	notFound := ""
 	if err == nil {
-		notFound, err = v.notFound(ctx, tree, absent, len(absent) == len(names))
+		notFound, err = v.notFound(ctx, tree, absent, meanings, len(absent) == len(names))
 	}
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err

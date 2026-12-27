@@ -248,7 +248,7 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		meant, others := best(found[name], params.File, used.paths)
 		out.symbol(name, meant, others, func(p place) string { return v.methods(ctx, tree, p) })
 	}
-	notFound, err := v.notFound(ctx, tree, absent, len(absent) == len(names))
+	notFound, err := v.notFound(ctx, tree, absent, meanings, len(absent) == len(names))
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
 	}

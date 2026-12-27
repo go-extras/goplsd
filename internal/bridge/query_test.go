@@ -41,6 +41,9 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 		if strings.HasSuffix(named.File, "absent") {
 			return SourceAnswer{Text: "`absent` does not exist.\n", Failed: true}, nil
 		}
+		if strings.HasSuffix(named.File, "removed") {
+			return SourceAnswer{Text: "`removed` does not exist.\n", Failed: true}, os.Remove(filepath.Join(selection.Root, "removed"))
+		}
 		var found SourceAnswer
 		if len(named.Symbols) == 0 && !strings.HasSuffix(named.File, "above") {
 			found.Declared = []sourceview.Declared{{File: named.File + "/a.go"}, {File: named.File + "/a_test.go"}}
@@ -149,7 +152,7 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 func TestQueryAboutErrors(t *testing.T) {
 	t.Parallel()
 	_, roots := checkouts(t, "main", "other", "main/nested")
-	for _, name := range []string{"pkg", "above"} {
+	for _, name := range []string{"pkg", "above", "removed"} {
 		qt.New(t).Assert(os.Mkdir(filepath.Join(roots[0], name), 0o700), qt.IsNil)
 	}
 	in := func(root int, name string) string { return filepath.ToSlash(filepath.Join(roots[root], name)) }
@@ -181,6 +184,8 @@ func TestQueryAboutErrors(t *testing.T) {
 			{name: "dir", queries: []map[string]any{{"show": []string{"diagnostics"}}}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "package", queries: []map[string]any{errorsOf("pkg")}, want: askedFor(`# 1. diagnostics of pkg`, `main {"files":["pkg/a.go","pkg/a_test.go"]}`)},
 			{name: "directory without a package", queries: []map[string]any{errorsOf("above")}, want: askedFor(`# 1. diagnostics of above`, `main {}`)},
+			{name: "directory that somebody removes just then", queries: []map[string]any{errorsOf("removed")}, want: askedFor(
+				`# 1. diagnostics of removed (failed)`, "`removed` does not exist.")},
 			{name: "relative and absolute path", queries: []map[string]any{errorsOf("a.go"), errorsOf(in(0, "b.go")), {"show": []string{"diagnostics"}}}, want: askedFor(
 				`# 1, 2, 3. diagnostics of a.go, `+in(0, "b.go")+`, the module`, `main {"files":["a.go","`+in(0, "b.go")+`"]}`)},
 			{name: "relative path in another module", queries: []map[string]any{errorsOf(in(1, "a.go")), errorsOf("b.go")}, dir: in(1, ""), want: askedFor(

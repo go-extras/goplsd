@@ -34,6 +34,7 @@ type owner struct {
 // with.
 type owners struct {
 	view     *View
+	meanings map[string][]string // of names that begin with an import of a file
 	mu       sync.Mutex
 	packages map[string]map[string]*owner // for each name by import path
 	types    map[string]map[string]*owner // the packages with the type
@@ -44,8 +45,8 @@ type owners struct {
 // can come from several goroutines.
 type eachFile func(ctx context.Context, keep func(file string) bool, visit func(file string, content []byte)) error
 
-func (v *View) newOwners() *owners {
-	return &owners{view: v, packages: make(map[string]map[string]*owner), types: make(map[string]map[string]*owner), imported: make(map[string]bool)}
+func (v *View) newOwners(meanings map[string][]string) *owners {
+	return &owners{view: v, meanings: meanings, packages: make(map[string]map[string]*owner), types: make(map[string]map[string]*owner), imported: make(map[string]bool)}
 }
 
 // cutQualifier splits lib.T.Method into lib and T.Method. The package can have
@@ -59,6 +60,15 @@ func cutQualifier(name string) (qualifier, own string, found bool) {
 	return name[:start+end], name[start+end+1:], true
 }
 
+// cut splits a name as cutQualifier does. If a file gives the package another
+// name, the qualifier is the import path.
+func (o *owners) cut(name string) (qualifier, own string, found bool) {
+	if meant := o.meanings[name]; len(meant) != 0 {
+		name = meant[0]
+	}
+	return cutQualifier(name)
+}
+
 // add takes the declarations of a file for the names that begin with its
 // package or with a type of it.
 func (o *owners) add(file string, content []byte, names []string) {
@@ -67,7 +77,7 @@ func (o *owners) add(file string, content []byte, names []string) {
 		return
 	}
 	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-		qualifier, _, qualified := cutQualifier(name)
+		qualifier, _, qualified := o.cut(name)
 		return !qualified || path.Base(importPath) != path.Base(qualifier) && !bytes.Contains(content, []byte(path.Base(qualifier)))
 	})
 	if len(names) == 0 {
@@ -94,7 +104,7 @@ func (o *owners) add(file string, content []byte, names []string) {
 		found.tests[s.name] = isTest(file)
 	}
 	for _, name := range names {
-		qualifier, _, _ := cutQualifier(name)
+		qualifier, _, _ := o.cut(name)
 		for _, spec := range syntax.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
 			_, own := o.view.packageDirectory(imported)
@@ -116,7 +126,7 @@ func (o *owners) add(file string, content []byte, names []string) {
 // the packages with the type that it can mean.
 func (o *owners) of(name string) (found []*owner, inType bool) {
 	if found = slices.Collect(maps.Values(o.packages[name])); len(found) == 0 {
-		qualifier, _, _ := cutQualifier(name)
+		qualifier, _, _ := o.cut(name)
 		found, inType = slices.Collect(maps.Values(o.types[name])), true
 		// A method can have the name, or another file of the type is unreadable.
 		found = slices.DeleteFunc(found, func(p *owner) bool { return p.declared[qualifier] == "" })
@@ -128,7 +138,7 @@ func (o *owners) of(name string) (found []*owner, inType bool) {
 // describe tells what the packages and types of a name declare in its place.
 func (o *owners) describe(name string) string {
 	found, inType := o.of(name)
-	qualifier, own, _ := cutQualifier(name)
+	qualifier, own, _ := o.cut(name)
 	if inType {
 		own = name
 	}
@@ -200,16 +210,17 @@ func (p *owner) instead(own, relativePaths string) string {
 }
 
 // ownersOf reads the files that can declare what the names begin with. Most
-// packages have the name of their directory, so it reads these first.
-func (v *View) ownersOf(ctx context.Context, names []string, each eachFile) (*owners, error) {
-	found := v.newOwners()
+// packages have the name of their directory. It reads these first, and the
+// others only for names without such a package.
+func (v *View) ownersOf(ctx context.Context, names []string, meanings map[string][]string, each eachFile) (*owners, error) {
+	found := v.newOwners(meanings)
 	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-		_, _, qualified := cutQualifier(name)
+		_, _, qualified := found.cut(name)
 		return !qualified
 	})
 	likely := func(file string) bool {
 		return slices.ContainsFunc(names, func(name string) bool {
-			qualifier, _, _ := cutQualifier(name)
+			qualifier, _, _ := found.cut(name)
 			return filepath.Base(filepath.Dir(file)) == path.Base(qualifier)
 		})
 	}
@@ -227,13 +238,14 @@ func (v *View) ownersOf(ctx context.Context, names []string, each eachFile) (*ow
 
 // inOwners tells what the packages and types of names declare that the engine
 // does not know. Without the time for it, the answer has only the error.
-func (l *LeftOut) inOwners(ctx context.Context, read Read, names []string, several bool) (string, error) {
+func (l *LeftOut) inOwners(ctx context.Context, read Read, wanted missing, several bool) (string, error) {
+	names := wanted.names
 	if len(names) == 0 || !l.complete {
 		return "", nil
 	}
 	limited, cancel := context.WithTimeout(ctx, maxElsewhereTime)
 	defer cancel()
-	found, err := l.view.ownersOf(limited, names, func(ctx context.Context, keep func(string) bool, visit func(string, []byte)) error {
+	found, err := l.view.ownersOf(limited, names, wanted.meanings(), func(ctx context.Context, keep func(string) bool, visit func(string, []byte)) error {
 		var files []string
 		for file, known := range l.files {
 			if known.out == nil && keep(file) {
@@ -266,11 +278,11 @@ func (o *owners) describeAll(names []string, several bool) string {
 // notFound is the end of a partial answer without some names. It returns an
 // empty text if none of the names has an answer and one of them can belong to
 // a dependency, which only the loaded project knows.
-func (v *View) notFound(ctx context.Context, tree *sources, absent []string, none bool) (string, error) {
+func (v *View) notFound(ctx context.Context, tree *sources, absent []string, meanings map[string][]string, none bool) (string, error) {
 	if len(absent) == 0 {
 		return "", nil
 	}
-	found := v.newOwners()
+	found := v.newOwners(meanings)
 	if err := tree.each(ctx, func(file watch.GoFile, content []byte) {
 		if v.selected(file.Path, content) {
 			found.add(file.Path, content, absent)
@@ -279,7 +291,7 @@ func (v *View) notFound(ctx context.Context, tree *sources, absent []string, non
 		return "", err
 	}
 	if none && slices.ContainsFunc(absent, func(name string) bool {
-		_, _, qualified := cutQualifier(name)
+		_, _, qualified := found.cut(name)
 		known, _ := found.of(name)
 		return qualified && (len(known) == 0 || found.imported[name])
 	}) {

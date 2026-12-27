@@ -26,6 +26,7 @@ func TestWrongNameInAKnownPackage(t *testing.T) {
 		"grants/more_test.go": "package grants\n\nfunc TestGrants() {}\n",
 		"errors/errors.go":    "package errors\n\nfunc Wrap() {}\n",
 		"many/many.go":        "package many\n\n" + many.String(),
+		"cmd/main.go":         "package main\n\nimport many \"example.com/app/errors\"\n\nfunc main() { many.Wrap() }\n",
 		"go-dir/named.go":     "package other\n\ntype Empty struct{}\n",
 		"one/store/a.go":      "package store\n\ntype View int\n\nfunc (View) Call() {}\n",
 		"two/store/a.go":      "package store\n\nfunc Open() {}\n",
@@ -68,21 +69,14 @@ func TestWrongNameInAKnownPackage(t *testing.T) {
 			}
 
 			// The loaded project has an error of the engine.
-			tree := &savedTree{t: t}
-			tree.scan(root)
-			left, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
-			c.Assert(err, qt.IsNil)
+			left := savedLeftOut(t, view, root)
 			for tool, said := range map[string]string{
 				"go_symbol_source":     "no symbol " + plain + " in the workspace or in a package that it imports. ",
 				"go_symbol_references": "no symbol " + plain + " in the workspace or in a package that it imports. ",
 				"go_call_hierarchy":    "no function or method " + plain + " in the workspace. ",
 			} {
-				arguments, err := json.Marshal(map[string]any{"symbol": test.symbol, "symbols": []string{test.symbol}})
-				c.Assert(err, qt.IsNil)
-				got, err := left.Supplement(t.Context(), tree.read, tool, arguments, sourceview.Outcome{Failed: true, Texts: []string{said}})
-				c.Assert(err, qt.IsNil)
-				c.Check(got.Text, qt.Equals, test.want, qt.Commentf(tool))
-				c.Check(got.Replaces, qt.IsFalse)
+				arguments := map[string]any{"symbol": test.symbol, "symbols": []string{test.symbol}}
+				c.Check(left(tool, arguments, said), qt.Equals, test.want, qt.Commentf(tool))
 			}
 		})
 	}
@@ -90,10 +84,39 @@ func TestWrongNameInAKnownPackage(t *testing.T) {
 	// A dependency has a package with the same name, so the project has to load.
 	_, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"errors.New"}})
 	c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
+	// A file can give the package the name of another one.
+	left := savedLeftOut(t, view, root)
+	const wrap = "The package \"example.com/app/errors\" declares no symbol \"Close\".\nIt declares: Wrap.\n"
+	asked := map[string]any{"symbols": []string{"many.Close"}, "file": "cmd/main.go"}
+	text, err := ask(t, view, "go_symbol_source", asked)
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Equals, "Not found in the source files of the workspace: many.Close.\n"+wrap)
+	text, err = ask(t, view, "go_symbol_references", map[string]any{"symbol": "many.Close", "file": "cmd/main.go"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Equals, "Not found in the source files of the workspace: many.Close.\n"+wrap)
+	c.Assert(left("go_symbol_source", asked, "no symbol many.Close in the workspace or in a package that it imports. "), qt.Equals, wrap)
 	// The others do have an answer.
-	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"CheckCleanup", "errors.New", "Set.Release"}})
+	text, err = ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"CheckCleanup", "errors.New", "Set.Release"}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Contains, "Not found in the source files of the workspace: errors.New, Set.Release.\nerrors.New: The package \"example.com/app/errors\" declares no symbol \"New\".\nIt declares: Wrap.\nSet.Release: "+grants)
+}
+
+// savedLeftOut returns what goplsd adds to an error of the engine.
+func savedLeftOut(t *testing.T, view *sourceview.View, root string) func(tool string, arguments map[string]any, said string) string {
+	t.Helper()
+	c := qt.New(t)
+	tree := &savedTree{t: t}
+	tree.scan(root)
+	left, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	return func(tool string, arguments map[string]any, said string) string {
+		data, err := json.Marshal(arguments)
+		c.Assert(err, qt.IsNil)
+		got, err := left.Supplement(t.Context(), tree.read, tool, data, sourceview.Outcome{Failed: true, Texts: []string{said}})
+		c.Assert(err, qt.IsNil)
+		c.Check(got.Replaces, qt.IsFalse)
+		return got.Text
+	}
 }
 
 func firstNames(count int) string {
