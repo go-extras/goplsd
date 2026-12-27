@@ -248,19 +248,21 @@ func (v *View) source(ctx context.Context, arguments json.RawMessage) (Answer, e
 		meant, others := best(found[name], params.File, used.paths)
 		out.symbol(name, meant, others, func(p place) string { return v.methods(ctx, tree, p) })
 	}
-	if err := tree.Close(); err != nil {
+	notFound, err := v.notFound(ctx, tree, absent, len(absent) == len(names))
+	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Answer{}, err
 	}
+	missing := tree.canMiss("declarations in dependencies and the standard library, and methods of embedded types")
 	if len(found) == 0 {
-		return Answer{}, ErrNoAnswer
+		if notFound == "" {
+			return Answer{}, ErrNoAnswer
+		}
+		return Answer{Text: notFound, CanMiss: missing}, nil
 	}
-	if len(absent) != 0 {
-		fmt.Fprintf(&out.text, notInSources+"%s.\n", strings.Join(absent, ", "))
-	}
-	return Answer{Text: out.text.String(), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and methods of embedded types")}, nil
+	return Answer{Text: out.text.String() + notFound, CanMiss: missing}, nil
 }
 
 func plainNames(symbols []string) (names []string) {

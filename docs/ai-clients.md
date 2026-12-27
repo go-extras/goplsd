@@ -491,7 +491,9 @@ While a project loads, the parts are [partial
 answers](runtime.md#keep-the-connection-open-during-a-load-failure). If one of them
 has to wait for the project, for example for references, the others wait, too, and
 all are complete if the load ends in time. Otherwise, the call returns what the
-source files tell, and the other parts say that the project is still loading.
+source files tell, and the other parts say that the project is still loading. A name
+that no source file declares is reported as missing, unless it can belong
+to a dependency.
 
 Only a `--resilient` connection has this tool.
 
@@ -866,9 +868,10 @@ files and lines. `go_rename_symbol` always needs the file.
 
 On a `--resilient` connection, an answer without a result gives the reason: the
 file does not exist or belongs to no package, the argument is a directory, or
-the package has a symbol with a similar name. That connection does not list
-`go_vulncheck`, because goplsd always refuses it. Run `govulncheck ./...` in a
-shell.
+the package has a symbol with a similar name. If a name begins with a package or
+a type of the project, such as `store.Opne` or `Lease.Relase`, the answer lists what
+this package or type declares. That connection does not list `go_vulncheck`,
+because goplsd always refuses it. Run `govulncheck ./...` in a shell.
 
 ## Troubleshooting
 

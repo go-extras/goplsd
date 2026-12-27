@@ -59,6 +59,11 @@ versioning: a minor version may change commands, flags, or protocol details.
   reported as such.
 - If a name is missing, the answer no longer lists other modules of the checkout that
   do not have it either.
+- For a wrong name in a known package or type, such as `store.Opne` or `Lease.Relase`,
+  the answer lists what this package or type declares. Before, it only had similar names
+  of any package.
+- While a project loads, a name that its source files do not declare is reported as
+  missing. Before, the answer only said that the project was still loading.
 - A worktree no longer gets answers from the main checkout if the project's profile
   names a `go.work` file outside the repository. A question at the root of a worktree
   finds its module. `goplsd doctor` shows a file without a module of the directory as

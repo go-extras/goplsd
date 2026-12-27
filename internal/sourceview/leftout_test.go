@@ -135,7 +135,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "watch.darwinSource: The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
 			"These files mention `darwinSource`, found by name only. " + paths + "\twatch/watch_darwin.go: lines 3, 5 (selected with GOOS=darwin)\n" +
 			"watch.Open: The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only. " + paths +
-			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n" + "No other module of the checkout has watch.absent.\n",
+			"\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n" + "watch.absent: The package \"example.com/app/watch\" declares no symbol \"absent\".\nIt declares: Open, Source, open.\nNo other module of the checkout has watch.absent.\n",
 	}, {
 		name: "references of several symbols that the engine knows", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.Open|user"},
 		outcome: sourceview.Outcome{Texts: []string{"watch.Open: The object has 1 references.\nReference 1", "user: The object has 1 references.\nReference 1\n"}},
@@ -146,14 +146,14 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		outcome: sourceview.Outcome{Texts: []string{"watch.open: References: 1 in 1 files", "watch.absent: no symbol watch.absent in the workspace\n"}},
 		want: "watch.open: The build for linux/amd64 also leaves out these files. They mention `open`, found by name only. " + paths +
 			"\twatch/watch_darwin.go: line 5 (selected with GOOS=darwin)\n" +
-			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n" + "No other module of the checkout has watch.absent.\n",
+			"\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n" + "watch.absent: The package \"example.com/app/watch\" declares no symbol \"absent\".\nIt declares: Open, Source, open.\nNo other module of the checkout has watch.absent.\n",
 	}, {
 		name: "references that failed for another reason", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.darwinSource"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"context canceled"}},
 	}, {
 		name: "references of a symbol in no build", tool: "go_symbol_references", arguments: map[string]any{"symbol": "watch.absent"},
 		outcome: sourceview.Outcome{Failed: true, Texts: []string{"no symbol watch.absent in the workspace"}},
-		want:    "No other module of the checkout has watch.absent.\n",
+		want:    "The package \"example.com/app/watch\" declares no symbol \"absent\".\nIt declares: Open, Source, open.\nNo other module of the checkout has watch.absent.\n",
 	}, {
 		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
 		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n" + "No other module of the checkout has absent.\n",
