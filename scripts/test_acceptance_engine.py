@@ -23,6 +23,7 @@ import release
 import scale
 import scale_indexed_mcp
 import scale_request_path
+import shared_index_oracle as oracle
 import test_release
 
 
@@ -623,6 +624,31 @@ class EngineSuiteTests(unittest.TestCase):
                 self.assertEqual(acceptance_control.main(command), 0)
             self.assertTrue(removed)
             self.assertEqual(scale.read_manifest(root / "out.json")["status"], "PASS")
+
+    def test_a_finished_capture_and_campaign_survive_a_failed_cleanup(self):
+        removed = []
+
+        def refuse(path, **_):
+            removed.append(str(path))
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+
+        with tempfile.TemporaryDirectory(prefix="acceptance-oracle-cleanup-") as temporary:
+            root = Path(temporary)
+            (root / "scope.json").write_text("{}", encoding="utf-8")
+            command = ["--prepared", str(root), "--scope", str(root / "scope.json"), "--query", "q", "--backend", sys.executable,
+                       "--backend-manifest", str(root / "manifest"), "--output", str(root / "out.json")]
+            source = {"corpus": "mini", "revision": "r", "queryCatalogSHA256": "d"}
+            with patch.object(tempfile, "tempdir", temporary), patch("os.rmdir", refuse), \
+                    patch.object(oracle.scale, "resolve_go", return_value=Path(sys.executable)), \
+                    patch.object(oracle.scale, "absolute_program", Path), \
+                    patch.object(oracle, "read_campaign_queries", return_value=(source, [])), \
+                    patch.object(oracle, "capture_campaign_oracle", return_value={"status": "PASS"}), \
+                    patch.object(acceptance_suite, "run", return_value={"status": "PASS"}):
+                self.assertEqual(oracle.campaign_oracle(command), 0)
+                self.assertEqual(acceptance_suite.run_in_workspace(SimpleNamespace(keep_prepared=None), {}, [], {}), {"status": "PASS"})
+            self.assertEqual(scale.read_manifest(root / "out.json")["status"], "PASS")
+        self.assertEqual(sum("si-campaign-oracle-" in path for path in removed), 1)
+        self.assertEqual(sum("si-campaign-" in path for path in removed), 2)
 
     def test_engine_options_are_checked_before_any_work(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-engine-cli-") as temporary:

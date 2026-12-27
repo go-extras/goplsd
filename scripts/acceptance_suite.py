@@ -358,7 +358,7 @@ def run(args, work, profiles, frontends, excluded):
 def run_in_workspace(args, profiles, frontends, excluded):
     retained = args.keep_prepared
     if retained is None:
-        with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
+        with tempfile.TemporaryDirectory(prefix="si-campaign-", ignore_cleanup_errors=True) as directory:
             return run(args, Path(directory).resolve(), profiles, frontends, excluded)
 
     retained.mkdir(mode=0o700)
@@ -620,7 +620,7 @@ def main(argv):
             parser.error("performance output must be outside the retained workspace and calibration evidence")
         args.output.mkdir()
         try:
-            with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
+            with tempfile.TemporaryDirectory(prefix="si-campaign-", ignore_cleanup_errors=True) as directory:
                 report = run_performance(args, Path(directory).resolve(), calibration, retained)
         except ERRORS as error:
             report = {"scope": "frozen performance plan", "status": "BLOCKED", "reason": scale.error_text(error)}
