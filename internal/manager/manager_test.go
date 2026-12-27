@@ -669,6 +669,10 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 		clock = clock.Add(pause)
 		m.mu.Unlock()
 		m.sweep()
+		// A project that is closing still takes one of the places.
+		for m.Status().Closing != 0 {
+			time.Sleep(time.Millisecond)
+		}
 		var open []string
 		m.mu.Lock()
 		defer m.mu.Unlock()
