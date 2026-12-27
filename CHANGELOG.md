@@ -27,8 +27,8 @@ versioning: a minor version may change commands, flags, or protocol details.
   The next question for the uses of such a package can take a little longer.
 - On Linux, goplsd reads the files of a new checkout once and watches them from then on.
   Before, the load, the first request and each editor read or compared all of them again.
-  A new worktree of golang.org/x/tools with one editor and one agent costs 40% less CPU
-  time. The editors of one checkout now share these checks on all systems.
+  A new worktree of golang.org/x/tools with one editor and one agent costs a third less
+  CPU time. The editors of one checkout now share these checks on all systems.
 - The six projects that were used last stay open for 30 minutes without a client, others
   for 5 minutes as before. In a replay of 647 questions of agents, that halved the number
   of loads. `goplsd serve --recent-contexts` and `--recent-ttl` change it. A project without
