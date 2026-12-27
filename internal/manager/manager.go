@@ -121,6 +121,7 @@ type Manager struct {
 	restarts              uint64
 	freshnessFailures     uint64
 	watcherFailures       uint64
+	checkouts             watch.CheckoutObservations
 	indexedInventoryScans uint64
 	indexedInventorySeeds uint64
 	nativeInventorySeeds  uint64
@@ -467,57 +468,109 @@ func (m *Manager) watchOptions(spec Spec) watch.Options {
 
 func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	m.mu.Lock()
-	options, previous, indexed, nativeInventory := e.watchOptions, e.inventory, e.spec.Indexed, e.nativeInventory
-	// The keeper has its own subscriptions and post-load fence. Only the
-	// saved checkout observation can come from an indexed peer. Do not
-	// hold a reference between calls or hold m.mu during filesystem I/O.
-	peer := m.checkoutPeerLocked(e)
+	options, previous, indexed := e.watchOptions, e.inventory, e.spec.Indexed
+	observation := cmp.Or(e.indexedInventory, e.nativeInventory)
 	m.mu.Unlock()
-	if indexed {
-		return watch.ScanIndexedCheckout(ctx, options, previous)
-	}
-	if peer != nil {
-		// There is no indexed lookup cohort to wait for. Enroll a new
-		// observer and signal readiness immediately. An observation already
+	switch {
+	case observation != nil:
+		// There is no lookup cohort to wait for. An observation already
 		// underway cannot satisfy this call.
-		snapshot, err := peer.ObserveAfter(ctx, func(context.Context) error { return nil })
-		if !errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return snapshot, err
-		}
-		// The peer may have retired during enrollment. Recheck under the
-		// keeper's own bindings before returning anything.
+		return observation.ObserveAfter(ctx, func(context.Context) error { return nil })
+	case indexed:
+		return watch.ScanIndexedCheckout(ctx, options, previous)
+	default:
+		return watch.ScanReuse(ctx, options, previous)
 	}
-	if nativeInventory != nil {
-		return nativeInventory.Observe(ctx)
-	}
-	return watch.ScanReuse(ctx, options, previous)
 }
 
-// checkoutPeerLocked returns the observation of an indexed peer that verifies
-// the checkout for a native entry, if there is one. It requires m.mu.
-func (m *Manager) checkoutPeerLocked(e *entry) *watch.Observation[watch.Snapshot] {
-	if runtime.GOOS != "linux" || e.spec.Indexed || e.nativeInventory == nil {
-		return nil
-	}
-	return m.indexedPeerLocked(e.watchOptions)
+// ObserveCheckout returns an observation of a pinned scope. An editor session
+// so uses the walks and the watches of the contexts of the same checkout.
+func (m *Manager) ObserveCheckout(options watch.Options, onScan func(watch.Snapshot)) *watch.Observation[watch.Snapshot] {
+	return m.checkouts.Observe(options, watch.Snapshot{}, onScan)
 }
 
-// indexedPeerLocked requires m.mu. Closing ready publishes watchOptions
-// and indexedInventory. An entry still loading cannot supply either.
-func (m *Manager) indexedPeerLocked(options watch.Options) *watch.Observation[watch.Snapshot] {
-	for _, peer := range m.entries {
-		if !peer.spec.Indexed || m.draining[peer.spec.ShardKey] {
-			continue
+// observe starts the observation of an entry, which begins with a verified
+// inventory if there is one.
+func (m *Manager) observe(e *entry, first watch.Snapshot) {
+	if !e.spec.Indexed {
+		observation := m.checkouts.Observe(e.watchOptions, first, nil)
+		m.mu.Lock()
+		e.nativeInventory = observation
+		m.mu.Unlock()
+		return
+	}
+	observation := m.checkouts.Observe(e.watchOptions, first, func(watch.Snapshot) {
+		m.mu.Lock()
+		m.indexedInventoryScans++
+		e.indexedScans++
+		m.mu.Unlock()
+	})
+	m.mu.Lock()
+	e.indexedInventory = observation
+	m.mu.Unlock()
+}
+
+// observed reports whether the entry has its observation. The build of a
+// context starts it before the load, and no later scan has to begin again.
+func (m *Manager) observed(e *entry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.indexedInventory != nil || e.nativeInventory != nil
+}
+
+// closeObservation ends the observation of an entry whose load has failed.
+func (m *Manager) closeObservation(e *entry) {
+	m.mu.Lock()
+	observations := []*watch.Observation[watch.Snapshot]{e.indexedInventory, e.nativeInventory}
+	e.indexedInventory, e.nativeInventory = nil, nil
+	m.mu.Unlock()
+	for _, observation := range observations {
+		if observation != nil {
+			observation.Close()
 		}
-		select {
-		case <-peer.ready:
-			if peer.indexedInventory != nil && options.SamePinnedScope(peer.watchOptions) {
-				return peer.indexedInventory
+	}
+}
+
+// inventoryBeforeLoad looks at all files of a context. Where the scope is
+// shared, the same look starts the watches. The inventory after the load, the
+// baselines of the subscriptions and the first request then ask the watches.
+func (m *Manager) inventoryBeforeLoad(ctx context.Context, e *entry) (watch.Snapshot, error) {
+	shared := e.spec.Indexed || runtime.GOOS == "linux"
+	if !m.observed(e) {
+		var first watch.Snapshot
+		if !shared || !m.checkouts.Observed(e.watchOptions) {
+			seed, seeded, err := m.seedInventory(ctx, e)
+			if err != nil {
+				return watch.Snapshot{}, err
 			}
-		default:
+			if seeded && !shared {
+				return seed, nil
+			}
+			first = seed
+		}
+		if !shared {
+			return m.scan(ctx, e)
+		}
+		m.observe(e, first)
+		if first.Revision != "" {
+			return first, nil
 		}
 	}
-	return nil
+	return m.observeUndisturbed(ctx, e)
+}
+
+func (m *Manager) inventoryAfterLoad(ctx context.Context, e *entry, before watch.Snapshot) (watch.Snapshot, error) {
+	if m.observed(e) {
+		return m.observeUndisturbed(ctx, e)
+	}
+	return watch.ScanReuse(ctx, e.watchOptions, before)
+}
+
+func (m *Manager) observeUndisturbed(ctx context.Context, e *entry) (watch.Snapshot, error) {
+	m.mu.Lock()
+	observation := cmp.Or(e.indexedInventory, e.nativeInventory)
+	m.mu.Unlock()
+	return observation.ObserveUndisturbed(ctx)
 }
 
 // A load failure may depend on a file outside the workspace inventory.
@@ -553,20 +606,9 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 	if err == nil {
 		e.watchOptions = options
 		err = m.build(ctx, e)
-		if err == nil && e.spec.Indexed {
-			m.mu.Lock()
-			inventory := e.inventory
-			m.mu.Unlock()
-			observation := watch.NewCheckoutSnapshotObservation(e.watchOptions, inventory, func(watch.Snapshot) {
-				m.mu.Lock()
-				m.indexedInventoryScans++
-				e.indexedScans++
-				m.mu.Unlock()
-			})
-			m.mu.Lock()
-			e.indexedInventory = observation
-			m.mu.Unlock()
-		} else if err == nil {
+		if err != nil {
+			m.closeObservation(e)
+		} else if !m.observed(e) {
 			m.mu.Lock()
 			e.nativeInventory = watch.NewNativeSnapshotObservation(e.watchOptions, e.inventory)
 			m.mu.Unlock()
@@ -625,10 +667,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			case <-timer.C:
 			}
 		}
-		before, seeded, err := m.seedInventory(ctx, e)
-		if err == nil && !seeded {
-			before, err = m.scan(ctx, e)
-		}
+		before, err := m.inventoryBeforeLoad(ctx, e)
 		if err != nil {
 			return err
 		}
@@ -644,6 +683,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		subscriptions, err := watch.New(e.watchOptions)
 		if err != nil {
 			return err
+		}
+		if m.observed(e) {
+			subscriptions.ObserveWith(func(ctx context.Context) (watch.Snapshot, error) { return m.scan(ctx, e) })
 		}
 		m.mu.Lock()
 		if !e.spec.Indexed && m.shardUses[e.spec.ShardKey] >= m.options.MaxSessionsPerShard {
@@ -680,7 +722,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		}
 		var after watch.Snapshot
 		if err == nil {
-			after, err = watch.ScanReuse(ctx, e.watchOptions, before)
+			after, err = m.inventoryAfterLoad(ctx, e, before)
 			if err == nil && !declarationsMatch(e, after) {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
 			}
@@ -1544,7 +1586,7 @@ func (m *Manager) Status() Status {
 	for _, e := range entries {
 		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, Instance: e.instance, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		s.CheckoutWakeups = e.checkoutWakeups
-		s.FullScans = cmp.Or(m.checkoutPeerLocked(e), e.indexedInventory, e.nativeInventory).FullScans()
+		s.FullScans = cmp.Or(e.indexedInventory, e.nativeInventory).FullScans()
 		s.Requests = e.requests
 		s.CreatedAt, s.AnalyzedAt, s.FailedAt = e.created, e.analyzed, e.failed
 		s.LastFailure = e.lastFailure

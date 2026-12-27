@@ -23,8 +23,11 @@ func (*platformSnapshotJournal) watchDirectoryFor(string, string) {}
 func (*platformSnapshotJournal) invalidate()                      {}
 func (*platformSnapshotJournal) settle()                          {}
 func (*platformSnapshotJournal) hasCoverage() bool                { return false }
-func (*platformSnapshotJournal) watchFile(context.Context, *os.Root, string, string, fs.FileInfo, fs.FileInfo, Fingerprint) error {
+func (*platformSnapshotJournal) watchFile(context.Context, *os.Root, string, string, fs.FileInfo, fs.FileInfo, Fingerprint, []byte) error {
 	return nil
+}
+func (*platformSnapshotJournal) readFile(context.Context, *os.Root, string, string, fs.FileInfo, [reuseIdentitySize]byte, []byte) (Fingerprint, fs.FileInfo, bool) {
+	return Fingerprint{}, nil, false
 }
 func (*platformSnapshotJournal) current(context.Context) (bool, error) {
 	return false, nil

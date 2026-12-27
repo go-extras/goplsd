@@ -307,9 +307,8 @@ func TestFanotifyGroupWithStrandedMarksStopsBeingShared(t *testing.T) {
 }
 
 // A journal verifies an opened file by opening it again under a read lease.
-// That open reaches every journal tracking the file. Unless the verified
-// content settles it for them, overlapping journals revalidate each other's
-// verification opens on every check, forever.
+// The verified content also settles the open for every other journal that
+// tracks the file, and the verification causes no other one.
 func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 	root, _ := fanotifySourceTree(t, 16)
 	first := trackFanotify(t, root)
@@ -327,10 +326,7 @@ func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 	if a, b := pending(); a != 0 || b != 0 {
 		t.Fatalf("idle journals have %d and %d pending opens after their scans", a, b)
 	}
-	// #nosec G304 -- The file is in the test's own temporary directory.
-	if _, err := os.ReadFile(filepath.Join(root, "source_05.go")); err != nil {
-		t.Fatal(err)
-	}
+	readElsewhere(t, filepath.Join(root, "source_05.go"))
 	if a, b := pending(); a != 1 || b != 1 {
 		t.Fatalf("one read reached the journals as %d and %d opens", a, b)
 	}
@@ -353,6 +349,78 @@ func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 			t.Fatalf("the %s journal is current=%v err=%v after a write", name, current, err)
 		}
 	}
+}
+
+// The first scan of a tree reads and watches each file with one open, also when
+// several scanners share the work. The later checks need no walk.
+func TestFirstTrackedScanWatchesEveryFileItReads(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	files := 0
+	for directory := range 24 {
+		c.Assert(os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%02d/below", directory)), 0o700), qt.IsNil)
+		for file := range 8 {
+			write(t, filepath.Join(root, fmt.Sprintf("d%02d/below/f%d.go", directory, file)), fmt.Sprintf("package d%d\n\nconst F%d = 1\n", directory, file))
+			files++
+		}
+		write(t, filepath.Join(root, fmt.Sprintf("d%02d/empty.txt", directory)), "")
+		files++
+	}
+	options := testOptions(root)
+	options.MaxFiles = 1000
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	snapshot, journal := requireCoveredJournal(t, options)
+	c.Assert(snapshot.Revision, qt.Equals, want.Revision)
+	c.Assert(snapshot.Entries, qt.DeepEquals, want.Entries)
+	c.Assert(snapshot.HashedBytes, qt.Equals, want.HashedBytes)
+	c.Assert(journal.platform.files.proofs, qt.HasLen, files)
+	for _, proof := range journal.platform.files.proofs {
+		c.Assert(proof.fingerprint, qt.Equals, want.Entries[proof.path])
+	}
+	for _, change := range []string{"d07/below/f3.go", "d23/empty.txt"} {
+		current, err := journal.Current(t.Context())
+		c.Assert(err, qt.IsNil)
+		c.Assert(current, qt.IsTrue)
+		write(t, filepath.Join(root, change), "package changed\n")
+		current, err = journal.Current(t.Context())
+		c.Assert(err, qt.IsNil)
+		c.Assert(current, qt.IsFalse)
+		c.Assert(journal.Close(), qt.IsNil)
+		_, journal = requireCoveredJournal(t, options)
+	}
+}
+
+// goplsd opens the files of a project only to read them. These opens need no
+// check, but a write of this process is a change as any other.
+func TestFanotifyLeavesOutTheOpensOfThisProcess(t *testing.T) {
+	c := qt.New(t)
+	root, _ := fanotifySourceTree(t, 4)
+	journal := trackFanotify(t, root)
+	path := filepath.Join(root, "source_02.go")
+	pump := func() (opens int, changed bool) {
+		files := journal.platform.files
+		files.group.mu.Lock()
+		defer files.group.mu.Unlock()
+		c.Assert(files.group.pump(t.Context()), qt.IsNil)
+		return len(files.opens), files.changed
+	}
+	// #nosec G304 -- The file is in the test's own temporary directory.
+	_, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	opens, changed := pump()
+	c.Assert(opens, qt.Equals, 0)
+	c.Assert(changed, qt.IsFalse)
+	readElsewhere(t, path)
+	opens, changed = pump()
+	c.Assert(opens, qt.Equals, 1)
+	c.Assert(changed, qt.IsFalse)
+	current, err := journal.Current(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsTrue)
+	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+	_, changed = pump()
+	c.Assert(changed, qt.IsTrue)
 }
 
 // Each caller owns its platform journal lock for the entire check.
@@ -424,8 +492,8 @@ func TestFanotifyWaiterUsesOnlySettledProofs(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := qt.New(t)
 				// A nonblocking pipe supplies the directory event stream.
-				// The file queue never produces a self-open, so any attempt
-				// to verify the file again must fall back to a scan.
+				// The proof has no digest, so any attempt to verify the file
+				// again must fall back to a scan.
 				var pipe [2]int
 				c.Assert(unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK), qt.IsNil)
 				defer func() { c.Assert(unix.Close(pipe[0]), qt.IsNil) }()
@@ -581,15 +649,7 @@ func TestFanotifyGroupReadsItsQueueBetweenDrains(t *testing.T) {
 	// reads it between drains can take the next one without overflowing.
 	chunk := min(4096, max(limit/2, 1))
 	for start := 0; start < len(paths); start += chunk {
-		for _, path := range paths[start:min(start+chunk, len(paths))] {
-			file, err := os.Open(path) // #nosec G304 -- The file is in the test's own temporary directory.
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := file.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
+		readElsewhere(t, paths[start:min(start+chunk, len(paths))]...)
 		awaitEmptyFanotifyQueue(t, tracked.group.fd)
 	}
 	opens, changed, err := tracked.drain(t.Context(), nil)

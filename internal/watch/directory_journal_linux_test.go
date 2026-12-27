@@ -76,7 +76,7 @@ func TestDirectoryWatchesReplaceWalks(t *testing.T) {
 	installed := o.installed
 	c.Assert(installed > 5, qt.IsTrue, qt.Commentf("%d", installed))
 	for range 3 {
-		readTestFile(t, filepath.Join(root, "a.go"))
+		readElsewhere(t, filepath.Join(root, "a.go"))
 		c.Assert(o.check().Revision, qt.Equals, first.Revision)
 	}
 	c.Assert(o.walks, qt.Equals, 1)

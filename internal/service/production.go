@@ -54,6 +54,7 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 		return err
 	}
 	s.editors.OnReady(s.manager.RecordAnalysis)
+	s.editors.ShareCheckouts(s.manager.ObserveCheckout)
 	s.backendStatus = func() any { return pool.Status() }
 	s.backendUsage = pool.LiveUsage
 	s.backendIdentity = pool.Identity

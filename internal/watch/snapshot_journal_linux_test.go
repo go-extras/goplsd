@@ -133,7 +133,7 @@ func TestSnapshotJournalRejectsChangeBeforeFileWatch(t *testing.T) {
 	if err := os.Chtimes(outside, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if err := journal.watchFile(t.Context(), directory, "source.go", path, info, info, fingerprint); err == nil {
+	if err := journal.watchFile(t.Context(), directory, "source.go", path, info, info, fingerprint, make([]byte, 512)); err == nil {
 		t.Fatal("file watch accepted a stale fingerprint")
 	}
 	if current, err := journal.current(t.Context()); err != nil || current {
@@ -235,36 +235,20 @@ func TestSnapshotJournalRejectsFileAndDirectoryChanges(t *testing.T) {
 
 func TestSnapshotJournalRevalidatesReadOnlyOpen(t *testing.T) {
 	path, _, journal := trackedSnapshotFile(t)
-	// #nosec G304 -- path belongs to this test's owned temporary fixture.
-	file, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	readElsewhere(t, path)
 	current, err := journal.Current(t.Context())
 	if err != nil || !current {
 		t.Fatalf("unchanged opened file is current=%v: %v", current, err)
 	}
 	current, err = journal.Current(t.Context())
 	if err != nil || !current {
-		t.Fatalf("self-open event was not drained: current=%v: %v", current, err)
+		t.Fatalf("after the check of the open, the journal is current=%v: %v", current, err)
 	}
 }
 
 func TestSnapshotJournalRejectsHeldWritableOpen(t *testing.T) {
 	path, _, journal := trackedSnapshotFile(t)
-	// #nosec G304 -- path belongs to this test's owned temporary fixture.
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
+	holdElsewhere(t, path)
 	current, err := journal.Current(t.Context())
 	if err != nil || current {
 		t.Fatalf("journal with a live writer is current=%v: %v", current, err)
@@ -293,25 +277,7 @@ func TestSnapshotJournalCoversHardLinkAndWritableMapping(t *testing.T) {
 	})
 	t.Run("future writable mapping", func(t *testing.T) {
 		path, _, journal := trackedSnapshotFile(t)
-		// #nosec G304 -- path belongs to this test's owned temporary fixture.
-		file, err := os.OpenFile(path, os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mapping, err := unix.Mmap(int(file.Fd()), 0, len("package source\n"), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := file.Close(); err != nil {
-			t.Fatal(err)
-		}
-		mapping[0] = 'P'
-		if err := unix.Msync(mapping, unix.MS_SYNC); err != nil {
-			t.Fatal(err)
-		}
-		if err := unix.Munmap(mapping); err != nil {
-			t.Fatal(err)
-		}
+		mapElsewhere(t, path, "Package source\n")
 		requireSnapshotJournalChange(t, journal)
 	})
 }
@@ -431,16 +397,7 @@ func TestSnapshotObservationRevalidatesManyReadOnlyOpensWithoutRescan(t *testing
 	}
 	readAll := func() {
 		t.Helper()
-		for _, path := range paths {
-			// #nosec G304 -- path belongs to this test's owned temporary fixture.
-			file, err := os.Open(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := file.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
+		readElsewhere(t, paths...)
 	}
 	observe("first observation", 1, false)
 	if _, err := observer.Observe(t.Context()); err != nil || scans.Load() != 1 {

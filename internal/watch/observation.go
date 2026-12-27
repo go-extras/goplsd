@@ -89,6 +89,14 @@ func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Co
 	return b.observe(ctx, ready, false)
 }
 
+// ObserveUndisturbed does not wait for a cohort. It repeats an observation that
+// has met a Go file at the moment when another program saved it.
+func (b *Observation[T]) ObserveUndisturbed(ctx context.Context) (T, error) {
+	return untilUndisturbed(ctx, func() (T, error) {
+		return b.ObserveAfter(ctx, func(context.Context) error { return nil })
+	})
+}
+
 func (b *Observation[T]) observe(ctx context.Context, ready func(context.Context) error, poll bool) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {

@@ -55,7 +55,12 @@ func finishTrackedScan(ctx context.Context, options Options, previous, snapshot 
 		return Snapshot{}, nil, err
 	}
 	// The observation saw a change during the inventory. Start a new
-	// portable proof from the previously published inputs, not this scan.
+	// portable proof from the previously published inputs, not this scan. A
+	// first scan has none. Its files then need the same checks as any
+	// inventory, but not another read.
+	if previous.Revision == "" {
+		previous = snapshot
+	}
 	snapshot, err = ScanReuse(ctx, options, previous)
 	return snapshot, nil, err
 }
@@ -84,6 +89,9 @@ type snapshotObservationState struct {
 	journal  *SnapshotJournal
 	onScan   func(Snapshot)
 	closed   bool
+	// keepsCursors keeps the directories of a large checkout with links open
+	// between two walks.
+	keepsCursors bool
 	// fullScans holds the reason while there is no complete journal. Status
 	// reads it.
 	fullScans atomic.Pointer[string]
@@ -115,10 +123,8 @@ func observeSnapshot(state *snapshotObservationState) *Observation[Snapshot] {
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
 // the platform has no authoritative event journal for this observation.
 func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	if initial.HasAliases && len(initial.Entries) >= 16384 {
-		options.checkoutCursors = newCheckoutDirectoryCursors()
-	}
-	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan, keepsCursors: true}
+	state.keepCursors()
 	state.setup.allowDirectories()
 	observation := newObservationWithCleanup(state.scanner(reuseCheckoutSnapshot), state.close)
 	observation.pollScan = state.scanner(reusePolledCheckout)
@@ -172,6 +178,7 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 		s.options.checkoutCursors.clear()
 	}
 	s.previous, s.journal = snapshot, journal
+	s.keepCursors()
 	var missing *string
 	if reason := s.setup.fullScans(); reason != "" {
 		missing = &reason
@@ -205,6 +212,12 @@ func (s *snapshotObservationState) walkAgain(ctx context.Context, reuse snapshot
 	s.journal.platform.walkedSince(started)
 	s.previous = snapshot
 	return true, nil
+}
+
+func (s *snapshotObservationState) keepCursors() {
+	if s.keepsCursors && s.options.checkoutCursors == nil && s.previous.HasAliases && len(s.previous.Entries) >= 16384 {
+		s.options.checkoutCursors = newCheckoutDirectoryCursors()
+	}
 }
 
 func (s *snapshotObservationState) close() {

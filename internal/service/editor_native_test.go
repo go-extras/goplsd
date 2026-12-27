@@ -167,6 +167,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		s.backendStatus = func() any { return pool.Status() }
 		s.backendIdentity = pool.Identity
 	}
+	s.editors.ShareCheckouts(s.manager.ObserveCheckout)
 	root := dirs.root
 	if !setup.restart {
 		c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)

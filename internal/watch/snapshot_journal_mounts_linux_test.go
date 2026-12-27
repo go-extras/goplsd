@@ -1,11 +1,95 @@
 package watch
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
+	"golang.org/x/sys/unix"
 )
+
+// Containers of other people change the mount table all the time. The first
+// scan of a checkout must not lose its watches for that. It may only do so if
+// a mount could have covered a file or a directory while the scan was there.
+func TestMountElsewhereDuringAScanKeepsItsJournal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cover   func(*testing.T, *platformSnapshotJournal, string)
+		journal bool
+	}{
+		{name: "elsewhere", journal: true},
+		{name: "over a directory", cover: func(t *testing.T, j *platformSnapshotJournal, root string) {
+			// The scan then watched another directory at this path.
+			other, watched := j.addWatch(t.TempDir())
+			qt.New(t).Assert(watched, qt.IsTrue)
+			j.watched[filepath.Join(root, "below")] = other
+		}},
+		{name: "over a file", cover: func(t *testing.T, j *platformSnapshotJournal, root string) {
+			c := qt.New(t)
+			info, err := os.Lstat(filepath.Join(root, "below", "b.go"))
+			c.Assert(err, qt.IsNil)
+			found := false
+			for key, proof := range j.files.proofs {
+				if proof.path == filepath.Join(root, "a.go") {
+					proof.info, found = info, true
+					j.files.proofs[key] = proof
+				}
+			}
+			c.Assert(found, qt.IsTrue)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			if !journalSupported(t, root) {
+				t.Skip("the system cannot keep a journal")
+			}
+			c.Assert(os.Mkdir(filepath.Join(root, "below"), 0o700), qt.IsNil)
+			old := time.Now().Add(-time.Hour)
+			for _, name := range []string{"a.go", "below/b.go"} {
+				write(t, filepath.Join(root, name), "package same\n")
+				c.Assert(os.Chtimes(filepath.Join(root, name), old, old), qt.IsNil)
+			}
+			options := pinnedScope(t, root)
+			setup := &journalSetup{}
+			journal := setup.open(options)
+			c.Assert(journal, qt.IsNotNil)
+			snapshot, err := scan(t.Context(), options, Snapshot{}, journal, reuseUnchangedSnapshot)
+			c.Assert(err, qt.IsNil)
+			c.Assert(journal.hasCoverage(), qt.IsTrue)
+			// A pipe without a writer reports an event at once, as the mount
+			// table does after a change.
+			var pipe [2]int
+			c.Assert(unix.Pipe2(pipe[:], unix.O_CLOEXEC), qt.IsNil)
+			c.Assert(unix.Close(pipe[1]), qt.IsNil)
+			c.Assert(unix.Close(journal.mountFD), qt.IsNil)
+			journal.mountFD = pipe[0]
+			if tc.cover != nil {
+				tc.cover(t, journal, root)
+			}
+
+			got, tracked, err := finishTrackedScan(t.Context(), options, Snapshot{}, snapshot, journal)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Revision, qt.Equals, snapshot.Revision)
+			c.Assert(tracked != nil, qt.Equals, tc.journal)
+			if tracked == nil {
+				c.Assert(got.HashedBytes, qt.Equals, int64(0)) // The files need no other read.
+				return
+			}
+			current, err := tracked.Current(t.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(current, qt.IsTrue)
+			write(t, filepath.Join(root, "below", "b.go"), "package changed\n")
+			current, err = tracked.Current(t.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(current, qt.IsFalse)
+			c.Assert(tracked.Close(), qt.IsNil)
+		})
+	}
+}
 
 // A container start, an image build or a network namespace changes the
 // mount table without changing what a watched path names. Only mounts on a
