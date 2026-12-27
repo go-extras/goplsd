@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 type Info struct {
@@ -54,7 +55,16 @@ type Registry struct {
 	generation   uint64
 	initializing chan struct{}
 	ready        func(projectID string)
+	observe      ObserveCheckout
 }
+
+// ObserveCheckout returns an observation of a pinned scope that reports each
+// scan.
+type ObserveCheckout func(options watch.Options, onScan func(watch.Snapshot)) *watch.Observation[watch.Snapshot]
+
+// ShareCheckouts lets the sessions use the walks and the watches of other users
+// of the same checkouts. Set it before the first Open.
+func (r *Registry) ShareCheckouts(observe ObserveCheckout) { r.observe = observe }
 
 // OnReady sets a function that runs once for each session whose workspace
 // has loaded. Set it before the first Open. It must not call the registry.
@@ -67,7 +77,10 @@ func New(backend Backend, limits manager.Options, logger *slog.Logger) (*Registr
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Registry{backend: backend, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
+	return &Registry{backend: backend, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations),
+		observe: func(options watch.Options, onScan func(watch.Snapshot)) *watch.Observation[watch.Snapshot] {
+			return watch.NewCheckoutSnapshotObservation(options, watch.Snapshot{}, onScan)
+		}}, nil
 }
 
 func fail(code contract.Code, identity contract.Identity, err error) *contract.Error {

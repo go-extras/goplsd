@@ -43,9 +43,7 @@ func TestCheckoutSaveRetainsCoverage(t *testing.T) {
 		old := before.Entries[path]
 		write(t, path, content)
 		// Unrelated read-only opens still require validation.
-		// #nosec G304 -- The test owns this source in a temporary directory.
-		_, err := os.ReadFile(filepath.Join(root, "source_12.go"))
-		c.Assert(err, qt.IsNil)
+		readElsewhere(t, filepath.Join(root, "source_12.go"))
 		for _, observer := range []*snapshotObservationState{state, peer} {
 			after, err := observer.scan(t.Context(), reuseCheckoutSnapshot)
 			c.Assert(err, qt.IsNil)
@@ -107,10 +105,10 @@ func TestCheckoutSaveFallsBack(t *testing.T) {
 			group.mu.Unlock()
 		},
 		"unrelated writer": func(t *testing.T, _, other string, _ *platformSnapshotJournal) {
-			holdWriter(t, other)
+			holdElsewhere(t, other)
 		},
 		"writer still open": func(t *testing.T, path, _ string, _ *platformSnapshotJournal) {
-			holdWriter(t, path)
+			holdElsewhere(t, path)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -130,15 +128,6 @@ func TestCheckoutSaveFallsBack(t *testing.T) {
 			c.Assert(got.Revision, qt.Equals, fresh.Revision)
 		})
 	}
-}
-
-func holdWriter(t *testing.T, path string) {
-	t.Helper()
-	c := qt.New(t)
-	// #nosec G304 -- The test owns this source in a temporary directory.
-	file, err := os.OpenFile(path, os.O_WRONLY, 0)
-	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { c.Assert(file.Close(), qt.IsNil) })
 }
 
 func TestCheckoutSaveHardLinkRequiresWholeWalk(t *testing.T) {

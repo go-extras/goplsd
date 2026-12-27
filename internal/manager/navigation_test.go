@@ -78,7 +78,7 @@ func TestClosingContextDuringStartupRejectsItsWaiters(t *testing.T) {
 			}
 		}}
 		m := newTestManager(t, factory, nil)
-		spec := fixture(t, "closed-during-load")
+		spec := unwatchedFixture(t, "closed-during-load")
 		ctx := t.Context()
 		wait := func(acquire func(context.Context, Spec, string, int64) (*Lease, error), client string) <-chan error {
 			result := make(chan error, 1)
@@ -155,7 +155,7 @@ func TestAcquireForRequestRetriesAfterAbandonedStartup(t *testing.T) {
 			return ctx.Err()
 		}}
 		m := newTestManager(t, factory, nil)
-		spec := fixture(t, "retry-abandoned-startup")
+		spec := unwatchedFixture(t, "retry-abandoned-startup")
 		firstCtx, cancelFirst := context.WithCancel(ctx)
 		defer cancelFirst()
 		borrow := func(ctx context.Context, id string) <-chan error {
@@ -304,7 +304,7 @@ func TestRemovedLoadAheadKeepsItsPlace(t *testing.T) {
 			<-finish
 			return ctx.Err()
 		}}, nil)
-		spec := fixture(t, "removed")
+		spec := unwatchedFixture(t, "removed")
 		left := make(chan error, 1)
 		go func() {
 			_, err := m.AcquireAhead(t.Context(), spec, "ahead", 1)
@@ -314,7 +314,7 @@ func TestRemovedLoadAheadKeepsItsPlace(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		code(t, m.Remove(ctx, spec.Key), contract.CodeTimeout)
-		_, err := m.AcquireAhead(t.Context(), fixture(t, "other"), "ahead", 1)
+		_, err := m.AcquireAhead(t.Context(), unwatchedFixture(t, "other"), "ahead", 1)
 		code(t, err, contract.CodeOverloaded)
 		close(finish)
 		c.Assert(<-left, qt.IsNotNil)
@@ -432,7 +432,7 @@ func TestCatalogKeepsItsSession(t *testing.T) {
 			<-finish
 		}}
 		m := newTestManager(t, factory, nil)
-		spec := fixture(t, "one")
+		spec := unwatchedFixture(t, "one")
 		lease, other := acquire(t, m, spec, "client"), acquire(t, m, spec, "other")
 		listed := make(chan error, 1)
 		go func() {
@@ -525,7 +525,7 @@ func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {
 			}
 		}}
 		m := newTestManager(t, factory, nil)
-		spec := fixture(t, "ahead")
+		spec := unwatchedFixture(t, "ahead")
 		ahead, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		left := make(chan error, 1)
@@ -538,7 +538,7 @@ func TestLoadAheadGoesOnWithoutItsCaller(t *testing.T) {
 		c.Assert(<-left, qt.ErrorIs, context.Canceled)
 		synctest.Wait()
 		// Until the build ends, it counts for the limit.
-		other := fixture(t, "other")
+		other := unwatchedFixture(t, "other")
 		_, err := m.AcquireAhead(t.Context(), other, "ahead", 1)
 		code(t, err, contract.CodeOverloaded)
 		close(finish)

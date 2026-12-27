@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -57,13 +58,19 @@ type platformSnapshotJournal struct {
 	downloads map[string]downloadDirectory
 	filtered  map[int32]downloadDirectory
 	widened   map[int32]bool
-	dirty     bool
-	closed    bool
+	// opened has the directories that the scan has read, by their paths. The
+	// scan holds them open, but a watch follows the path.
+	opened map[string]fs.FileInfo
+	// filesystems tells for each device of a file whether the journal
+	// supports its filesystem.
+	filesystems map[uint64]bool
+	dirty       bool
+	closed      bool
 	// settled is set once the scan that built the journal has finished and
-	// its first check passed. The scan reads through paths and uses buffer
-	// outside mu, so work that assumes the scan is over waits for it.
+	// its first check passed. Work that assumes the scan is over waits for it.
 	settled bool
-	buffer  [64 << 10]byte
+	// buffer belongs to the holder of mu. The scanners have their own.
+	buffer [64 << 10]byte
 }
 
 // downloadDirectory names the tracked entries of a module cache download
@@ -221,7 +228,7 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 		return nil
 	}
 	journal := &platformSnapshotJournal{setup: setup, walked: time.Now(), fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
-		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool)}
+		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool), opened: make(map[string]fs.FileInfo), filesystems: make(map[uint64]bool)}
 	journal.files = setup.markFiles(options, journal.settleIdleOpens)
 	if journal.files == nil {
 		if !setup.directoriesSuffice(options, journal) {
@@ -311,6 +318,18 @@ func (j *platformSnapshotJournal) watchDirectory(path string) {
 	j.watchDirectoryAs(filepath.Clean(path), false)
 }
 
+// watchOpenedDirectory watches a directory that the scan reads through a handle.
+func (j *platformSnapshotJournal) watchOpenedDirectory(path string, opened fs.FileInfo) {
+	path = filepath.Clean(path)
+	j.watchDirectory(path)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if known := j.opened[path]; known != nil && !os.SameFile(known, opened) {
+		j.dirty = true
+	}
+	j.opened[path] = opened
+}
+
 // watchDirectoryFor watches a directory for a lookup of the named entry.
 func (j *platformSnapshotJournal) watchDirectoryFor(path, name string) {
 	path = filepath.Clean(path)
@@ -396,18 +415,39 @@ func transientDownload(directory downloadDirectory, mask uint32, name string) bo
 	return ok && directory.versions[version]
 }
 
-// A temporary read lease proves that no writable descriptor or shared
-// writable mapping predates the file watch. The watch then observes every
-// later open, including one through an outside hard link, before it can create
-// a writable mapping. SIGWINCH is harmless if a conflicting open races the
-// short lease window; the default SIGIO action could terminate the daemon.
-func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root, name, path string, observed, expected fs.FileInfo, fingerprint Fingerprint) error {
-	if j.dirty || j.files == nil {
-		return nil
+// readFile hashes a file and watches it with one open. The scanners of a first
+// scan call it at the same time. It returns false if the journal cannot watch
+// the file, for example because another program has it open for writing. The
+// journal has then given up, and the caller reads the file without it.
+func (j *platformSnapshotJournal) readFile(ctx context.Context, parent *os.Root, name, path string, observed fs.FileInfo,
+	identity [reuseIdentitySize]byte, buffer []byte,
+) (Fingerprint, fs.FileInfo, bool) {
+	file, leased := j.leaseFile(parent, name, observed)
+	if file == nil {
+		return Fingerprint{}, nil, false
 	}
-	file, err := parent.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	defer func() {
+		if err := file.Close(); err != nil {
+			j.invalidate()
+		}
+	}()
+	digest, err := hashSnapshotFile(ctx, file, leased.Size(), buffer)
 	if err != nil {
 		j.invalidate()
+		return Fingerprint{}, nil, false
+	}
+	fingerprint := Fingerprint{Digest: digest, ReuseIdentity: identity, Size: leased.Size(), Mode: leased.Mode(), Modified: leased.ModTime()}
+	if j.markFile(ctx, parent, name, path, file, leased, fingerprint) != nil {
+		return Fingerprint{}, nil, false
+	}
+	return fingerprint, leased, true
+}
+
+// watchFile watches a file that the scan has read before, or whose content an
+// earlier scan has proven.
+func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root, name, path string, observed, expected fs.FileInfo, fingerprint Fingerprint, buffer []byte) error {
+	file, leased := j.leaseFile(parent, name, nil)
+	if file == nil {
 		return nil
 	}
 	defer func() {
@@ -415,33 +455,80 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 			j.invalidate()
 		}
 	}()
-	var filesystem unix.Statfs_t
-	if unix.Fstatfs(int(file.Fd()), &filesystem) != nil {
+	if !sameSnapshotFile(expected, leased) {
 		j.invalidate()
-		return nil
-	}
-	if !supportedJournalFilesystem(filesystem) {
-		j.refuseFilesystem()
-		return nil
-	}
-	if !leaseSnapshotFile(file) {
-		j.invalidate()
-		return nil
-	}
-	leased, err := file.Stat()
-	if err != nil || !sameSnapshotFile(expected, leased) {
-		j.invalidate()
-		return failure(contract.CodeNotReady, err)
+		return failure(contract.CodeNotReady, nil)
 	}
 	// A qualified identity from before the read may prove the same bytes.
 	// Otherwise, reproduce the fingerprint while writers are excluded.
 	observedIdentity, _ := contentReuseIdentity(path, observed)
 	current, err := j.verifyFileContent(ctx, file, snapshotFileProof{path: path, fingerprint: fingerprint}, leased,
-		observedIdentity == fingerprint.ReuseIdentity)
+		observedIdentity == fingerprint.ReuseIdentity, buffer)
 	if err != nil || !current {
 		j.invalidate()
 		return failure(contract.CodeNotReady, err)
 	}
+	return j.markFile(ctx, parent, name, path, file, leased, fingerprint)
+}
+
+// leaseFile opens a file for the journal and excludes writers until it is
+// closed. It returns no file if the journal has given up. A temporary read
+// lease proves that no writable descriptor or shared writable mapping predates
+// the file watch. The watch then observes every later open, including one
+// through an outside hard link, before it can create a writable mapping.
+// Without an expected file, the caller compares the metadata.
+func (j *platformSnapshotJournal) leaseFile(parent *os.Root, name string, expected fs.FileInfo) (*os.File, fs.FileInfo) {
+	if !j.watchesFiles() {
+		return nil, nil
+	}
+	file, err := parent.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		j.invalidate()
+		return nil, nil
+	}
+	leased := leaseSnapshotFile(file)
+	info, err := file.Stat()
+	switch {
+	case err != nil:
+		j.invalidate()
+	case !j.supportsFile(file, info):
+		j.refuseFilesystem()
+	case !leased || expected != nil && !sameSnapshotFile(expected, info):
+		j.invalidate()
+	default:
+		return file, info
+	}
+	_ = file.Close() //nolint:errcheck // The journal has given up, and nothing was read.
+	return nil, nil
+}
+
+func (j *platformSnapshotJournal) watchesFiles() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.files != nil && !j.dirty && !j.closed
+}
+
+// supportsFile checks the filesystem of a file once for each device. A mount
+// that replaces the device ends the journal.
+func (j *platformSnapshotJournal) supportsFile(file *os.File, info fs.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	device := uint64(stat.Dev)
+	supported, known := j.filesystems[device]
+	if !known {
+		var filesystem unix.Statfs_t
+		supported = unix.Fstatfs(int(file.Fd()), &filesystem) == nil && supportedJournalFilesystem(filesystem)
+		j.filesystems[device] = supported
+	}
+	return supported
+}
+
+// markFile marks a leased file whose content the fingerprint describes.
+func (j *platformSnapshotJournal) markFile(ctx context.Context, parent *os.Root, name, path string, file *os.File, leased fs.FileInfo, fingerprint Fingerprint) error {
 	// Mark the file through the leased descriptor. The original path can move
 	// in the meantime, even when it later names this file again.
 	j.mu.Lock()
@@ -462,10 +549,10 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 	return nil
 }
 
+// leaseSnapshotFile takes a read lease. SIGWINCH is harmless if a conflicting
+// open races the short lease window; the default SIGIO action could terminate
+// the daemon.
 func leaseSnapshotFile(file *os.File) bool {
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETOWN, os.Getpid()); err != nil {
-		return false
-	}
 	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETSIG, int(unix.SIGWINCH)); err != nil {
 		return false
 	}
@@ -667,14 +754,14 @@ func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeer
 //
 // The comparison only shows the table as it is now. While the scan that
 // builds the journal runs, a mount that came and went could have shown it
-// another directory's entries, so any change fails the journal then. Once
-// the scan has finished, the journal reads no directory through a path
-// again: inotify and fanotify marks follow inodes, and a verification
+// another directory's entries. The first check after the scan therefore also
+// compares each path with the directory or file that the scan has watched. Later,
+// the journal reads no directory through a path again: inotify and fanotify marks follow inodes, and a verification
 // compares the reopened inode. A mount that left the table as it was
 // therefore changed nothing the journal recorded.
 func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, error) {
 	quiet, err := snapshotMountsCurrent(ctx, j.mountFD)
-	if quiet || err != nil || !j.settled {
+	if quiet || err != nil {
 		return quiet, err
 	}
 	next, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
@@ -682,7 +769,7 @@ func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, erro
 		return false, nil
 	}
 	mounts, err := relevantMounts(j.mountRoots)
-	if err != nil || !slices.Equal(mounts, j.mounts) {
+	if err != nil || !slices.Equal(mounts, j.mounts) || !j.settled && !j.watchesNamedFiles(ctx) {
 		_ = unix.Close(next) //nolint:errcheck // A read-only proc descriptor has nothing to flush.
 		return false, nil
 	}
@@ -694,6 +781,37 @@ func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, erro
 // snapshotMountRoots returns the directories whose mounts the journal
 // depends on: every bound root and the directory of every tracked file,
 // both as named and as resolved.
+// watchesNamedFiles reports whether the paths name the directories and files
+// that the scan has read. A mount could have covered some of them during a part
+// of the scan, also only between the open of a directory and its watch. Without
+// file marks, the journal does not know the files. It neither knows what a
+// lookup through a link has met.
+func (j *platformSnapshotJournal) watchesNamedFiles(ctx context.Context) bool {
+	if j.files == nil || j.files.multiplePaths {
+		return false
+	}
+	for path, watch := range j.watched {
+		if _, root := j.roots[path]; !root || j.opened[path] != nil {
+			info, err := os.Lstat(path)
+			if err != nil || j.opened[path] == nil || !os.SameFile(j.opened[path], info) {
+				return false
+			}
+		}
+		// The kernel returns the existing watch for the same directory.
+		again, err := j.setup.install(j.fd, path, snapshotDirectoryMask)
+		if err != nil || again != int(watch) || ctx.Err() != nil {
+			return false
+		}
+	}
+	for _, proof := range j.files.proofs {
+		info, err := os.Lstat(proof.path)
+		if err != nil || !sameSnapshotFile(proof.info, info) || ctx.Err() != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func snapshotMountRoots(options Options) []string {
 	roots := make([]string, 0, len(options.bindings)+2*len(options.Files))
 	for _, binding := range options.bindings {
@@ -886,7 +1004,7 @@ func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof sn
 	if err != nil || !sameSnapshotFile(proof.info, before) {
 		return nil, nil
 	}
-	current, err := j.verifyFileContent(ctx, file, proof, before, true)
+	current, err := j.verifyFileContent(ctx, file, proof, before, true, j.buffer[:])
 	if err != nil || !current {
 		return nil, err
 	}
@@ -897,7 +1015,7 @@ func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof sn
 	return file, nil
 }
 
-func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *os.File, proof snapshotFileProof, before fs.FileInfo, allowIdentity bool) (bool, error) {
+func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *os.File, proof snapshotFileProof, before fs.FileInfo, allowIdentity bool, buffer []byte) (bool, error) {
 	fingerprint := proof.fingerprint
 	if fingerprint.NotRead() {
 		return before.Size() == fingerprint.Size && before.ModTime().Equal(fingerprint.Modified), nil
@@ -909,7 +1027,7 @@ func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *o
 		if fingerprint.HeaderBytes > 0 {
 			length = int64(fingerprint.HeaderBytes)
 		}
-		digest, err := j.hashFile(ctx, file, length)
+		digest, err := hashSnapshotFile(ctx, file, length, buffer)
 		if err != nil {
 			return false, ctx.Err()
 		}
@@ -921,17 +1039,17 @@ func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *o
 	return err == nil && sameSnapshotFile(before, after), nil
 }
 
-func (j *platformSnapshotJournal) hashFile(ctx context.Context, file *os.File, length int64) ([sha256.Size]byte, error) {
+func hashSnapshotFile(ctx context.Context, file *os.File, length int64, buffer []byte) ([sha256.Size]byte, error) {
 	digest := sha256.New()
 	remaining := length
 	for remaining > 0 {
 		if err := ctx.Err(); err != nil {
 			return [sha256.Size]byte{}, err
 		}
-		chunk := min(int64(len(j.buffer)), remaining)
-		read, readErr := file.Read(j.buffer[:chunk])
+		chunk := min(int64(len(buffer)), remaining)
+		read, readErr := file.Read(buffer[:chunk])
 		if read > 0 {
-			_, _ = digest.Write(j.buffer[:read])
+			_, _ = digest.Write(buffer[:read])
 			remaining -= int64(read)
 		}
 		if readErr != nil {

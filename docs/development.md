@@ -3402,14 +3402,19 @@ which packages the Go command finds. Only such a link, and not one like
 `README.md`, keeps the index from reusing a package graph without a new
 listing.
 
-A native context retains one snapshot observation after its initial load.
-On Linux a saved-file keeper can enroll in the indexed checkout's
-observation when the pinned roots, filters, links and budgets match.
-The keeper requests a fresh check for every call and poll. A check that
-already started cannot supply the result. The indexed context owns its
-watches. If it retires during the request, the keeper checks its own
-scope. Other observation errors still propagate. This shares no session,
-editor overlay, subscription or initial load barrier.
+All users of one checkout share its observation (`watch.CheckoutObservations`)
+if their pinned roots, filters, links and budgets match: the indexed context,
+the editor sessions and, on Linux, the native context. Each of them has its own
+`Observation`, so a check that already started cannot supply the result of a
+later request. The walks and the watches end when the last user leaves. This
+shares no session, editor overlay, subscription or initial load barrier.
+
+A load starts the observation with its first scan. On Linux, that scan opens
+each file once: it takes a read lease, reads the file, and marks it before it
+releases the lease. The inventory after the load, the baselines of the
+subscriptions, the start of an editor and the first request then ask the
+journal. `TestUsersOfACheckoutWalkItOnce` and
+`TestEngineUsersOfACheckoutReadItOnce` count the walks.
 
 Request admission and result delivery still take their separate checkout
 freshness fences, but an authoritative unchanged journal lets both fences reuse
@@ -3452,9 +3457,11 @@ five seconds. The tests in `internal/watch/directory_journal_linux_test.go`
 cover this mode and need no fanotify. `BenchmarkUnchangedCheckout` compares a
 check with and without the watches.
 
-The Linux file journals share a fanotify group. Journals that track at
-least one common file take turns revalidating pending opens so they can
-distinguish their own verification reads. Waiting consumes the request's
+The Linux file journals share a fanotify group. The group leaves out the
+opens of the goplsd process itself, which only reads the files of a project.
+Its writes still count as changes. Journals that track at
+least one common file take turns revalidating pending opens, so that one
+check settles them for all. Waiting consumes the request's
 deadline but holds no read leases. Pending opens stay visible while the
 journal waits. A peer can clear them only after verifying the same file
 and content under a current lease. The waiter checks for new events before
@@ -3469,8 +3476,7 @@ of them first (about 0.8 s for 22,700 files on the Tailscale corpus). When
 the queue has stayed empty for half a second, the group now asks each
 journal with queued opens to verify them. A journal that a request holds
 is skipped, and that request sees the opens itself. A journal whose scan
-has not finished is skipped too, because the scan hashes files with the
-journal's buffer outside its lock. If an overlapping peer is verifying the
+has not finished is skipped too. If an overlapping peer is verifying the
 same files, the idle check leaves the opens queued rather than wait for the
 peer while it holds the journal. Run
 `TestFanotifyIdleJournalVerifiesQueuedOpensBeforeTheNextCheck` on Linux

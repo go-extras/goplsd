@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -628,6 +629,9 @@ func (s directoryFilters) names(relative string) bool {
 
 func Diff(before, after Snapshot) []Event {
 	events := make([]Event, 0)
+	if reflect.ValueOf(before.Entries).UnsafePointer() == reflect.ValueOf(after.Entries).UnsafePointer() {
+		return events // An unchanged observation returns the same entries.
+	}
 	for path, now := range after.Entries {
 		old, exists := before.Entries[path]
 		if !exists {

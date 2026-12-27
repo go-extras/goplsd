@@ -29,7 +29,7 @@ class QuickStartTests(unittest.TestCase):
 
         self.assertEqual(quickstart_check.ask_until_complete(question, 60, pause=0), "greet")
         self.assertEqual(len(limits), 3)
-        self.assertLessEqual(max(limits), 60)
+        self.assertLess(max(limits), 60.01)  # The difference of two times can be rounded up.
         # At the end of the time, the last answer counts.
         self.assertEqual(quickstart_check.ask_until_complete(lambda timeout: "PARTIAL ANSWER", 0), "PARTIAL ANSWER")
 

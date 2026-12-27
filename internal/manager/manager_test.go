@@ -186,6 +186,21 @@ func fixture(t *testing.T, key string) Spec {
 	qt.New(t).Assert(os.WriteFile(filepath.Join(root, "data.txt"), []byte("initial"), 0o600), qt.IsNil)
 	return Spec{Key: key, ContextID: key, ProjectID: "project", Root: root, ProfileKey: "profile", ShardKey: "shard"}
 }
+
+// unwatchedFixture is a fixture without kernel events, for tests that wait for
+// all goroutines of a synctest bubble. The reader of the events never blocks
+// durably. goplsd does not watch a root behind a link.
+func unwatchedFixture(t *testing.T, key string) Spec {
+	t.Helper()
+	spec := fixture(t, key)
+	if runtime.GOOS == "linux" {
+		link := filepath.Join(t.TempDir(), "link")
+		qt.New(t).Assert(os.Symlink(spec.Root, link), qt.IsNil)
+		spec.Root = link
+	}
+	return spec
+}
+
 func newTestManager(t *testing.T, f Factory, change func(*Options)) *Manager {
 	t.Helper()
 	o := DefaultOptions()
@@ -654,6 +669,10 @@ func TestRecentContextsStayOpenLonger(t *testing.T) {
 		clock = clock.Add(pause)
 		m.mu.Unlock()
 		m.sweep()
+		// A project that is closing still takes one of the places.
+		for m.Status().Closing != 0 {
+			time.Sleep(time.Millisecond)
+		}
 		var open []string
 		m.mu.Lock()
 		defer m.mu.Unlock()

@@ -82,7 +82,7 @@ func (s *scanner) startReaders() {
 	pool := s.initial
 	pool.idle = make(chan *scanner, min(6, runtime.GOMAXPROCS(0))-1)
 	for range cap(pool.idle) {
-		pool.idle <- &scanner{ctx: s.ctx, options: s.options, scopes: s.scopes, filters: s.filters, initial: pool,
+		pool.idle <- &scanner{ctx: s.ctx, options: s.options, scopes: s.scopes, filters: s.filters, initial: pool, journal: s.journal,
 			reusePath: newContentReuseDomains(), cutoff: s.cutoff, traversed: make(map[string]bool),
 			result: Snapshot{Entries: make(map[string]Fingerprint)}}
 	}

@@ -41,6 +41,7 @@ type Set struct {
 	degraded           bool
 	registrationFailed bool
 	nextToken          uint64
+	observe            func(context.Context) (Snapshot, error)
 }
 
 func New(options Options) (*Set, error) {
@@ -79,6 +80,10 @@ func (s *Set) Startup() (Options, Snapshot, bool) {
 	}
 	return s.options, *s.inventory, true
 }
+
+// ObserveWith lets the owner's observation of the pinned scope give the
+// baselines of new registrations. Call it before the first registration.
+func (s *Set) ObserveWith(observe func(context.Context) (Snapshot, error)) { s.observe = observe }
 
 // CanReuseFullSnapshot checks that the plan covers the same pinned scope
 // and full contents. Header-only revisions can hide changes reported by Diff.
@@ -202,7 +207,13 @@ func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessag
 	}
 	s.registrations[id] = registration{token: token}
 	s.mu.Unlock()
-	baseline, err := ScanReuse(ctx, s.options, seed)
+	var baseline Snapshot
+	var err error
+	if s.observe != nil {
+		baseline, err = s.observe(ctx)
+	} else {
+		baseline, err = ScanReuse(ctx, s.options, seed)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, exists := s.registrations[id]
