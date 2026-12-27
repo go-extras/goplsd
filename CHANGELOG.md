@@ -35,6 +35,12 @@ versioning: a minor version may change commands, flags, or protocol details.
   few slow ones no longer make the others fail.
 - The plugin reminds an agent that has used goplsd in the last half hour every two minutes
   in place of ten, if it searches Go files with `grep` or `sed` again.
+- `goplsd query --errors` lists the compiler errors of the whole module, and
+  `goplsd query ./internal/store --errors` adds the findings in a package. `go_query` and
+  `go_diagnostics` accept the directory of a package, too. The files of one command give
+  one list of errors. Before, each file repeated the errors of the module.
+- In `goplsd query a.go --errors b.go --errors`, the flag is for both files. Before, the
+  answer for the first one was the list of its declarations.
 - `goplsd query` answers questions of different kinds for a loaded project at the same time.
 - An answer during the load of a project tells how long the project has been loading. With
   `goplsd query`, the time began again with each question.

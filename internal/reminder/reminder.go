@@ -70,6 +70,7 @@ goplsd query lease.go:120-160 (the declarations in these lines)
 goplsd query store.go --source (the source of all declarations in a file)
 goplsd query ./store store.go (what a package or a file declares)
 goplsd query --search Lease (parts of names)
+goplsd query --errors (after an edit: the compiler errors of the whole module, without a build)
 goplsd query NewLease --refs Lease.Release --search Pool (several questions; each flag is for the ones after it)
 goplsd query --changed origin/main --refs (the declarations that a branch changes, and all their uses; --source shows them as a whole)
 The answers are exact. While the project loads, one can begin with PARTIAL ANSWER and miss something. Then repeat the command later. It works in each worktree. Comments, strings and other files still need a text search.`

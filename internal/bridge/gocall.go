@@ -107,6 +107,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	if params, answer.result, err = serving.withPackage(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
+	if params, answer.result, err = serving.withDirectories(ctx, params); err != nil || answer.result != nil {
+		return answer, err
+	}
 	if params, answer.result, err = serving.withFiles(ctx, params); err != nil || answer.result != nil {
 		return answer, err
 	}
@@ -214,6 +217,58 @@ func (c *connection) withPackage(ctx context.Context, params *mcp.CallToolParams
 		arguments["symbol"] = strings.Join(names, "|")
 	} else {
 		arguments["symbols"] = names
+	}
+	data, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := *params
+	next.Arguments = data
+	return &next, nil, nil
+}
+
+// withDirectories replaces the directories in a question for errors by the files
+// of their packages. The engine takes only files there. It lists the errors of
+// the whole module in any case, and more findings for these files. So the
+// question for a directory without a package is one for the module.
+func (c *connection) withDirectories(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolParamsRaw, *mcp.CallToolResult, error) {
+	if params.Name != errorTool {
+		return params, nil, nil
+	}
+	var named place
+	arguments := make(map[string]any)
+	if json.Unmarshal(params.Arguments, &named) != nil || json.Unmarshal(params.Arguments, &arguments) != nil {
+		return params, nil, nil // The engine explains wrong arguments.
+	}
+	var files []string
+	replaced := false
+	for _, name := range named.Files {
+		if !c.isDirectory(ctx, name) {
+			files = append(files, name)
+			continue
+		}
+		replaced = true
+		question, err := json.Marshal(map[string]string{"file": name})
+		if err != nil {
+			return nil, nil, err
+		}
+		found, err := c.sourceAnswer(ctx, &mcp.CallToolParamsRaw{Name: sourceview.PackageFile, Arguments: question})
+		if err != nil {
+			return nil, nil, err
+		}
+		if found == nil || found.Failed {
+			continue
+		}
+		for _, file := range found.Declared {
+			files = append(files, file.File)
+		}
+	}
+	if !replaced {
+		return params, nil, nil
+	}
+	delete(arguments, "files")
+	if len(files) != 0 {
+		arguments["files"] = files
 	}
 	data, err := json.Marshal(arguments)
 	if err != nil {

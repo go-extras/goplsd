@@ -520,8 +520,14 @@ goplsd query NewLease --refs Lease.Release --search Pool
 answers. `--search` finds parts of names, and `--package` shows the API of a
 package. Such a flag is for the questions after it, up to the next one. The third
 line above shows the source of `NewLease`, the uses of `Lease.Release` and the names
-with `Pool`. A flag at the end of the line is for the questions before it.
+with `Pool`. A flag at the end of the line is for the questions before it, and so
+is one that follows each question, as in `a.go --errors b.go --errors`.
 `goplsd query --help` lists all flags.
+
+`--errors` always covers the whole module, so one question after an edit is
+enough: `goplsd query --errors`. With files or packages, the answer also has what
+`go vet` and the other checks of gopls find in them, for example with
+`goplsd query ./internal/store --errors`.
 
 The names of `go_query` work, too, such as `--references`, `--diagnostics`,
 `--include-tests` and `--show callers,callees`. There is no flag for build tags. The

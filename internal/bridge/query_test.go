@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +41,9 @@ func (queryRouter) SourceAnswer(_ context.Context, selection Selection, tool str
 			return SourceAnswer{Text: "`absent` does not exist.\n", Failed: true}, nil
 		}
 		var found SourceAnswer
+		if len(named.Symbols) == 0 && !strings.HasSuffix(named.File, "above") {
+			found.Declared = []sourceview.Declared{{File: named.File + "/a.go"}, {File: named.File + "/a_test.go"}}
+		}
 		for _, name := range named.Symbols {
 			found.Declared = append(found.Declared, sourceview.Declared{File: "found.go", Name: "its." + name})
 		}
@@ -137,6 +141,52 @@ func TestQueryAnswersSeveralQuestions(t *testing.T) {
 		}
 		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+// The tool for the errors lists those of the whole module each time.
+func TestQueryAboutErrors(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other")
+	for _, name := range []string{"pkg", "above"} {
+		qt.New(t).Assert(os.Mkdir(filepath.Join(roots[0], name), 0o700), qt.IsNil)
+	}
+	in := func(root int, name string) string { return filepath.ToSlash(filepath.Join(roots[root], name)) }
+	errorsOf := func(file string) map[string]any {
+		return map[string]any{"file": file, "show": []string{"diagnostics"}}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		client, closeClient := resilientClientOf(t, queryRouter{newCheckoutRouter(roots...)}, Selection{Root: roots[0]})
+		defer closeClient()
+		for _, test := range []struct {
+			name    string
+			queries []map[string]any
+			dir     string
+			want    string
+		}{
+			{name: "files", queries: []map[string]any{errorsOf("a.go"), {"symbol": "G"}, {"file": "b.go", "show": []string{"diagnostics"}}, errorsOf("c.go")}, want: askedFor(
+				`# 1, 3, 4. diagnostics of a.go, b.go, c.go`, `main {"files":["a.go","b.go","c.go"]}`, ``,
+				`# 2. source of G`, `main {"symbols":["G"]}`)},
+			{name: "module", queries: []map[string]any{{"show": []string{"diagnostics"}}}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern of the go command", queries: []map[string]any{errorsOf("./...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "module and file", queries: []map[string]any{errorsOf("./..."), errorsOf("a.go")}, want: askedFor(`# 1, 2. diagnostics of the module, a.go`, `main {"files":["a.go"]}`)},
+			{name: "another module", queries: []map[string]any{errorsOf(in(1, "..."))}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "dir", queries: []map[string]any{{"show": []string{"diagnostics"}}}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
+			{name: "package", queries: []map[string]any{errorsOf("pkg")}, want: askedFor(`# 1. diagnostics of pkg`, `main {"files":["pkg/a.go","pkg/a_test.go"]}`)},
+			{name: "directory without a package", queries: []map[string]any{errorsOf("above")}, want: askedFor(`# 1. diagnostics of above`, `main {}`)},
+			{name: "two modules", queries: []map[string]any{errorsOf(in(0, "a.go")), errorsOf(in(1, "b.go")), errorsOf(in(0, "c.go"))}, want: askedFor(
+				`# 1, 3. diagnostics of `+in(0, "a.go")+`, `+in(0, "c.go"), `main {"files":["`+in(0, "a.go")+`","`+in(0, "c.go")+`"]}`, ``,
+				`# 2. diagnostics of `+in(1, "b.go"), `other {"files":["`+in(1, "b.go")+`"]}`)},
+		} {
+			arguments := map[string]any{"queries": test.queries}
+			if test.dir != "" {
+				arguments["dir"] = test.dir
+			}
+			c.Check(answer(t, client, queryTool, arguments), qt.Equals, test.want, qt.Commentf(test.name))
+		}
+		// The tool itself takes a directory, too.
+		c.Check(answer(t, client, errorTool, map[string]any{"files": []string{"b.go", "pkg"}}), qt.Equals, `main {"files":["b.go","pkg/a.go","pkg/a_test.go"]}`)
 	})
 }
 

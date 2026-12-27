@@ -32,6 +32,7 @@ const ShellKey = "go-extras.github.io/goplsd/shell"
 const (
 	usesTool  = "go_symbol_references"
 	callsTool = "go_call_hierarchy"
+	errorTool = "go_diagnostics"
 
 	maxQueries      = 20
 	maxQueryParts   = 40 // calls of the single tools
@@ -54,7 +55,7 @@ const (
 
 Each query names one thing:
 - symbol: a function, method, type, field, variable or constant, such as Foo, T.Method or lib.Foo, or several, such as Foo|T.Method. It can also be a place from an error message, such as internal/cli/cli.go:133 or cli.go:120-160. By default you get its source. show selects source, references (all uses, also through interfaces), callers and callees.
-- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects source and diagnostics (compiler errors) of a file. Together with symbol, it is the file or the package in which the symbol means that.
+- file: a Go file or the directory of a package. You get its declarations with signatures and lines. show also selects the source of a file and diagnostics, the compiler errors in the whole module. {"show":["diagnostics"]} needs no file. Together with symbol, it is the file or the package in which the symbol means that.
 - package: an import path, also of a dependency or the standard library. You get its API.
 - search: a part of a name, if you do not know it exactly.
 
@@ -367,10 +368,46 @@ func partsOf(arguments json.RawMessage) (parts []queryPart, wrong string) {
 		}
 		parts = append(parts, next...)
 	}
+	parts = joinErrors(parts)
 	if len(parts) > maxQueryParts {
 		return nil, fmt.Sprintf("This call asks for %d answers, and the limit is %d. Make several calls.", len(parts), maxQueryParts)
 	}
 	return parts, ""
+}
+
+// joinErrors makes one question of those for the errors in a module. The tool
+// lists the errors of all packages each time.
+func joinErrors(parts []queryPart) []queryPart {
+	first := make(map[string]int) // of each module
+	joined := make([]queryPart, 0, len(parts))
+	for _, part := range parts {
+		if part.tool != errorTool {
+			joined = append(joined, part)
+			continue
+		}
+		files, _ := part.arguments["files"].([]string) //nolint:errcheck // Without files, it asks for the module.
+		dir, _ := part.arguments["dir"].(string)       //nolint:errcheck // As above.
+		module := dir
+		if len(files) != 0 {
+			if path := absolutePath(files[0]); path != "" {
+				module = moduleOf(path)
+			}
+		}
+		at, known := first[module]
+		if !known {
+			first[module] = len(joined)
+			joined = append(joined, part)
+			continue
+		}
+		number, title, _ := strings.Cut(part.title, ". ")
+		numbers, titles, _ := strings.Cut(joined[at].title, ". ")
+		joined[at].title = numbers + ", " + number + ". " + titles + ", " + strings.TrimPrefix(title, errorTitle)
+		if len(files) != 0 {
+			others, _ := joined[at].arguments["files"].([]string) //nolint:errcheck // As above.
+			joined[at].arguments["files"] = append(slices.Clip(others), files...)
+		}
+	}
+	return joined
 }
 
 // selectsProject reports whether the arguments have an absolute path. It can
@@ -437,11 +474,13 @@ func (q asked) parts() []queryPart {
 	if q.File != "" && q.Symbol == "" {
 		named++
 	}
-	if named != 1 {
+	if named != 1 && (named != 0 || !slices.Equal(q.Show, []string{showDiagnostics})) {
 		return wrongQuestion("This query is not clear. " + queryArguments)
 	}
 	show := slices.Compact(slices.Sorted(slices.Values(q.Show)))
 	switch {
+	case named == 0:
+		return []queryPart{errorsOfModule("")}
 	case q.Symbol != "":
 		if len(show) == 0 {
 			show = []string{showSource}
@@ -532,6 +571,25 @@ func (q asked) aboutSymbol(show []string) []queryPart {
 	return parts
 }
 
+const errorTitle = "diagnostics of "
+
+// errorsOfModule asks for the errors in the module with a directory, or in the
+// one of the call.
+func errorsOfModule(directory string) queryPart {
+	part := queryPart{title: errorTitle + "the module", tool: errorTool, arguments: make(map[string]any)}
+	if absolutePath(directory) != "" {
+		part.arguments["dir"] = directory
+	}
+	return part
+}
+
+func (q asked) aboutErrors() queryPart {
+	if directory, all := strings.CutSuffix(filepath.ToSlash(q.File), "/..."); all {
+		return errorsOfModule(directory)
+	}
+	return queryPart{title: errorTitle + q.File, tool: errorTool, arguments: map[string]any{"files": []string{q.File}}}
+}
+
 func (q asked) aboutFile(show []string) []queryPart {
 	var parts []queryPart
 	var unnamed []string // kinds of answers that need a symbol
@@ -542,7 +600,7 @@ func (q asked) aboutFile(show []string) []queryPart {
 			outline = len(parts)
 			parts = append(parts, queryPart{title: "declarations of " + q.File, tool: outlineTool, arguments: map[string]any{"file": q.File}})
 		case showDiagnostics:
-			parts = append(parts, queryPart{title: "diagnostics of " + q.File, tool: "go_diagnostics", arguments: map[string]any{"files": []string{q.File}}})
+			parts = append(parts, q.aboutErrors())
 		case showSource:
 			if filepath.Ext(q.File) != ".go" {
 				unnamed = append(unnamed, kind)

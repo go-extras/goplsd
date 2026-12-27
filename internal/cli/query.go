@@ -37,13 +37,15 @@ search the text. A question is one of
 
 A name gives the source of the declaration. These flags select another answer
 for the questions after them, up to the next of these flags. At the end of the
-line, they are about the questions before them:
+line, they are about the questions before them, and so is one that follows each
+question, as in a.go --errors b.go --errors:
 
   --refs         all uses, also through interfaces
   --callers      the functions that call it
   --callees      the functions that it calls
   --source       the source, together with the others, or of a whole file
-  --errors       the compiler errors of a file
+  --errors       the compiler errors of the module, and what go vet finds in
+                 these files or packages; goplsd query --errors needs neither
   --search       the questions are parts of names
   --package      the questions are import paths: the API of these packages
 
@@ -217,8 +219,10 @@ func parseQuery(args []string) (queryOptions, error) {
 		}
 		return nil
 	})
-	first := 0 // of the questions with the same flags
-	for rest, plain := args, false; !plain; rest = fs.Args()[1:] {
+	first := 0              // of the questions with the same flags
+	var between [][]string  // the flags right before each question
+	plainQuestions := false // after --
+	for rest := args; !plainQuestions; rest = fs.Args()[1:] {
 		if err := fs.Parse(rest); errors.Is(err, flag.ErrHelp) {
 			return opt, err
 		} else if err != nil {
@@ -227,12 +231,13 @@ func parseQuery(args []string) (queryOptions, error) {
 		if fs.NArg() == 0 {
 			break
 		}
+		between = append(between, next)
 		if len(next) != 0 {
 			flags, next, first = next, nil, len(opt.questions)
 		}
 		opt.questions = append(opt.questions, queryArgument{fs.Arg(0), flags})
 		if parsed := len(rest) - fs.NArg(); parsed > 0 && rest[parsed-1] == "--" {
-			plain = true // All others are questions, too.
+			plainQuestions = true // All others are questions, too.
 			for _, text := range fs.Args()[1:] {
 				opt.questions = append(opt.questions, queryArgument{text, flags})
 			}
@@ -243,8 +248,13 @@ func parseQuery(args []string) (queryOptions, error) {
 	switch {
 	case about:
 		err = opt.aboutChange(next)
+	case len(opt.questions) == 0 && slices.Equal(next, []string{"errors"}):
+		opt.questions = []queryArgument{{flags: next}} // about the whole module
 	case len(opt.questions) == 0:
 		err = errors.New("query needs a name, a place or a file; run goplsd query --help")
+	case !plainQuestions && len(between[0]) == 0 && len(next) != 0 && !slices.ContainsFunc(between[1:], func(flags []string) bool { return !slices.Equal(flags, next) }):
+		// In a.go --errors b.go --errors, each flag is for the question before it.
+		err = opt.endFlags(0, next, nil)
 	default:
 		err = opt.endFlags(first, flags, next)
 	}
