@@ -164,12 +164,15 @@ type queryAnswer struct {
 
 // writeAnswer repeats the notes in the text for standard error, because a
 // filter such as grep hides them. Without a line about an error, an agent would
-// take the packages for checked.
+// take the packages for checked. So this note comes first: a filter such as head
+// can end the command while it writes the text.
 func writeAnswer(stdout, stderr io.Writer, text string, answer queryAnswer, shorter string) int {
-	code := write(stdout, stderr, text)
-	if code == exitOK && answer.incomplete {
-		code = write(stderr, stderr, "goplsd: There was no time for a complete check. The line with INCOMPLETE says what is missing. Repeat the command for the rest.\n")
+	if answer.incomplete {
+		if code := write(stderr, stderr, "goplsd: There was no time for a complete check. The line with INCOMPLETE says what is missing. Repeat the command for the rest.\n"); code != exitOK {
+			return code
+		}
 	}
+	code := write(stdout, stderr, text)
 	if code == exitOK && answer.cut {
 		code = write(stderr, stderr, "goplsd: The answer is long, so a part of it is cut. "+shorter+"\n")
 	}
@@ -451,14 +454,18 @@ func ask(ctx context.Context, opt queryOptions, queries []queryQuestion, build v
 	if err != nil {
 		return queryAnswer{}, err
 	}
+	return answerOf(result), nil
+}
+
+func answerOf(result *mcp.CallToolResult) queryAnswer {
 	var text strings.Builder
 	for _, content := range result.Content {
 		if part, ok := content.(*mcp.TextContent); ok {
 			text.WriteString(part.Text)
 		}
 	}
-	answer = queryAnswer{text: strings.TrimRight(text.String(), "\n"), failed: result.IsError}
+	answer := queryAnswer{text: strings.TrimRight(text.String(), "\n"), failed: result.IsError}
 	_, answer.cut = result.Meta[bridge.ShellKey]
 	_, answer.incomplete = result.Meta[bridge.IncompleteKey]
-	return answer, nil
+	return answer
 }

@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/version"
 )
 
@@ -31,6 +33,31 @@ func TestNotesForStandardError(t *testing.T) {
 		c.Check(writeAnswer(&stdout, &stderr, "text\n", test.answer, "Ask for less."), qt.Equals, exitOK)
 		c.Check(stdout.String(), qt.Equals, "text\n")
 		c.Check(stderr.String(), qt.Equals, test.want)
+	}
+	// The end of a pipe can be gone before the command has written all.
+	c := qt.New(t)
+	var stderr strings.Builder
+	c.Assert(writeAnswer(closedPipe{}, &stderr, "text\n", queryAnswer{incomplete: true}, ""), qt.Equals, exitFailure)
+	c.Assert(stderr.String(), qt.Contains, incomplete)
+}
+
+type closedPipe struct{}
+
+func (closedPipe) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
+func TestAnswerOfTheTool(t *testing.T) {
+	text := []mcp.Content{&mcp.TextContent{Text: "one\n"}, &mcp.TextContent{Text: "two\n\n"}}
+	for _, test := range []struct {
+		result mcp.CallToolResult
+		want   queryAnswer
+	}{
+		{mcp.CallToolResult{Content: text}, queryAnswer{text: "one\ntwo"}},
+		{mcp.CallToolResult{Content: text, IsError: true}, queryAnswer{text: "one\ntwo", failed: true}},
+		{mcp.CallToolResult{Content: text, Meta: mcp.Meta{bridge.ShellKey: 2.0}}, queryAnswer{text: "one\ntwo", cut: true}},
+		{mcp.CallToolResult{Content: text, Meta: mcp.Meta{bridge.IncompleteKey: true}}, queryAnswer{text: "one\ntwo", incomplete: true}},
+	} {
+		c := qt.New(t)
+		c.Check(answerOf(&test.result), qt.Equals, test.want)
 	}
 }
 
