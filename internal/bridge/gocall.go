@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
@@ -166,6 +168,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 	}
 	if short {
 		answer.result = shortDeclarations(params.Name, answer.result)
+		if params.Name == errorTool {
+			answer.result = serving.shortErrors(answer.result)
+		}
 	}
 	answer.forget = c.noteIncomplete(answer.result, answer.source(), params.Name, answer.meta.Identity.ContextID)
 	return answer, nil
@@ -277,6 +282,33 @@ func (c *connection) withDirectories(ctx context.Context, params *mcp.CallToolPa
 	next := *params
 	next.Arguments = data
 	return &next, nil, nil
+}
+
+// shortErrors names the files below the project without its root, as the other
+// answers for an agent do.
+func (c *connection) shortErrors(result *mcp.CallToolResult) *mcp.CallToolResult {
+	c.mu.Lock()
+	root := c.target.Root
+	c.mu.Unlock()
+	if canonical, err := project.CanonicalPath(root); err == nil {
+		root = canonical
+	}
+	if root == "" || result == nil || len(result.Content) != 1 {
+		return result
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		return result
+	}
+	below := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+	header := regexp.MustCompile("(?m)^File `" + regexp.QuoteMeta(below) + "(.+)` has the following diagnostics:$")
+	short := header.ReplaceAllString(text.Text, "File `$1` has the following diagnostics:")
+	if short == text.Text {
+		return result
+	}
+	shortened := *result
+	shortened.Content = []mcp.Content{&mcp.TextContent{Text: "Paths are relative to " + filepath.ToSlash(root) + "\n\n" + short}}
+	return &shortened
 }
 
 // withFiles replaces a file name without its directory, such as cli.go, by the

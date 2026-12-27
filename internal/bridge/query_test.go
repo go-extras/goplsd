@@ -190,6 +190,26 @@ func TestQueryAboutErrors(t *testing.T) {
 	})
 }
 
+func TestErrorsNameTheFilesBelowTheProject(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		inside, outside := filepath.Join(roots[0], "pkg", "a.go"), roots[0]+"-other"+string(filepath.Separator)+"b.go"
+		const errorText = "` has the following diagnostics:\n5:31-5:32: [Error] undefined: x\n\n"
+		router.onCall = func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "File `" + inside + errorText + "File `" + outside + errorText}}}, nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		want := "File `" + filepath.Join("pkg", "a.go") + errorText + "File `" + outside + errorText
+		c.Assert(answer(t, client, errorTool, map[string]any{}), qt.Equals, "Paths are relative to "+filepath.ToSlash(roots[0])+"\n\n"+want)
+		c.Assert(answer(t, client, queryTool, map[string]any{"show": []string{"diagnostics"}}), qt.Equals,
+			"Paths are relative to "+filepath.ToSlash(roots[0])+"\n\n# 1. diagnostics of the module\n"+strings.TrimRight(want, "\n")+"\n")
+	})
+}
+
 // The engine takes a file, and an agent often knows only the directory.
 func TestQueryAboutNamesInAPackage(t *testing.T) {
 	t.Parallel()
