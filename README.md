@@ -50,7 +50,7 @@ You need Go and Git. For Windows, see the [installation guide](docs/install.md).
 
 ```sh
 # 1. Download, check and unpack. Other targets: darwin_amd64, linux_amd64, linux_arm64
-v=v0.2.0 t=darwin_arm64
+v=v0.3.0 t=darwin_arm64
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.zip"
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -qo "goplsd_${v}_$t.zip" -d "goplsd_${v}_$t" &&

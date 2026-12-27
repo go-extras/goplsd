@@ -199,3 +199,27 @@ func TestUnreadableProgramLeavesTheRevisionOut(t *testing.T) {
 		})
 	}
 }
+
+// launchd removes a job some time after launchctl bootout has returned.
+func TestUpdateWaitsUntilLaunchdHasRemovedTheJob(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only launchd lists a job after its end")
+	}
+	c := qt.New(t)
+	f := newFixtureManager(t)
+	m := f.manager
+	m.ownDigest = func(ctx context.Context) (string, error) { return digestFile(ctx, m.options.Executable) }
+	_, err := m.Install(t.Context())
+	c.Assert(err, qt.IsNil)
+	_, err = m.Start(t.Context())
+	c.Assert(err, qt.IsNil)
+	for _, content := range []string{"daemon-two", "daemon-three"} {
+		c.Assert(os.WriteFile(m.options.Executable, []byte(content), 0o600), qt.IsNil)
+		f.lingers = 3
+		status, err := m.Update(t.Context())
+		c.Assert(err, qt.IsNil)
+		c.Assert(f.lingers, qt.Equals, 0)
+		c.Assert(status.Loaded, qt.IsTrue)
+		c.Assert(status.Ready, qt.IsTrue)
+	}
+}

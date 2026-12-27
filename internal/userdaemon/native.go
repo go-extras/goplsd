@@ -439,8 +439,22 @@ func (m *Manager) stopKnown(ctx context.Context, state installation, alternate *
 		if err != nil {
 			return err
 		}
-		return lock.Close()
+		return errors.Join(lock.Close(), m.jobRemoved(ctx, state))
 	})
+}
+
+// jobRemoved fails while launchd still lists the job. launchctl bootout returns
+// before that, and a start would take the old job for one of another version.
+func (m *Manager) jobRemoved(ctx context.Context, state installation) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	if _, err := m.runner(ctx, "launchctl", "print", domain(state)+"/"+state.Label); err == nil {
+		return errors.New("launchd has not removed the stopped service yet")
+	}
+	// The error means that there is no job only if launchd answers.
+	_, err := m.runner(ctx, "launchctl", "print", domain(state))
+	return err
 }
 
 func stoppedLocks(runtimeDir string) error {

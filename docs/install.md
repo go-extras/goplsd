@@ -58,7 +58,7 @@ archive for your platform and its checksum, check the digest, and extract into
 a new directory. On Linux and macOS:
 
 ```sh
-version=v0.2.0
+version=v0.3.0
 target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64
 base="https://github.com/go-extras/goplsd/releases/download/$version"
 curl -fsSLO "$base/goplsd_${version}_${target}.zip"
@@ -70,7 +70,7 @@ unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
 On Windows, in PowerShell:
 
 ```powershell
-$version = 'v0.2.0'
+$version = 'v0.3.0'
 $base = "https://github.com/go-extras/goplsd/releases/download/$version"
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.zip" -OutFile goplsd.zip
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.sha256" -OutFile goplsd.sha256
@@ -194,12 +194,12 @@ Run these commands as the intended ordinary user in PowerShell. Use the real
 Go SDK path and the extracted `.exe` filenames:
 
 ```powershell
-& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon install `
+& 'C:\Tools\goplsd-v0.3.0\bin\goplsd.exe' daemon install `
   --go 'C:\Program Files\Go\bin\go.exe' `
   --login
 
-& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon start
-& 'C:\Tools\goplsd-v0.2.0\bin\goplsd.exe' daemon doctor --json
+& 'C:\Tools\goplsd-v0.3.0\bin\goplsd.exe' daemon start
+& 'C:\Tools\goplsd-v0.3.0\bin\goplsd.exe' daemon doctor --json
 ```
 
 Agents and editors start `goplsd` by its name. Add the directory to the `Path` of
@@ -207,7 +207,7 @@ your user, and restart the terminal and the agent:
 
 ```powershell
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-[Environment]::SetEnvironmentVariable('Path', "C:\Tools\goplsd-v0.2.0\bin;$path", 'User')
+[Environment]::SetEnvironmentVariable('Path', "C:\Tools\goplsd-v0.3.0\bin;$path", 'User')
 ```
 
 In a new terminal, `(Get-Command goplsd).Source` has to name this directory.
