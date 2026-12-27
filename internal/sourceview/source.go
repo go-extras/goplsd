@@ -295,6 +295,7 @@ type sourceText struct {
 	methods map[string]bool // those of types whose methods are listed, too
 	size    int             // of the code and the lists so far
 	full    bool            // A list was left out.
+	omitted bool            // The code of a declaration was left out.
 }
 
 func newSourceText(view *View) sourceText {
@@ -347,7 +348,7 @@ func (s *sourceText) small(places []place) bool {
 	for _, p := range places {
 		together.code(p, "", func(place) string { return "" })
 	}
-	return together.text.Len() <= maxSmallBytes
+	return !together.omitted && together.text.Len() <= maxSmallBytes
 }
 
 // code writes the declaration around a place in whole lines. A note follows
@@ -388,6 +389,7 @@ func (s *sourceText) code(p place, note string, methods func(place) string) {
 	}
 	block := fmt.Sprintf("%s%s\n```go\n%s```\n%s", position, note, code, cut)
 	if !s.fits(block) {
+		s.omitted = true
 		fmt.Fprintf(&s.text, "%s%s\nLeft out, because the answer is long. Ask for it in another call.\n\n", position, note)
 		return
 	}

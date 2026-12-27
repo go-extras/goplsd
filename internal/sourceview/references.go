@@ -99,13 +99,12 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 	followed := make(map[string][]string)
 	for _, near := range unfound.near {
 		if len(near) == 1 && show == showReferences {
-			followed[near[0].qualifiedName()] = []string{near[0].importPath + "." + near[0].name}
+			followed[near[0].name] = nil
 		}
 	}
 	var nearFiles []*using
-	var nearFound map[string][]place
 	if err == nil && len(followed) != 0 {
-		nearFiles, nearFound, err = v.usesOf(ctx, tree, followed)
+		nearFiles, _, err = v.usesOf(ctx, tree, followed)
 	}
 	if err = errors.Join(err, tree.Close()); err != nil {
 		return Answer{}, err
@@ -136,8 +135,8 @@ func (v *View) uses(ctx context.Context, arguments json.RawMessage, show show) (
 			continue
 		}
 		text.WriteString(insteadOf(name, near))
-		if instead := near[0].qualifiedName(); len(near) == 1 && len(nearFound[instead]) != 0 {
-			v.writeUses(&text, instead, nearFound[instead], nearFiles, show, len(names))
+		if len(near) == 1 && show == showReferences {
+			v.writeUses(&text, near[0].qualifiedName(), near, nearFiles, show, len(names))
 		} else {
 			text.WriteString(v.placeList(near, nil))
 		}

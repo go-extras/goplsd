@@ -57,7 +57,7 @@ Ask as usual. The agent calls goplsd for questions such as these:
 - **Hook before shell commands, searches and goplsd calls:** `goplsd remind`. If
   the agent searches Go code with `grep`, `rg` or `sed`, it also gets one line with
   the goplsd command or call for it, at most once in ten minutes, or in two if it
-  has used goplsd in the last half hour. For a `git diff`, it gets the command
+  has asked goplsd about code in the last half hour. For a `git diff`, it gets the command
   that lists the changed declarations. If a command reads Go files of a registered
   project, the hook asks your local service to load it. The hook does not change,
   block or approve a command.

@@ -70,6 +70,7 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 	}
 	files["lots/lots.go"] = lots
 	for _, pkg := range []string{"a", "b", "c", "d"} {
+		files[pkg+"/huge.go"] = "package " + pkg + "\n\nconst Huge = \"" + strings.Repeat("x", 64<<10) + "\"\n"
 		files[pkg+"/long.go"] = "package " + pkg + "\n\nfunc Long() {\n" + strings.Repeat("\t// "+strings.Repeat("x", 100)+"\n", 20) + "}\n"
 	}
 	view, _ := newView(t, files)
@@ -83,6 +84,8 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 	c.Assert(source(map[string]any{"symbols": []string{"Lots"}}), qt.Equals, "Lots is ambiguous. Qualify it with the package path and the type:\n"+listed+"\n")
 	c.Assert(source(map[string]any{"symbols": []string{"Long"}}), qt.Equals, "Long is ambiguous. Qualify it with the package path and the type:\n"+
 		"\ta.Long (function) a/long.go:3\n\tb.Long (function) b/long.go:3\n\tc.Long (function) c/long.go:3\n\td.Long (function) d/long.go:3\n\n")
+	c.Assert(source(map[string]any{"symbols": []string{"Huge"}}), qt.Equals, "Huge is ambiguous. Qualify it with the package path and the type:\n"+
+		"\ta.Huge (constant) a/huge.go:3\n\tb.Huge (constant) b/huge.go:3\n\tc.Huge (constant) c/huge.go:3\n\td.Huge (constant) d/huge.go:3\n\n")
 	// More of them are shown if they are small.
 	structs := ""
 	for _, pkg := range []string{"a", "b", "c", "d"} {

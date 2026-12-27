@@ -33,8 +33,8 @@ All of this is in directories that only your user can read:
   error can contain a path. On macOS the log is `service.stderr.log` in the
   installation directory, on Linux it is in the journal of your user.
 - The plugin keeps empty files for each agent, so that a reminder comes at most
-  once in ten minutes, or in two minutes if the agent has used goplsd in the last
-  half hour. The name of a file is a hash.
+  once in ten minutes, or in two minutes if the agent has asked goplsd about code
+  in the last half hour. The name of a file is a hash.
 
 `goplsd support` prints a report without names and paths. It goes to your terminal
 and nowhere else.

@@ -26,6 +26,10 @@ func nearView(t *testing.T) (*sourceview.View, string) {
 		"tools/go.mod":       "module example.com/tools\n",
 		"tools/tools.go":     "package tools\n",
 		"parts/parts.go":     "package parts\n\nfunc Wrap() {}\n",
+		"rows/more.go":       "package rows\n\nfunc Both() {}\n",
+		"rows/out_test.go":   "package rows_test\n\nfunc Both() {}\n\nfunc outside() { Both() }\n",
+		"a/store/store.go":   "package store\n\nfunc Open() {}\n",
+		"b/store/store.go":   "package store\n\nfunc Open() {}\n\nfunc use() { Open() }\n",
 		"one/one.go":         "package one\n\nfunc Twice() {}\n",
 		"two/two.go":         "package two\n\nfunc Twice() {}\n",
 		"four/four.go":       "package four\n\ntype A struct{ id_a int }\n\ntype B struct{ id_a int }\n\ntype C struct{ id_a int }\n\ntype D struct{ id_a int }\n",
@@ -94,8 +98,17 @@ func TestReferencesOfAnAlmostRightName(t *testing.T) {
 		})
 	}
 	c := qt.New(t)
+	// Two matches can have the same short name.
+	text, err := ask(t, view, "go_symbol_references", map[string]any{"symbol": "a/store.open|b/store.open"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "There is no symbol a/store.open"+noSymbol+"match is store.Open:\nstore.Open: 1 line in 1 Go file, with the declaration.\na/store/store.go\n")
+	c.Assert(text, qt.Contains, "There is no symbol b/store.open"+noSymbol+"match is store.Open:\nstore.Open: 2 lines in 1 Go file, with the declaration.\nb/store/store.go\n")
+	// A test outside the package can declare the same name.
+	text, err = ask(t, view, "go_symbol_references", map[string]any{"symbol": "rows_test.both"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "match is rows_test.Both:\nrows_test.Both: 2 lines in 1 Go file, with the declaration.\nrows/out_test.go\n\t3 declaration: func Both() {}\n")
 	// Calls need the right function.
-	text, err := ask(t, view, "go_call_hierarchy", map[string]any{"symbol": "rows.SameRow"})
+	text, err = ask(t, view, "go_call_hierarchy", map[string]any{"symbol": "rows.SameRow"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Contains, "match is rows.sameRow:\n\trows.sameRow (function) rows/rows.go:9\n")
 }
