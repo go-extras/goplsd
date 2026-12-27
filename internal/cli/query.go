@@ -331,6 +331,11 @@ func (opt queryOptions) question(asked queryArgument) queryQuestion {
 			show = append(show, s.show)
 		}
 	}
+	// A pattern of the go command is no path. Windows ignores the dots at the
+	// end of a name and would find the directory.
+	if strings.HasSuffix(filepath.ToSlash(argument), "/...") {
+		return queryQuestion{File: argument, Show: show}
+	}
 	tests := opt.tests && aboutCalls(show)
 	existing := func(path string) string {
 		if absolute := filepath.Join(opt.dir, path); !filepath.IsAbs(path) && exists(absolute) {

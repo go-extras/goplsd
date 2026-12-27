@@ -170,6 +170,7 @@ func TestQueryAboutErrors(t *testing.T) {
 				`# 2. source of G`, `main {"symbols":["G"]}`)},
 			{name: "module", queries: []map[string]any{{"show": []string{"diagnostics"}}}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
 			{name: "pattern of the go command", queries: []map[string]any{errorsOf("./...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
+			{name: "pattern for a part of the module", queries: []map[string]any{errorsOf("pkg/...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
 			{name: "module and file", queries: []map[string]any{errorsOf("./..."), errorsOf("a.go")}, want: askedFor(`# 1, 2. diagnostics of the module, a.go`, `main {"files":["a.go"]}`)},
 			{name: "another module", queries: []map[string]any{errorsOf(in(1, "..."))}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "dir", queries: []map[string]any{{"show": []string{"diagnostics"}}}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
