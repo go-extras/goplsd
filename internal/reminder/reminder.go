@@ -616,7 +616,7 @@ func (c call) asksGoplsd(environment func(string) (string, bool)) bool {
 	}
 	return slices.ContainsFunc(parseShell(c.Input.Command, shell{dir: c.Dir, environment: environment}), func(command command) bool {
 		name, arguments := program(&command)
-		return strings.TrimSuffix(name, ".exe") == "goplsd" && len(arguments) != 0 && arguments[0].text == "query"
+		return strings.TrimSuffix(strings.ToLower(name), ".exe") == "goplsd" && len(arguments) != 0 && arguments[0].text == "query"
 	})
 }
 

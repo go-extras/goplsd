@@ -21,6 +21,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/sourceview"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // queryRouter has an answer from the source files for some tools. The others,
@@ -173,6 +174,7 @@ func TestQueryAboutErrors(t *testing.T) {
 			{name: "pattern for a part of the module", queries: []map[string]any{errorsOf("pkg/...")}, want: askedFor(`# 1. diagnostics of the module`, `main {}`)},
 			{name: "pattern for a module below", queries: []map[string]any{errorsOf("nested/..."), errorsOf("a.go")}, want: askedFor(
 				`# 1. diagnostics of the module`, `nested {}`, ``, `# 2. diagnostics of a.go`, `main {"files":["a.go"]}`)},
+			{name: "pattern with a URI", queries: []map[string]any{errorsOf(watch.PathURI(roots[1]) + "/...")}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "pattern in another module", queries: []map[string]any{errorsOf("./...")}, dir: in(1, ""), want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
 			{name: "module and file", queries: []map[string]any{errorsOf("./..."), errorsOf("a.go")}, want: askedFor(`# 1, 2. diagnostics of the module, a.go`, `main {"files":["a.go"]}`)},
 			{name: "another module", queries: []map[string]any{errorsOf(in(1, "..."))}, want: askedFor(`# 1. diagnostics of the module`, `other {}`)},
@@ -238,6 +240,26 @@ func TestErrorsWithoutAnAnswerForAllFiles(t *testing.T) {
 		text := answer(t, client, queryTool, map[string]any{"queries": queries})
 		c.Assert(text, qt.Contains, "# 1. callers of G (failed)\n")
 		c.Assert(text, qt.Contains, "# 2. diagnostics of a.go\nmain {")
+		// And no file waits for the answer about another one.
+		others := make(chan struct{})
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			data, err := json.Marshal(params.Arguments)
+			c.Check(err, qt.IsNil)
+			switch string(data) {
+			case `{"files":["slow.go"]}`:
+				select {
+				case <-others:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			case `{"files":["a.go"]}`:
+				close(others)
+			}
+			return withoutGone(ctx, b, params)
+		}
+		text = answer(t, client, queryTool, map[string]any{"queries": []map[string]any{errorsOf("slow.go"), errorsOf("gone.go"), errorsOf("a.go")}})
+		c.Assert(text, qt.Contains, "# 1. diagnostics of slow.go\nmain {")
+		c.Assert(text, qt.Contains, "# 3. diagnostics of a.go\nmain {")
 		// A directory that does not exist is no question about the own module.
 		absent := filepath.ToSlash(filepath.Join(roots[0], "absent"))
 		for _, pattern := range []string{"absent/...", absent + "/..."} {

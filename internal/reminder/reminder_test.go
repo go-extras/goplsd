@@ -716,6 +716,7 @@ func TestShorterPauseForAUserOfGoplsd(t *testing.T) {
 		{"shell command", "Bash", toolInput{"command": "cd app && goplsd query NewLease | head -50"}, true},
 		{"tool", "mcp__plugin_goplsd_goplsd__go_search", toolInput{"query": "NewLease"}, true},
 		{"shell command on Windows", "Bash", toolInput{"command": "goplsd.exe query NewLease"}, true},
+		{"upper case on Windows", "Bash", toolInput{"command": "GOPLSD.EXE query NewLease"}, true},
 		{"other command of goplsd", "Bash", toolInput{"command": "goplsd status"}, false},
 		{"its name in a text", "Bash", toolInput{"command": "echo goplsd query NewLease"}, false},
 	} {

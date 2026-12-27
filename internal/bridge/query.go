@@ -147,20 +147,9 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		defer stop()
 		answering = withSourceReserve(answering)
 	}
-	parts = c.joinErrors(c.locatePatterns(answering, parts))
-	c.answerParts(answering, parts, func(part *queryPart) {
+	parts = separated(c.answerParts(answering, parts, func(part *queryPart) {
 		c.answerPart(answering, part, params.Meta, minimum, short)
-		if !part.failed || part.loading || answering.Err() != nil {
-			return
-		}
-		// A file that does not exist, or one of another project, must not take
-		// the answer from the others.
-		for i := range part.separate {
-			part.split = true
-			c.answerPart(answering, &part.separate[i], params.Meta, minimum, short)
-		}
-	})
-	parts = separated(parts)
+	}))
 	forget := func(sent bool) {
 		for _, part := range parts {
 			if part.forget != nil && !sent {
@@ -191,34 +180,48 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 	return result, nil
 }
 
-// answerParts answers all parts. While a project loads, the tools with a
-// partial answer do not wait for it. If another part has to wait, the complete
-// answers usually come at the same time, so these tools wait, too. But they
-// begin early enough for a partial answer. In a loaded project, nothing waits.
-func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) {
+// answerParts answers all parts and joins those about the errors of a module.
+// While a project loads, the tools with a partial answer do not wait for it. If
+// another part has to wait, the complete answers usually come at the same time,
+// so these tools wait, too. But they begin early enough for a partial answer. In
+// a loaded project, nothing waits.
+func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) []queryPart {
 	// The service admits only a few calls of one client at a time.
 	within := func(slots chan struct{}, part *queryPart) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
 		answer(part)
 	}
+	run := func(group *sync.WaitGroup, slots chan struct{}, part *queryPart) {
+		group.Go(func() {
+			within(slots, part)
+			if !part.failed || part.loading || ctx.Err() != nil {
+				return
+			}
+			// A file that does not exist, or one of another project, must not
+			// take the answer from the others, and neither must a slow one.
+			part.split = len(part.separate) != 0
+			for i := range part.separate {
+				group.Go(func() { within(slots, &part.separate[i]) })
+			}
+		})
+	}
 	c.mu.Lock()
 	attached := c.workspace.State == stateAttached
 	c.mu.Unlock()
 	var all, waiting sync.WaitGroup
 	loaded := make(chan struct{})
-	for i := range parts {
-		part := &parts[i]
+	start := func(part *queryPart) {
 		switch {
 		case part.failed:
 		case part.needsNoProject():
-			all.Go(func() { within(c.sourceParts, part) })
+			run(&all, c.sourceParts, part)
 		case attached && part.arguments["dir"] == nil && !part.selectsProject():
 			slots := c.parts
 			if slices.Contains(c.sourceTools(), part.tool) {
 				slots = c.sourceParts // Slow questions without a partial answer must not take their time.
 			}
-			all.Go(func() { within(slots, part) })
+			run(&all, slots, part)
 		case slices.Contains(c.sourceTools(), part.tool):
 			all.Go(func() {
 				early := time.NewTimer(patience(ctx))
@@ -230,12 +233,31 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 				within(c.sourceParts, part)
 			})
 		default:
-			waiting.Go(func() { within(c.parts, part) })
+			run(&waiting, c.parts, part)
 		}
 	}
+	var errorParts, joined []queryPart
+	parts = slices.DeleteFunc(slices.Clone(parts), func(part queryPart) bool {
+		if part.tool != errorTool {
+			return false
+		}
+		errorParts = append(errorParts, part)
+		return true
+	})
+	for i := range parts {
+		start(&parts[i])
+	}
+	// This looks for modules on the disk, and no other question waits for it.
+	waiting.Go(func() {
+		joined = c.joinErrors(c.locatePatterns(ctx, errorParts))
+		for i := range joined {
+			start(&joined[i])
+		}
+	})
 	waiting.Wait()
 	close(loaded)
 	all.Wait()
+	return append(parts, joined...)
 }
 
 // needsNoProject reports whether the saved files always have the complete
@@ -407,7 +429,7 @@ func (c *connection) joinErrors(parts []queryPart) []queryPart {
 	first := make(map[string]int) // of each module
 	joined := make([]queryPart, 0, len(parts))
 	for _, part := range parts {
-		if part.tool != errorTool || part.failed {
+		if part.failed {
 			joined = append(joined, part)
 			continue
 		}
@@ -683,7 +705,7 @@ const errorTitle = "diagnostics of "
 // one of the call.
 func errorsOfModule(directory string) queryPart {
 	part := queryPart{title: errorTitle + "the module", tool: errorTool, arguments: make(map[string]any)}
-	if directory = filepath.Clean(directory); directory != "." {
+	if directory = cmp.Or(absolutePath(directory), filepath.Clean(directory)); directory != "." {
 		part.pattern = directory
 	}
 	return part
