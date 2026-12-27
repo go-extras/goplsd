@@ -58,6 +58,9 @@ type platformSnapshotJournal struct {
 	downloads map[string]downloadDirectory
 	filtered  map[int32]downloadDirectory
 	widened   map[int32]bool
+	// opened has the directories that the scan has read, by their paths. The
+	// scan holds them open, but a watch follows the path.
+	opened map[string]fs.FileInfo
 	// filesystems tells for each device of a file whether the journal
 	// supports its filesystem.
 	filesystems map[uint64]bool
@@ -225,7 +228,7 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 		return nil
 	}
 	journal := &platformSnapshotJournal{setup: setup, walked: time.Now(), fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
-		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool), filesystems: make(map[uint64]bool)}
+		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool), opened: make(map[string]fs.FileInfo), filesystems: make(map[uint64]bool)}
 	journal.files = setup.markFiles(options, journal.settleIdleOpens)
 	if journal.files == nil {
 		if !setup.directoriesSuffice(options, journal) {
@@ -313,6 +316,18 @@ func downloadDirectories(options Options) map[string]downloadDirectory {
 // watchDirectory watches a directory whose every entry can matter.
 func (j *platformSnapshotJournal) watchDirectory(path string) {
 	j.watchDirectoryAs(filepath.Clean(path), false)
+}
+
+// watchOpenedDirectory watches a directory that the scan reads through a handle.
+func (j *platformSnapshotJournal) watchOpenedDirectory(path string, opened fs.FileInfo) {
+	path = filepath.Clean(path)
+	j.watchDirectory(path)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if known := j.opened[path]; known != nil && !os.SameFile(known, opened) {
+		j.dirty = true
+	}
+	j.opened[path] = opened
 }
 
 // watchDirectoryFor watches a directory for a lookup of the named entry.
@@ -767,13 +782,21 @@ func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, erro
 // depends on: every bound root and the directory of every tracked file,
 // both as named and as resolved.
 // watchesNamedFiles reports whether the paths name the directories and files
-// that the scan has watched. A mount could have covered some of them during a
-// part of the scan. Without file marks, the journal does not know the files.
+// that the scan has read. A mount could have covered some of them during a part
+// of the scan, also only between the open of a directory and its watch. Without
+// file marks, the journal does not know the files. It neither knows what a
+// lookup through a link has met.
 func (j *platformSnapshotJournal) watchesNamedFiles(ctx context.Context) bool {
 	if j.files == nil || j.files.multiplePaths {
 		return false
 	}
 	for path, watch := range j.watched {
+		if _, root := j.roots[path]; !root || j.opened[path] != nil {
+			info, err := os.Lstat(path)
+			if err != nil || j.opened[path] == nil || !os.SameFile(j.opened[path], info) {
+				return false
+			}
+		}
 		// The kernel returns the existing watch for the same directory.
 		again, err := j.setup.install(j.fd, path, snapshotDirectoryMask)
 		if err != nil || again != int(watch) || ctx.Err() != nil {

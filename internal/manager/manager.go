@@ -570,6 +570,9 @@ func (m *Manager) observeUndisturbed(ctx context.Context, e *entry) (watch.Snaps
 	m.mu.Lock()
 	observation := cmp.Or(e.indexedInventory, e.nativeInventory)
 	m.mu.Unlock()
+	if observation == nil {
+		return watch.Snapshot{}, context.Canceled // The load has failed meanwhile.
+	}
 	return observation.ObserveUndisturbed(ctx)
 }
 

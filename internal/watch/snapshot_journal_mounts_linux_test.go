@@ -27,6 +27,17 @@ func TestMountElsewhereDuringAScanKeepsItsJournal(t *testing.T) {
 			qt.New(t).Assert(watched, qt.IsTrue)
 			j.watched[filepath.Join(root, "below")] = other
 		}},
+		{name: "over a directory until it was watched", cover: func(t *testing.T, j *platformSnapshotJournal, root string) {
+			// The scan then read another directory than the one at this path.
+			c := qt.New(t)
+			other, err := os.Lstat(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			c.Assert(j.opened[filepath.Join(root, "below")], qt.IsNotNil)
+			j.opened[filepath.Join(root, "below")] = other
+		}},
+		{name: "without the directory of a lookup", cover: func(t *testing.T, j *platformSnapshotJournal, _ string) {
+			j.watchDirectory(t.TempDir())
+		}},
 		{name: "over a file", cover: func(t *testing.T, j *platformSnapshotJournal, root string) {
 			c := qt.New(t)
 			info, err := os.Lstat(filepath.Join(root, "below", "b.go"))

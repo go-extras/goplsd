@@ -758,7 +758,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		if s.journal != nil {
-			s.journal.watchDirectory(physical)
+			s.journal.watchOpenedDirectory(physical, opened)
 		}
 		for _, ancestor := range ancestors {
 			if os.SameFile(ancestor, opened) {
