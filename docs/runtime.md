@@ -732,12 +732,20 @@ call for five minutes is released.
 `go_file_context`, `go_symbol_references` and `go_call_hierarchy` do not wait
 that long. Five seconds after the start of the load they answer from the source
 files. If the project is loaded for another client already, only the new connection is
-slow, for example on a busy machine, and these tools wait like the others. A partial answer has two text parts. The first begins with
-`PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
+slow, for example on a busy machine, and these tools wait like the others.
+
+These tools also answer from the source files if the project is loaded, but the
+complete answer does not come in time. For this, a call keeps a quarter of its
+time, at most eight seconds. With the default limit of 30 seconds, the complete
+answer has 22 seconds. The questions of one `go_query` call share this time.
+
+A partial answer has two text parts. The first begins with
+`PARTIAL ANSWER` and says what can be missing, why there is no complete answer,
 and when to repeat the call. The second has the format of the complete answer.
 `_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
 program: `basis`, `canMiss` and `state`, then `stage` and `retryAfterMillis`
-during a load, or `failure` if the project could not be loaded. There is no
+during a load, only `retryAfterMillis` after a late answer, or `failure` if the
+project could not be loaded. There is no
 context metadata, because the answer does not belong to a loaded context. A call
 with `minSequence` always waits for the loaded project.
 

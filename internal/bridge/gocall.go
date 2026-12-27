@@ -57,6 +57,7 @@ const maxOutdatedAnswers = 3
 // question can meet a saved file and update the project while this answer is
 // being completed. Then callGo asks again.
 func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (goAnswer, error) {
+	ctx = withSourceReserve(ctx)
 	for outdated := 1; ; outdated++ {
 		answer, err := c.callGoOnce(ctx, asked, minimum, short)
 		if err != nil {
@@ -120,7 +121,12 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 			return answer, &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		}
 		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
-		answer.result, answer.meta, answer.temporary, err = callNative(ctx, answer.binding, call, minimum)
+		engine, stop := ctx, context.CancelFunc(func() {})
+		if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
+			engine, stop = beforeSourceReserve(ctx)
+		}
+		defer stop()
+		answer.result, answer.meta, answer.temporary, err = callNative(engine, answer.binding, call, minimum)
 		if isStale(err) {
 			if answer.temporary != nil {
 				c.releaseTemporary(answer.temporary)
@@ -135,11 +141,21 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 			}
 			answer.meta = manager.Metadata{}
 			if answer.result == nil {
-				answer.result, answer.meta, answer.temporary, err = callNative(ctx, answer.binding, call, minimum)
+				answer.result, answer.meta, answer.temporary, err = callNative(engine, answer.binding, call, minimum)
 			}
 		}
 		if err != nil {
-			return answer, err
+			if engine.Err() == nil || ctx.Err() != nil {
+				return answer, err
+			}
+			late := serving.lateResult(ctx, params)
+			if late == nil {
+				return answer, err
+			}
+			if answer.temporary != nil {
+				c.releaseTemporary(answer.temporary)
+			}
+			answer.result, answer.meta, answer.binding, answer.temporary, err = late, manager.Metadata{}, nil, nil, nil
 		}
 		if answer.binding != nil {
 			answer.result = addOtherBuilds(ctx, answer.source(), answer.meta, params, answer.result)

@@ -137,6 +137,7 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		var stop context.CancelFunc
 		answering, stop = context.WithDeadline(ctx, end.Add(-min(queryMargin, time.Until(end)/4)))
 		defer stop()
+		answering = withSourceReserve(answering)
 	}
 	c.answerParts(answering, parts, func(part *queryPart) { c.answerPart(answering, part, params.Meta, minimum, short) })
 	forget := func(sent bool) {
@@ -172,7 +173,7 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 // answerParts answers all parts. While a project loads, the tools with a
 // partial answer do not wait for it. If another part has to wait, the complete
 // answers usually come at the same time, so these tools wait, too. But they
-// begin early enough for a partial answer.
+// begin early enough for a partial answer. In a loaded project, nothing waits.
 func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer func(*queryPart)) {
 	// The service admits only a few calls of one client at a time.
 	within := func(slots chan struct{}, part *queryPart) {
@@ -180,6 +181,9 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 		defer func() { <-slots }()
 		answer(part)
 	}
+	c.mu.Lock()
+	attached := c.workspace.State == stateAttached
+	c.mu.Unlock()
 	var all, waiting sync.WaitGroup
 	loaded := make(chan struct{})
 	for i := range parts {
@@ -188,6 +192,8 @@ func (c *connection) answerParts(ctx context.Context, parts []queryPart, answer 
 		case part.failed:
 		case part.needsNoProject():
 			all.Go(func() { within(c.sourceParts, part) })
+		case attached && part.arguments["dir"] == nil && !part.selectsProject():
+			all.Go(func() { within(c.parts, part) })
 		case slices.Contains(c.sourceTools(), part.tool):
 			all.Go(func() {
 				early := time.NewTimer(patience(ctx))

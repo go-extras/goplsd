@@ -175,6 +175,41 @@ func TestPartialAnswerDuringALongLoad(t *testing.T) {
 	})
 }
 
+// A loaded project can need more than the time of a call, for example on a busy
+// machine. The agent then still gets what the source files tell.
+func TestPartialAnswerInPlaceOfALateOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &sourceRouter{testRouter: &testRouter{onCall: func(ctx context.Context, _ *testBinding, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}}
+		client, closeClient := partialClient(t, router)
+		defer closeClient()
+		start := time.Now()
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native", Arguments: map[string]any{"query": "x"}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(time.Since(start), qt.Equals, 30*time.Second*3/4)
+		details, texts := partialDetails(t, result)
+		c.Assert(details, qt.DeepEquals, partial{Basis: "source files", CanMiss: "some things", State: stateAttached, RetryAfterMillis: retryAfter.Milliseconds()})
+		c.Assert(texts, qt.DeepEquals, []string{
+			"PARTIAL ANSWER from the source files, without type information. It can miss some things. The complete answer took too long. Repeat the same call later for it: goplsd keeps what it has loaded, so the next call is usually faster.",
+			`/a go_native {"query":"x"}`,
+		})
+
+		// Without an answer from the source files, the failure stays.
+		router.refuse = true
+		failure, _ := callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.CodeTimeout)
+		// A tool without a partial answer has the whole time.
+		start = time.Now()
+		failure, _ = callFailure(t, client, "go_rename_symbol")
+		c.Assert(failure.Code, qt.Equals, contract.CodeTimeout)
+		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
+	})
+}
+
 // outlineRouter also answers go_symbol_source.
 type outlineRouter struct{ *sourceRouter }
 

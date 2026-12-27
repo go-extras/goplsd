@@ -29,6 +29,11 @@ versioning: a minor version may change commands, flags, or protocol details.
   for 5 minutes as before. In a replay of 647 questions of agents, that halved the number
   of loads. `goplsd serve --recent-contexts` and `--recent-ttl` change it. A project without
   a client no longer costs any checks of its files after five minutes (`--idle-ttl`).
+- If the complete answer of a loaded project does not come within the time of a call, for
+  example on a busy machine, goplsd answers from the source files. The answer says that it
+  is partial. Before, the agent got only an error. In `goplsd query` with many questions, a
+  few slow ones no longer make the others fail.
+- `goplsd query` answers questions of different kinds for a loaded project at the same time.
 - An answer during the load of a project tells how long the project has been loading. With
   `goplsd query`, the time began again with each question.
 - `goplsd query` accepts the names of the MCP tool as flags, such as `--references`,

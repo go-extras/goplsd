@@ -353,6 +353,55 @@ func TestQueryDuringALongLoad(t *testing.T) {
 	})
 }
 
+// Only a few questions can work at a time. If the loaded project is too slow for
+// them, the others must not fail for that.
+func TestQueryOfASlowProject(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		router.onCall = func(ctx context.Context, _ *testBinding, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		start := time.Now()
+		queries := make([]map[string]any, 3*parallelParts)
+		for i := range queries {
+			queries[i] = map[string]any{"symbol": fmt.Sprintf("F%d", i)}
+		}
+		text := answer(t, client, queryTool, map[string]any{"queries": queries})
+		c.Assert(time.Since(start), qt.Equals, (30*time.Second-queryMargin)*3/4)
+		c.Assert(text, qt.Contains, "without type information. The complete answer took too long. Repeat the same call later for it")
+		c.Assert(strings.Count(text, "\nPARTIAL ANSWER. It can miss some things.\nfiles go_symbol_source"), qt.Equals, len(queries))
+		c.Assert(text, qt.Not(qt.Contains), "(failed)")
+	})
+}
+
+// During a load, the source waits for the callers, because both are usually
+// complete then. In a loaded project, it does not.
+func TestQueryOfALoadedProjectWorksAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "F"}}})
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			time.Sleep(3 * time.Second)
+			return next(ctx, b, params)
+		}
+		start := time.Now()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "F", "show": []string{"source", "callers"}}}})
+		c.Assert(time.Since(start), qt.Equals, 3*time.Second)
+	})
+}
+
 // The service refuses a call above its limit, and a project can change during
 // one. An agent would only repeat its call.
 func TestQueryRepeatsARefusedPart(t *testing.T) {
