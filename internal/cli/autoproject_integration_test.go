@@ -31,7 +31,12 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	pkg := filepath.Join(root, "pkg")
 	c.Assert(os.MkdirAll(pkg, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/second\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(pkg, "pkg.go"), []byte("package pkg\nfunc AutomaticMarker() {}\n"), 0o600), qt.IsNil)
+	const source = `package pkg
+func AutomaticMarker() {}
+func Double(n int) int { return n * 2 }
+func Total(n int) int { return Double(n) }
+`
+	c.Assert(os.WriteFile(filepath.Join(pkg, "pkg.go"), []byte(source), 0o600), qt.IsNil)
 	tagged := filepath.Join(pkg, "tagged.go")
 	c.Assert(os.WriteFile(tagged, []byte("//go:build special\n\npackage pkg\n\nfunc TaggedMarker() { AutomaticMarker() }\n"), 0o600), qt.IsNil)
 	t.Chdir(pkg)
@@ -40,8 +45,13 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	second := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	for _, launch := range []automaticLauncher{first, second} {
 		client := launch.connect(t, ctx)
+		// Codex can show just the first 250 characters of the first line
+		// before the model asks for a tool definition.
+		line, _, _ := strings.Cut(client.InitializeResult().Instructions, "\n")
+		c.Check(line[:min(len(line), 250)], qt.Contains, "go_query")
 		// On a slow computer, the first answers would be partial.
 		checkAutomaticStatus(t, ctx, client, "attached")
+		checkNamedQuery(t, ctx, client)
 		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
 		c.Assert(err, qt.IsNil)
 		c.Assert(res.IsError, qt.IsFalse)
@@ -224,6 +234,28 @@ func checkOtherModules(t *testing.T, ctx context.Context, runtimeDir, sdk, home 
 	c.Check(text, qt.Contains, "+func Renamed() {}")
 	c.Assert(client.Close(), qt.IsNil)
 	launcher.wait(t)
+}
+
+// This is the lookup in the Codex example in docs/ai-clients.md.
+func checkNamedQuery(t *testing.T, ctx context.Context, client *mcp.ClientSession) {
+	t.Helper()
+	c := qt.New(t)
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{
+		Name: "go_query",
+		Arguments: map[string]any{"queries": []map[string]any{
+			{"symbol": "Double", "show": []string{"source", "references"}},
+		}},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Content, qt.HasLen, 1)
+	content, ok := result.Content[0].(*mcp.TextContent)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", content.Text))
+	c.Check(content.Text, qt.Contains, "source of Double\n")
+	c.Check(content.Text, qt.Contains, "func Double(n int) int { return n * 2 }")
+	c.Check(content.Text, qt.Contains, "declaration: func Double")
+	c.Check(content.Text, qt.Contains, "in Total:")
+	c.Check(content.Text, qt.Not(qt.Contains), "PARTIAL ANSWER")
 }
 
 // The engine does not know a file that the build leaves out. The answers still
