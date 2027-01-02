@@ -94,8 +94,11 @@ func Tools() []string {
 
 // Call answers one tool call.
 func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage) (Answer, error) {
-	if tool == PackageFile {
+	switch tool {
+	case PackageFile:
 		return v.fileOfPackage(ctx, arguments)
+	case ReadAhead:
+		return Answer{}, v.readAhead(ctx)
 	}
 	ask := questions[tool]
 	if ask == nil {
@@ -125,13 +128,24 @@ type sources struct {
 	*watch.GoTree
 	unread atomic.Bool
 	large  map[string]bool // directories of packages above maxPackageBytes
+
+	// The questions of a request share the contents, see WithReading.
+	reading  *reading
+	contents map[string]*sharedFile
+	reverse  bool // Traverse from the end without reordering the shared slice.
 }
 
 // read returns false for a file that cannot be read. A file that disappears or
 // changes during the read is left out without a remark: the reader asked for
 // the current state, not for a snapshot.
 func (s *sources) read(ctx context.Context, file watch.GoFile) ([]byte, bool) {
-	content, err := file.Read(ctx)
+	var content []byte
+	var err error
+	if shared := s.contents[file.Path]; shared != nil {
+		content, err = s.reading.read(ctx, shared, file)
+	} else {
+		content, err = file.Read(ctx)
+	}
 	if err != nil && ctx.Err() == nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, safefs.ErrChanged) {
 		s.unread.Store(true)
 	}
@@ -165,7 +179,14 @@ func (s *sources) canMiss(text string) string {
 }
 
 func (v *View) files(ctx context.Context) (*sources, error) {
-	tree, err := watch.ListGoFiles(ctx, v.options())
+	if reading := readingOf(ctx); reading != nil {
+		return reading.files(ctx, v.options())
+	}
+	return listFiles(ctx, v.options())
+}
+
+func listFiles(ctx context.Context, options watch.Options) (*sources, error) {
+	tree, err := watch.ListGoFiles(ctx, options)
 	return &sources{GoTree: tree, large: make(map[string]bool)}, err
 }
 
@@ -268,9 +289,12 @@ func (s *sources) each(ctx context.Context, visit func(watch.GoFile, []byte)) er
 			}
 		})
 	}
-	for _, file := range s.Files {
+	for i := range s.Files {
+		if s.reverse {
+			i = len(s.Files) - 1 - i
+		}
 		select {
-		case next <- file:
+		case next <- s.Files[i]:
 			continue
 		case <-ctx.Done():
 		}

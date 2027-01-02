@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/build"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -14,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/sourceview"
 )
 
 // sourceRouter has a partial answer for go_native, a tool of the test engine.
@@ -207,6 +212,174 @@ func TestPartialAnswerInPlaceOfALateOne(t *testing.T) {
 		failure, _ = callFailure(t, client, "go_rename_symbol")
 		c.Assert(failure.Code, qt.Equals, contract.CodeTimeout)
 		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
+	})
+}
+
+// aheadRouter notes when a request reads the source files before it needs them.
+type aheadRouter struct {
+	queryRouter
+	mu    sync.Mutex
+	reads []time.Duration // since the start
+	start time.Time
+	read  func(context.Context)
+}
+
+func (r *aheadRouter) SourceAnswer(ctx context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error) {
+	if tool != sourceview.ReadAhead {
+		return r.queryRouter.SourceAnswer(ctx, selection, tool, arguments)
+	}
+	r.mu.Lock()
+	r.reads = append(r.reads, time.Since(r.start))
+	r.mu.Unlock()
+	if r.read != nil {
+		r.read(ctx)
+	}
+	return SourceAnswer{}, nil
+}
+
+// A late answer from the source files needs them quickly. But a question that
+// has its answer in time must not read them.
+func TestLateAnswersReadTheFilesAhead(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &aheadRouter{queryRouter: queryRouter{newCheckoutRouter(roots...)}}
+		needs := time.Second
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			select {
+			case <-time.After(needs):
+				return next(ctx, b, params)
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "G"}}}) // The project is loaded then.
+		for _, test := range []struct {
+			name      string
+			needs     time.Duration
+			tool      string
+			arguments map[string]any
+			want      []time.Duration
+		}{
+			{"in time", 10 * time.Second, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "G"}, {"search": "Op"}}}, nil},
+			{"several late questions", time.Minute, queryTool, map[string]any{"queries": []map[string]any{{"symbol": "G"}, {"symbol": "H"}, {"search": "Op"}}}, []time.Duration{28*time.Second*3/4 - maxSourceReserve}},
+			{"a single tool", time.Minute, "go_search", map[string]any{"query": "Op"}, []time.Duration{30*time.Second*3/4 - maxSourceReserve}},
+		} {
+			router.mu.Lock()
+			router.reads, router.start, needs = nil, time.Now(), test.needs
+			router.mu.Unlock()
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})
+			c.Assert(err, qt.IsNil, qt.Commentf(test.name))
+			c.Check(result.IsError, qt.IsFalse, qt.Commentf(test.name))
+			c.Check(strings.Contains(answerText(c, result), "PARTIAL ANSWER"), qt.Equals, len(test.want) > 0, qt.Commentf(test.name))
+			time.Sleep(time.Minute) // Nothing begins after the answer.
+			router.mu.Lock()
+			c.Assert(router.reads, qt.DeepEquals, test.want, qt.Commentf(test.name))
+			router.mu.Unlock()
+		}
+	})
+}
+
+type diskAnswerRouter struct {
+	queryRouter
+	view *sourceview.View
+	file string
+}
+
+func (r *diskAnswerRouter) SourceAnswer(ctx context.Context, _ Selection, tool string, args json.RawMessage) (SourceAnswer, error) {
+	a, err := r.view.Call(ctx, tool, args)
+	if tool == sourceview.ReadAhead && err == nil {
+		// If a late answer reopens the file, it will see the second version.
+		err = os.WriteFile(r.file, []byte("package p\nfunc A() int { return 3 }\nfunc B() int { return 4 }\n"), 0o600)
+	}
+	return SourceAnswer{Text: a.Text, CanMiss: a.CanMiss, Failed: a.Failed, Declared: a.Declared, File: a.File}, err
+}
+
+func TestLateAnswersUseFilesFromThisCall(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	root := roots[0]
+	file := filepath.Join(root, "p.go")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(os.WriteFile(file, []byte("package p\nfunc A() int { return 1 }\nfunc B() int { return 2 }\n"), 0o600), qt.IsNil)
+		router := &diskAnswerRouter{
+			queryRouter: queryRouter{newCheckoutRouter(roots...)},
+			view: &sourceview.View{Root: root, Build: build.Default, MaxFiles: 10,
+				Modules: []sourceview.Module{{Directory: root, Path: "example.com/p", GoMod: filepath.Join(root, "go.mod")}}},
+			file: file,
+		}
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			if params.Name == "go_symbol_source" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return next(ctx, b, params)
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: root})
+		defer closeClient()
+		answer(t, client, queryTool, map[string]any{"queries": []map[string]any{{"search": "ready"}}})
+		for i := range 2 {
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool,
+				Arguments: map[string]any{"queries": []map[string]any{{"symbol": "A"}, {"symbol": "B"}}}})
+			c.Assert(err, qt.IsNil)
+			text := answerText(c, result)
+			c.Assert(text, qt.Contains, "PARTIAL ANSWER")
+			c.Assert(text, qt.Contains, fmt.Sprintf("func A() int { return %d }", 2*i+1))
+			c.Assert(text, qt.Contains, fmt.Sprintf("func B() int { return %d }", 2*i+2))
+		}
+	})
+}
+
+// A short request still gives a quick answer a chance to avoid all disk work.
+// The request owns each read it does start, even after the engine answers.
+func TestReadingEndsWithItsRequest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		ctx, end := withSourceReserve(ctx)
+		located := make(chan struct{})
+		close(located)
+		var joined atomic.Int32
+		router := &aheadRouter{start: time.Now(), read: func(ctx context.Context) {
+			<-ctx.Done()
+			time.Sleep(time.Millisecond)
+			joined.Add(1)
+		}}
+		project := func(root string) *connection {
+			return &connection{router: router, located: located, target: Selection{Root: root}}
+		}
+		first, second := project("/first"), project("/second")
+		_, stop := first.beforeSourceReserve(ctx, "go_search")
+		time.Sleep(100 * time.Millisecond)
+		stop()
+		synctest.Wait()
+		c.Assert(router.reads, qt.HasLen, 0)
+		_, stopWorkspace := first.beforeSourceReserve(ctx, "go_workspace")
+		time.Sleep(1500 * time.Millisecond)
+		stopWorkspace()
+		synctest.Wait()
+		c.Assert(router.reads, qt.HasLen, 0)
+		var stops []context.CancelFunc
+		for _, owner := range []*connection{first, first, second} {
+			_, stopPart := owner.beforeSourceReserve(ctx, "go_search")
+			stops = append(stops, stopPart)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		for _, stopPart := range stops {
+			stopPart()
+		}
+		c.Assert(router.reads, qt.HasLen, 2)
+		end()
+		c.Assert(joined.Load(), qt.Equals, int32(2))
 	})
 }
 

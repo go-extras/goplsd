@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,21 +30,82 @@ const maxSourceReserve = 8 * time.Second
 
 type sourceReserveKey struct{}
 
-// withSourceReserve fixes the end of the time for complete answers. All
-// questions of a request share it, also those that begin late.
-func withSourceReserve(ctx context.Context) context.Context {
-	end, ok := ctx.Deadline()
-	if !ok || ctx.Value(sourceReserveKey{}) != nil {
-		return ctx
-	}
-	return context.WithValue(ctx, sourceReserveKey{}, end.Add(-min(maxSourceReserve, time.Until(end)/4)))
+// One request owns the speculative reads, including those for other projects
+// visited by its questions. A visit has its own connection.
+type sourceReserve struct {
+	until time.Time
+	ctx   context.Context
+	reads sync.WaitGroup
+
+	mu      sync.Mutex
+	started map[*connection]bool
 }
 
-func beforeSourceReserve(ctx context.Context) (context.Context, context.CancelFunc) {
-	if end, ok := ctx.Value(sourceReserveKey{}).(time.Time); ok {
-		return context.WithDeadline(ctx, end)
+// withSourceReserve fixes the end of the time for complete answers. All
+// questions of a request share it, also those that begin late.
+func withSourceReserve(ctx context.Context) (context.Context, func()) {
+	if ctx.Value(sourceReserveKey{}) != nil {
+		return ctx, func() {}
 	}
-	return ctx, func() {}
+	ctx, release := sourceview.WithReading(ctx)
+	ahead, cancel := context.WithCancel(ctx)
+	r := &sourceReserve{ctx: ahead}
+	if end, ok := ctx.Deadline(); ok {
+		r.until = end.Add(-min(maxSourceReserve, time.Until(end)/4))
+	}
+	return context.WithValue(ctx, sourceReserveKey{}, r), func() {
+		// All questions have stopped their timers. A read that already
+		// started must finish before the source directories can close.
+		cancel()
+		r.reads.Wait()
+		release()
+	}
+}
+
+// beforeSourceReserve gives the engine its part of the call. A slow question
+// starts reading the files up to eight seconds before it needs them. Wait at
+// least half of the remaining engine time even on short calls.
+func (c *connection) beforeSourceReserve(ctx context.Context, tool string) (context.Context, context.CancelFunc) {
+	r, ok := ctx.Value(sourceReserveKey{}).(*sourceReserve)
+	if !ok || r.until.IsZero() {
+		return ctx, func() {}
+	}
+	engine, cancel := context.WithDeadline(ctx, r.until)
+	left := time.Until(r.until)
+	if left <= 0 || tool == "go_workspace" { // The workspace description needs no files.
+		return engine, cancel
+	}
+	r.reads.Add(1)
+	timer := time.AfterFunc(left-min(maxSourceReserve, left/2), func() {
+		defer r.reads.Done()
+		if engine.Err() == nil {
+			r.readAhead(c)
+		}
+	})
+	return engine, func() {
+		cancel()
+		if timer.Stop() {
+			r.reads.Done()
+		}
+	}
+}
+
+func (r *sourceReserve) readAhead(c *connection) {
+	r.mu.Lock()
+	if r.started[c] {
+		r.mu.Unlock()
+		return
+	}
+	if r.started == nil {
+		r.started = make(map[*connection]bool)
+	}
+	r.started[c] = true
+	r.mu.Unlock()
+	// Use the request's lifetime. Other questions may need these files
+	// even after this question has a complete answer.
+	if _, err := c.sourceAnswerWithin(r.ctx, 2*maxSourceReserve, &mcp.CallToolParamsRaw{Name: sourceview.ReadAhead}); err != nil {
+		return // The question itself can still list and read the files.
+	}
 }
 
 // outlineTool also lists the declarations of a file, if a call has no symbols.

@@ -59,7 +59,8 @@ const maxOutdatedAnswers = 3
 // question can meet a saved file and update the project while this answer is
 // being completed. Then callGo asks again.
 func (c *connection) callGo(ctx context.Context, asked *mcp.CallToolParamsRaw, minimum uint64, short bool) (goAnswer, error) {
-	ctx = withSourceReserve(ctx)
+	ctx, end := withSourceReserve(ctx)
+	defer end()
 	for outdated := 1; ; outdated++ {
 		answer, err := c.callGoOnce(ctx, asked, minimum, short)
 		if err != nil {
@@ -128,7 +129,7 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(ctx, params.Name, params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 		engine, stop := ctx, context.CancelFunc(func() {})
 		if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
-			engine, stop = beforeSourceReserve(ctx)
+			engine, stop = serving.beforeSourceReserve(ctx, params.Name)
 		}
 		defer stop()
 		answer.result, answer.meta, answer.temporary, err = callNative(engine, answer.binding, call, minimum)
@@ -163,6 +164,9 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 			answer.result, answer.meta, answer.binding, answer.temporary, err = late, manager.Metadata{}, nil, nil, nil
 		}
 		if answer.binding != nil {
+			// A complete answer no longer needs a speculative read, even
+			// if looking up other builds takes the rest of the call.
+			stop()
 			answer.result = addOtherBuilds(ctx, answer.source(), answer.meta, params, answer.result)
 		}
 	}

@@ -738,6 +738,12 @@ These tools also answer from the source files if the project is loaded, but the
 complete answer does not come in time. For this, a call keeps a quarter of its
 time, at most eight seconds. With the default limit of 30 seconds, the complete
 answer has 22 seconds. The questions of one `go_query` call share this time.
+Questions about the same project and file selection share a list of files and
+the contents of each file as first read during the call. If the engine is slow,
+goplsd starts reading up to eight seconds before the time for complete answers
+ends. A quick answer needs no extra read. The service keeps at most 192 MiB of
+source buffers across all calls. Questions read any files that do not fit
+independently. The service releases the buffers when the call ends.
 
 A partial answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why there is no complete answer,

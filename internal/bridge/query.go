@@ -149,8 +149,9 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 		var stop context.CancelFunc
 		answering, stop = context.WithDeadline(ctx, end.Add(-min(queryMargin, time.Until(end)/4)))
 		defer stop()
-		answering = withSourceReserve(answering)
 	}
+	answering, end := withSourceReserve(answering)
+	defer end()
 	parts = separated(c.answerParts(answering, parts, func(part *queryPart) {
 		c.answerPart(answering, part, params.Meta, minimum, short)
 	}))
