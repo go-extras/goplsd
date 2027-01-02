@@ -43,6 +43,10 @@ versioning: a minor version may change commands, flags, or protocol details.
   `goplsd query ./internal/store --errors` adds the findings in a package. `go_query` and
   `go_diagnostics` accept the directory of a package, too. The files of one command give
   one list of errors. Before, each file repeated the errors of the module.
+- If the time of a call is not enough to check the whole module, the answer has the
+  errors found so far and says for how many packages. The packages of the named files
+  come first, then those that import them. A repeated call goes on with the rest.
+  Before, the agent got no errors at all, also not those in the files that it had changed.
 - In `goplsd query a.go --errors b.go --errors`, the flag is for both files. Before, the
   answer for the first one was the list of its declarations.
 - `goplsd query` answers questions of different kinds for a loaded project at the same time.

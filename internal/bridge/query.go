@@ -32,6 +32,10 @@ const queryTool = "go_query"
 // that are cut.
 const ShellKey = "go-extras.github.io/goplsd/shell"
 
+// IncompleteKey in the metadata of such a result says that there was no time to
+// find all errors.
+const IncompleteKey = "go-extras.github.io/goplsd/incomplete"
+
 const (
 	usesTool  = "go_symbol_references"
 	callsTool = "go_call_hierarchy"
@@ -174,8 +178,14 @@ func (c *connection) query(ctx context.Context, request mcp.Request, params *mcp
 	shell := params.Meta[ShellKey] == true
 	text, cut := writeParts(parts, shell)
 	result := &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
-	if shell && cut != 0 {
-		result.Meta = mcp.Meta{ShellKey: cut}
+	if shell {
+		result.Meta = make(mcp.Meta)
+		if cut != 0 {
+			result.Meta[ShellKey] = cut
+		}
+		if slices.ContainsFunc(parts, queryPart.lacksErrors) {
+			result.Meta[IncompleteKey] = true
+		}
 	}
 	return result, nil
 }
@@ -358,6 +368,11 @@ func (c *connection) tryPart(ctx context.Context, part *queryPart, call *mcp.Cal
 		c.observer.Request(opaqueID(), c.clientID, "tools/call", answer.meta, time.Since(started), err)
 	}
 	return err
+}
+
+// lacksErrors reports whether the engine had no time to find all errors.
+func (p queryPart) lacksErrors() bool {
+	return p.tool == errorTool && !p.failed && slices.ContainsFunc(p.texts, func(text string) bool { return strings.Contains("\n"+text, "\n"+incompleteErrors) })
 }
 
 func (p *queryPart) fail(text string) { p.failed, p.texts = true, []string{text} }

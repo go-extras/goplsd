@@ -125,7 +125,7 @@ func (c *connection) callGoOnce(ctx context.Context, asked *mcp.CallToolParamsRa
 		if answer.binding == nil {
 			return answer, &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		}
-		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
+		call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(ctx, params.Name, params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 		engine, stop := ctx, context.CancelFunc(func() {})
 		if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
 			engine, stop = beforeSourceReserve(ctx)

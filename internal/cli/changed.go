@@ -80,8 +80,9 @@ func runChanged(ctx context.Context, opt queryOptions, stdout, stderr io.Writer,
 		text, cut = text+code, cut || cutCode
 		room = maxChangedText - len(text)
 	}
+	answer := queryAnswer{cut: cut}
 	if len(queries) != 0 {
-		answer, answered, cutAnswer, err := ask(ctx, opt, queries, build)
+		answer, err = ask(ctx, opt, queries, build)
 		if err != nil {
 			if code := write(stdout, stderr, text); code != exitOK {
 				return code
@@ -89,17 +90,14 @@ func runChanged(ctx context.Context, opt queryOptions, stdout, stderr io.Writer,
 			return fail(stderr, withoutService(err), exitFailure)
 		}
 		left += set.editedSince(ctx)
-		answer, shortened := cutLines(answer, room-len(left))
-		text += "\n" + answer + "\n" + left
-		cut = cut || cutAnswer || shortened
-		if !answered {
+		shown, shortened := cutLines(answer.text, room-len(left))
+		text += "\n" + shown + "\n" + left
+		answer.cut = cut || answer.cut || shortened
+		if answer.failed {
 			return max(write(stdout, stderr, text), exitFailure)
 		}
 	}
-	if code := write(stdout, stderr, text); code != exitOK || !cut {
-		return code
-	}
-	return write(stderr, stderr, "goplsd: The answer is long, so a part of it is cut. Add a path to the command.\n")
+	return writeAnswer(stdout, stderr, text, answer, "Add a path to the command.")
 }
 
 // cutLines returns the lines that fit.

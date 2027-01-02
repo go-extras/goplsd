@@ -52,6 +52,7 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 		c.Check(string(data), qt.Contains, "This build leaves out 1 Go file:")
 		checkTaggedFile(t, ctx, client, tagged)
 		checkWrongCalls(t, ctx, client)
+		checkErrorsInTime(t, ctx, client, filepath.Join(pkg, "broken.go"))
 		c.Assert(client.Close(), qt.IsNil)
 		launch.wait(t)
 	}
@@ -251,6 +252,30 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		c.Check(answer.IsError, qt.IsFalse, qt.Commentf("%s: %s", test.tool, text))
 		c.Check(string(text), qt.Contains, test.want)
 		c.Check(string(text), qt.Contains, "tagged.go")
+	}
+}
+
+// The engine keeps to the deadline of a question for errors and says what is
+// missing. Without a deadline, the answer is complete.
+func checkErrorsInTime(t *testing.T, ctx context.Context, client *mcp.ClientSession, broken string) {
+	t.Helper()
+	c := qt.New(t)
+	c.Assert(os.WriteFile(broken, []byte("package pkg\n\nvar broken string = 1\n"), 0o600), qt.IsNil)
+	defer func() { c.Assert(os.Remove(broken), qt.IsNil) }()
+	for _, test := range []struct {
+		meta mcp.Meta
+		want string
+	}{
+		{mcp.Meta{"go-extras.github.io/gopls/deadline": 1}, "INCOMPLETE: there was time for "},
+		{nil, "cannot use 1 (untyped int constant) as string value"},
+	} {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_diagnostics", Meta: test.meta, Arguments: map[string]any{"files": []string{broken}}})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(answer.IsError, qt.IsFalse, qt.Commentf("%s", text))
+		c.Check(string(text), qt.Contains, test.want)
+		c.Check(strings.Contains(string(text), "INCOMPLETE"), qt.Equals, test.meta != nil)
 	}
 }
 

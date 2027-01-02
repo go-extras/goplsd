@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -332,6 +333,67 @@ func TestErrorsNameTheFilesBelowTheProject(t *testing.T) {
 		c.Assert(answer(t, client, queryTool, map[string]any{"show": []string{"diagnostics"}}), qt.Equals,
 			"Paths are relative to "+filepath.ToSlash(roots[0])+"\n\n# 1. diagnostics of the module\n"+strings.TrimRight(want, "\n")+"\n")
 	})
+}
+
+// The errors in the edited files are better than no answer, but an agent has to
+// know that there can be more.
+func TestErrorsThatAreFoundInTime(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := queryRouter{newCheckoutRouter(roots...)}
+		const none = time.Duration(-1)
+		left, text := none, ""
+		next := router.onCall
+		router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			left = none
+			if at, ok := params.Meta[deadlineKey].(float64); ok {
+				left = time.Until(time.UnixMilli(int64(at))).Round(time.Second)
+			}
+			if params.Name != errorTool {
+				return next(ctx, b, params)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+		}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0]})
+		defer closeClient()
+		const incomplete = "INCOMPLETE: there was time for 1 of 9 packages."
+		errorText := "File `" + filepath.Join("pkg", "a.go") + "` has the following diagnostics:\n5:31-5:32: [Error] undefined: x\n"
+		text = incomplete + "\n\n" + strings.Replace(errorText, "pkg", filepath.Join(roots[0], "pkg"), 1)
+		c.Assert(answer(t, client, errorTool, map[string]any{}), qt.Contains, incomplete+"\n\n"+errorText)
+		c.Assert(left, qt.Equals, 30*time.Second-maxErrorReserve)
+
+		inShell := func(queries ...map[string]any) *mcp.CallToolResult {
+			t.Helper()
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: queryTool, Meta: mcp.Meta{ShellKey: true}, Arguments: map[string]any{"queries": queries}})
+			c.Assert(err, qt.IsNil)
+			return result
+		}
+		errors := map[string]any{"show": []string{"diagnostics"}}
+		result := inShell(errors)
+		c.Assert(left, qt.Equals, 30*time.Second-queryMargin-maxErrorReserve)
+		c.Assert(answerText(c, result), qt.Contains, "# 1. diagnostics of the module\n"+incomplete+"\n\n"+errorText)
+		c.Assert(result.Meta[IncompleteKey], qt.IsTrue)
+		c.Assert(result.Meta[ShellKey], qt.IsNil)
+
+		// Other answers can have such a line, too.
+		text = "No diagnostics."
+		result = inShell(errors)
+		c.Assert(result.Meta[IncompleteKey], qt.IsNil)
+		result = inShell(map[string]any{"symbol": incomplete})
+		c.Assert(answerText(c, result), qt.Contains, incomplete)
+		c.Assert(result.Meta[IncompleteKey], qt.IsNil)
+		c.Assert(left, qt.Equals, none)
+	})
+	c := qt.New(t)
+	c.Assert((&connection{}).callMeta(t.Context(), errorTool, nil), qt.IsNil) // no connection for an agent
+	// A client can need the answer earlier.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	agent := &connection{selection: Selection{Resilient: true}}
+	c.Assert(agent.callMeta(ctx, errorTool, mcp.Meta{deadlineKey: 1.0})[deadlineKey], qt.Equals, 1.0)
+	c.Assert(agent.callMeta(ctx, errorTool, mcp.Meta{deadlineKey: math.MaxFloat64})[deadlineKey], qt.Not(qt.Equals), math.MaxFloat64)
 }
 
 // The engine takes a file, and an agent often knows only the directory.
