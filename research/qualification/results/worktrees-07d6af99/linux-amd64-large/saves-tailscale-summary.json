@@ -1,0 +1,800 @@
+{
+  "affectedPackages": {
+    "api": [
+      "tailscale.com/atomicfile",
+      "tailscale.com/client/local",
+      "tailscale.com/client/systray",
+      "tailscale.com/client/tailscale",
+      "tailscale.com/client/tailscale/example/servetls",
+      "tailscale.com/client/web",
+      "tailscale.com/cmd/checkmetrics",
+      "tailscale.com/cmd/containerboot",
+      "tailscale.com/cmd/derper",
+      "tailscale.com/cmd/derpprobe",
+      "tailscale.com/cmd/fbstatus",
+      "tailscale.com/cmd/get-authkey",
+      "tailscale.com/cmd/gitops-pusher",
+      "tailscale.com/cmd/hello",
+      "tailscale.com/cmd/hello/helloserver",
+      "tailscale.com/cmd/k8s-operator",
+      "tailscale.com/cmd/k8s-operator/e2e",
+      "tailscale.com/cmd/k8s-proxy",
+      "tailscale.com/cmd/natc",
+      "tailscale.com/cmd/natc/ippool",
+      "tailscale.com/cmd/nginx-auth",
+      "tailscale.com/cmd/proxy-to-grafana",
+      "tailscale.com/cmd/sniproxy",
+      "tailscale.com/cmd/systray",
+      "tailscale.com/cmd/tailscale",
+      "tailscale.com/cmd/tailscale/cli",
+      "tailscale.com/cmd/tailscale/tsroutecheckjsonv0",
+      "tailscale.com/cmd/tailscaled",
+      "tailscale.com/cmd/testcontrol",
+      "tailscale.com/cmd/tl-longchain",
+      "tailscale.com/cmd/tsidp",
+      "tailscale.com/cmd/tsnet-proxy",
+      "tailscale.com/cmd/tsp",
+      "tailscale.com/cmd/tta",
+      "tailscale.com/cmd/vnet",
+      "tailscale.com/control/controlclient",
+      "tailscale.com/control/controlhttp",
+      "tailscale.com/control/ts2021",
+      "tailscale.com/control/tsp",
+      "tailscale.com/derp/derpserver",
+      "tailscale.com/feature/ace",
+      "tailscale.com/feature/acme",
+      "tailscale.com/feature/appconnectors",
+      "tailscale.com/feature/awsparamstore",
+      "tailscale.com/feature/bird",
+      "tailscale.com/feature/c2n",
+      "tailscale.com/feature/captiveportal",
+      "tailscale.com/feature/captiveportal/netcheckhook",
+      "tailscale.com/feature/capture",
+      "tailscale.com/feature/clientupdate",
+      "tailscale.com/feature/condregister",
+      "tailscale.com/feature/condregister/awsparamstore",
+      "tailscale.com/feature/condregister/identityfederation",
+      "tailscale.com/feature/condregister/netlog",
+      "tailscale.com/feature/condregister/oauthkey",
+      "tailscale.com/feature/conn25",
+      "tailscale.com/feature/connreject",
+      "tailscale.com/feature/debugportmapper",
+      "tailscale.com/feature/dnsresolvecache",
+      "tailscale.com/feature/doctor",
+      "tailscale.com/feature/exitnodehealth",
+      "tailscale.com/feature/favorites",
+      "tailscale.com/feature/guivisibility",
+      "tailscale.com/feature/identityfederation",
+      "tailscale.com/feature/linuxdnsfight",
+      "tailscale.com/feature/netlog",
+      "tailscale.com/feature/oauthkey",
+      "tailscale.com/feature/portlist",
+      "tailscale.com/feature/posture",
+      "tailscale.com/feature/relayserver",
+      "tailscale.com/feature/remoteconfig",
+      "tailscale.com/feature/routecheck",
+      "tailscale.com/feature/runtimemetrics",
+      "tailscale.com/feature/serviceclientprefs",
+      "tailscale.com/feature/ssh",
+      "tailscale.com/feature/taildrop",
+      "tailscale.com/feature/tailnetlock",
+      "tailscale.com/feature/tailnetlock/tslockjsonv1",
+      "tailscale.com/feature/tpm",
+      "tailscale.com/feature/wakeonlan",
+      "tailscale.com/internal/client/tailscale",
+      "tailscale.com/ipn",
+      "tailscale.com/ipn/auditlog",
+      "tailscale.com/ipn/conffile",
+      "tailscale.com/ipn/desktop",
+      "tailscale.com/ipn/ipnauth",
+      "tailscale.com/ipn/ipnext",
+      "tailscale.com/ipn/ipnlocal",
+      "tailscale.com/ipn/ipnlocal/ipnlocaltest",
+      "tailscale.com/ipn/ipnlocal/netmapcache",
+      "tailscale.com/ipn/ipnserver",
+      "tailscale.com/ipn/ipnstate",
+      "tailscale.com/ipn/lapitest",
+      "tailscale.com/ipn/localapi",
+      "tailscale.com/ipn/store",
+      "tailscale.com/ipn/store/awsstore",
+      "tailscale.com/ipn/store/kubestore",
+      "tailscale.com/ipn/store/mem",
+      "tailscale.com/jsondb",
+      "tailscale.com/k8s-operator/api-proxy",
+      "tailscale.com/k8s-operator/reconciler/peerrelay",
+      "tailscale.com/k8s-operator/reconciler/proxyclass",
+      "tailscale.com/k8s-operator/reconciler/recorder",
+      "tailscale.com/k8s-operator/reconciler/tailnet",
+      "tailscale.com/k8s-operator/reconciler/tailscaled",
+      "tailscale.com/k8s-operator/sessionrecording",
+      "tailscale.com/kube/authkey",
+      "tailscale.com/kube/certs",
+      "tailscale.com/kube/health",
+      "tailscale.com/kube/localclient",
+      "tailscale.com/kube/metrics",
+      "tailscale.com/kube/services",
+      "tailscale.com/kube/state",
+      "tailscale.com/log/sockstatlog",
+      "tailscale.com/logpolicy",
+      "tailscale.com/net/captivedetection",
+      "tailscale.com/net/dns",
+      "tailscale.com/net/dnsfallback",
+      "tailscale.com/net/routecheck",
+      "tailscale.com/prober",
+      "tailscale.com/ssh/tailssh",
+      "tailscale.com/tka",
+      "tailscale.com/tool/gocross",
+      "tailscale.com/tsconsensus",
+      "tailscale.com/tsd",
+      "tailscale.com/tsnet",
+      "tailscale.com/tsnet/example/ssh-game",
+      "tailscale.com/tsnet/example/tshello",
+      "tailscale.com/tsnet/example/tsnet-funnel",
+      "tailscale.com/tsnet/example/tsnet-http-client",
+      "tailscale.com/tsnet/example/tsnet-services",
+      "tailscale.com/tsnet/example/web-client",
+      "tailscale.com/tstest/chonktest",
+      "tailscale.com/tstest/integration",
+      "tailscale.com/tstest/integration/testcontrol",
+      "tailscale.com/tstest/iosdeps",
+      "tailscale.com/tstest/jsdeps",
+      "tailscale.com/tstest/largetailnet",
+      "tailscale.com/tstest/mts",
+      "tailscale.com/tstest/natlab/vmtest",
+      "tailscale.com/tstest/natlab/vmtest/cmd/natlabprep",
+      "tailscale.com/tstest/natlab/vnet",
+      "tailscale.com/tstest/tkatest",
+      "tailscale.com/types/netmap",
+      "tailscale.com/util/authretry",
+      "tailscale.com/wgengine",
+      "tailscale.com/wgengine/bench",
+      "tailscale.com/wgengine/magicsock",
+      "tailscale.com/wgengine/netlog",
+      "tailscale.com/wgengine/netstack",
+      "tailscale.com/wgengine/router",
+      "tailscale.com/wgengine/router/osrouter"
+    ],
+    "body": [
+      "tailscale.com/atomicfile"
+    ]
+  },
+  "archiveSHA256": "4af531b1b8a9ba38d50879dbf35d6cc94dd8a8563d5bd49ac9af0a3d0a3d897f",
+  "brokerSHA256": "f9bd76bd095c39fcceadedfb8a433268822fa7468a9d9b1583e6c6720a7799a7",
+  "candidateRevision": "07d6af9915f9ea39e2c76789429ae767e9670556",
+  "cellsCompleted": 30,
+  "cellsExpected": 30,
+  "editComparisons": [
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 154.718354,
+          "idleCPUSeconds": 1.4099999999999966,
+          "incrementalCPUSeconds": -0.46999999999998465,
+          "saveCPUSeconds": 0.9400000000000119
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 544.827103,
+          "idleCPUSeconds": 1.740000000000009,
+          "incrementalCPUSeconds": 4.939999999999998,
+          "saveCPUSeconds": 6.680000000000007
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 132.131254,
+          "idleCPUSeconds": 0.21999999999999886,
+          "incrementalCPUSeconds": 0.5599999999999881,
+          "saveCPUSeconds": 0.7799999999999869
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 530.069421,
+          "idleCPUSeconds": 2.4000000000000057,
+          "incrementalCPUSeconds": 4.300000000000011,
+          "saveCPUSeconds": 6.700000000000017
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 135.215329,
+          "idleCPUSeconds": 0.25,
+          "incrementalCPUSeconds": 0.46999999999999886,
+          "saveCPUSeconds": 0.7199999999999989
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 539.078197,
+          "idleCPUSeconds": 2.0800000000000125,
+          "incrementalCPUSeconds": 4.659999999999968,
+          "saveCPUSeconds": 6.739999999999981
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 236.376154,
+          "idleCPUSeconds": 0.18999999999999773,
+          "incrementalCPUSeconds": 2.0700000000000074,
+          "saveCPUSeconds": 2.260000000000005
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 568.54529,
+          "idleCPUSeconds": 2.539999999999992,
+          "incrementalCPUSeconds": 3.990000000000009,
+          "saveCPUSeconds": 6.530000000000001
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 249.254749,
+          "idleCPUSeconds": 0.269999999999996,
+          "incrementalCPUSeconds": 2.030000000000001,
+          "saveCPUSeconds": 2.299999999999997
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 575.092868,
+          "idleCPUSeconds": 2.4099999999999966,
+          "incrementalCPUSeconds": 4.730000000000018,
+          "saveCPUSeconds": 7.140000000000015
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 139.532911,
+          "idleCPUSeconds": 1.4099999999999966,
+          "incrementalCPUSeconds": -0.5,
+          "saveCPUSeconds": 0.9099999999999966
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 532.023837,
+          "idleCPUSeconds": 1.740000000000009,
+          "incrementalCPUSeconds": 4.889999999999986,
+          "saveCPUSeconds": 6.6299999999999955
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 184.413855,
+          "idleCPUSeconds": 0.21999999999999886,
+          "incrementalCPUSeconds": 0.8100000000000023,
+          "saveCPUSeconds": 1.0300000000000011
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 555.359676,
+          "idleCPUSeconds": 2.4000000000000057,
+          "incrementalCPUSeconds": 4.509999999999991,
+          "saveCPUSeconds": 6.909999999999997
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 132.038732,
+          "idleCPUSeconds": 0.25,
+          "incrementalCPUSeconds": 0.6200000000000045,
+          "saveCPUSeconds": 0.8700000000000045
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 565.843562,
+          "idleCPUSeconds": 2.0800000000000125,
+          "incrementalCPUSeconds": 4.579999999999984,
+          "saveCPUSeconds": 6.659999999999997
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 141.800736,
+          "idleCPUSeconds": 0.18999999999999773,
+          "incrementalCPUSeconds": 0.6300000000000097,
+          "saveCPUSeconds": 0.8200000000000074
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 559.665751,
+          "idleCPUSeconds": 2.539999999999992,
+          "incrementalCPUSeconds": 4.360000000000014,
+          "saveCPUSeconds": 6.900000000000006
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 136.877651,
+          "idleCPUSeconds": 0.269999999999996,
+          "incrementalCPUSeconds": 0.5799999999999983,
+          "saveCPUSeconds": 0.8499999999999943
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 581.718415,
+          "idleCPUSeconds": 2.4099999999999966,
+          "incrementalCPUSeconds": 3.9899999999999807,
+          "saveCPUSeconds": 6.399999999999977
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-api"
+    }
+  ],
+  "editHarnessSHA256": "19999357c98c9011d3360793681a0eb89d64043b9116312d43e37c7a2eadca26",
+  "editOracleSHA256": "4d8561f8a3267f9402abbe12ac666d2b11bbb66d77408798f4f8a56672882067",
+  "engineWork": [
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8376547,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8376547,
+        "SharedCores": 266
+      },
+      "repeat": 0,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 490,
+        "Parses": 283,
+        "SharedBinds": 52,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 140,
+        "RetainedBytes": 8329109,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 0,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 470,
+        "Parses": 303,
+        "SharedBinds": 54,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 139,
+        "RetainedBytes": 8328645,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8387768,
+        "SharedCores": 266
+      },
+      "repeat": 0,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "repeat": 1,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 485,
+        "Parses": 288,
+        "SharedBinds": 51,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386824,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 1,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 463,
+        "Parses": 310,
+        "SharedBinds": 50,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 139,
+        "RetainedBytes": 8354476,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384988,
+        "SharedCores": 265
+      },
+      "repeat": 1,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 2,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 483,
+        "Parses": 290,
+        "SharedBinds": 49,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386824,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 2,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 480,
+        "Parses": 293,
+        "SharedBinds": 53,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 140,
+        "RetainedBytes": 8387301,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8372999,
+        "SharedCores": 265
+      },
+      "repeat": 2,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 3,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 467,
+        "Parses": 306,
+        "SharedBinds": 55,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 142,
+        "RetainedBytes": 8292988,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384988,
+        "SharedCores": 265
+      },
+      "repeat": 3,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 490,
+        "Parses": 283,
+        "SharedBinds": 50,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8338466,
+        "SharedCores": 297
+      },
+      "gaugesBefore": {
+        "Retained": 267,
+        "RetainedBytes": 8380802,
+        "SharedCores": 267
+      },
+      "repeat": 3,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "repeat": 4,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 481,
+        "Parses": 292,
+        "SharedBinds": 49,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386824,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8373333,
+        "SharedCores": 266
+      },
+      "repeat": 4,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 7,
+        "AnalysisRuns": 1,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 478,
+        "Parses": 295,
+        "SharedBinds": 51,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 140,
+        "RetainedBytes": 8281333,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "repeat": 4,
+      "scenario": "attached-api"
+    }
+  ],
+  "firstCorrectAnswerGates": {},
+  "fixture": {
+    "corpus": "tailscale",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "manifestSHA256": "937181fc4965793f131272b4d3b2ddb574a0edc771445624cc5074c24dd838be",
+    "revision": "6081a9209617fdb44ed6549bede042162f2814da"
+  },
+  "forkModules": {
+    "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+    "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+  },
+  "format": 1,
+  "harnessSHA256": "c4f1cde0e9013b740bc62bc62b1e3122a3a3864c65bb03e07f33e72d1546c0f2",
+  "host": {
+    "architecture": "x86_64",
+    "logicalCPUs": 16,
+    "memoryBytes": 62918090752,
+    "processor": "AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics",
+    "release": "7.0.0-44-generic",
+    "system": "Linux"
+  },
+  "incrementalCPUGates": {},
+  "observationSHA256": "26188dae3d4f65dde2325e0f36ae41e42926f116e2e065ceb3fe643fda6c4b7c",
+  "oracleAnswerGate": {
+    "status": "PASS"
+  },
+  "oracleSHA256": "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7",
+  "referenceLoadGate": {
+    "maxLoad1": 3.0,
+    "observations": 30,
+    "status": "PASS"
+  },
+  "resourceSamplerSHA256": {
+    "scale_shared_index.py": "e2c10563bbd9069bdd84eaed38509902412424fab93687d4f10a58c8ab7942d7"
+  },
+  "status": "PASS",
+  "tools": {
+    "backendExecutableSHA256": "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e",
+    "backendManifestSHA256": "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "goVersion": "go1.27.5"
+  },
+  "workload": "attached-edits"
+}

@@ -1,0 +1,322 @@
+{
+  "affectedPackages": {
+    "api": [
+      "k8s.io/kubernetes/cmd/genkubedocs",
+      "k8s.io/kubernetes/cmd/genman",
+      "k8s.io/kubernetes/cmd/kube-controller-manager",
+      "k8s.io/kubernetes/cmd/kube-controller-manager/app",
+      "k8s.io/kubernetes/cmd/kube-controller-manager/app/testing",
+      "k8s.io/kubernetes/cmd/kube-scheduler",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app/options",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app/testing",
+      "k8s.io/kubernetes/cmd/kubelet",
+      "k8s.io/kubernetes/cmd/kubelet/app",
+      "k8s.io/kubernetes/pkg/controller/podgc",
+      "k8s.io/kubernetes/pkg/kubelet",
+      "k8s.io/kubernetes/pkg/kubelet/allocation",
+      "k8s.io/kubernetes/pkg/kubelet/apis/config/fuzzer",
+      "k8s.io/kubernetes/pkg/kubelet/cm",
+      "k8s.io/kubernetes/pkg/kubelet/cm/admission",
+      "k8s.io/kubernetes/pkg/kubelet/cm/cpumanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/devicemanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/memorymanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/testing",
+      "k8s.io/kubernetes/pkg/kubelet/cm/topologymanager",
+      "k8s.io/kubernetes/pkg/kubelet/eviction",
+      "k8s.io/kubernetes/pkg/kubelet/kuberuntime",
+      "k8s.io/kubernetes/pkg/kubelet/lifecycle",
+      "k8s.io/kubernetes/pkg/kubelet/metrics/collectors",
+      "k8s.io/kubernetes/pkg/kubelet/nodeshutdown",
+      "k8s.io/kubernetes/pkg/kubelet/nodestatus",
+      "k8s.io/kubernetes/pkg/kubelet/preemption",
+      "k8s.io/kubernetes/pkg/kubelet/server",
+      "k8s.io/kubernetes/pkg/kubelet/server/stats",
+      "k8s.io/kubernetes/pkg/kubelet/server/stats/testing",
+      "k8s.io/kubernetes/pkg/kubelet/stats",
+      "k8s.io/kubernetes/pkg/kubelet/sysctl",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/cache",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/metrics",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/populator",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/reconciler",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/volumehealth",
+      "k8s.io/kubernetes/pkg/scheduler",
+      "k8s.io/kubernetes/pkg/scheduler/backend/api_cache",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache/debugger",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache/fake",
+      "k8s.io/kubernetes/pkg/scheduler/backend/queue",
+      "k8s.io/kubernetes/pkg/scheduler/framework",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/defaultpreemption",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/deferredpodscheduling",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/dynamicresources",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/helper",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/interpodaffinity",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeaffinity",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/noderesources",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/podgrouppodscount",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/podtopologyspread",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/tainttoleration",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/testing",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/topologyaware",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumerestrictions",
+      "k8s.io/kubernetes/pkg/scheduler/framework/preemption",
+      "k8s.io/kubernetes/pkg/scheduler/framework/runtime",
+      "k8s.io/kubernetes/pkg/scheduler/profile",
+      "k8s.io/kubernetes/pkg/scheduler/testing/framework",
+      "k8s.io/kubernetes/pkg/volume/emptydir",
+      "k8s.io/kubernetes/test/e2e/dra",
+      "k8s.io/kubernetes/test/e2e/upgrades/node",
+      "k8s.io/kubernetes/test/e2e_node",
+      "k8s.io/kubernetes/test/e2e_node/perf/workloads",
+      "k8s.io/kubernetes/test/integration/dra",
+      "k8s.io/kubernetes/test/integration/scheduler",
+      "k8s.io/kubernetes/test/integration/scheduler/podgroup/stepsframework",
+      "k8s.io/kubernetes/test/integration/scheduler/preemption/asyncframework",
+      "k8s.io/kubernetes/test/integration/scheduler/queueing",
+      "k8s.io/kubernetes/test/integration/scheduler_perf",
+      "k8s.io/kubernetes/test/integration/storageversionmigrator",
+      "k8s.io/kubernetes/test/integration/util"
+    ],
+    "body": [
+      "k8s.io/kubernetes/pkg/scheduler/framework"
+    ]
+  },
+  "archiveSHA256": "b1ea5d95aea80b783a0224d19e06373484434438c77024dc99dd610c5572e384",
+  "brokerSHA256": "8e9f248aba0f11053fe320d69a59e3eca3ff3c2ab9f151070cae79f007b96328",
+  "candidateRevision": "e841fc106d5b2d281f154328c8da75d6e6b42d1f",
+  "cellsCompleted": 2,
+  "cellsExpected": 30,
+  "editComparisons": [
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 726.970291,
+          "idleCPUSeconds": 14.26664295833325,
+          "incrementalCPUSeconds": 5.334993666666833,
+          "saveCPUSeconds": 19.601636625000083
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": 14.26664295833325,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        },
+        "shared-gopls": {
+          "firstCorrectMs": null,
+          "idleCPUSeconds": null,
+          "incrementalCPUSeconds": null,
+          "saveCPUSeconds": null
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-api"
+    }
+  ],
+  "editHarnessSHA256": "19999357c98c9011d3360793681a0eb89d64043b9116312d43e37c7a2eadca26",
+  "editOracleSHA256": "760dc8c4e4bddbc80f7d38dce5c321b5167cc8027f0cd7bc26d716246dc57bf7",
+  "engineWork": [],
+  "firstCorrectAnswerGates": {},
+  "fixture": {
+    "corpus": "kubernetes",
+    "goExecutableSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "manifestSHA256": "733f427076b90cc38ba0b44201642a271580e9a539dba7dcf13df83c65770c53",
+    "revision": "1713caffe1c7b5c1a8c96d96864bafd21663cb15"
+  },
+  "forkModules": {
+    "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+    "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+  },
+  "format": 1,
+  "harnessSHA256": "c4f1cde0e9013b740bc62bc62b1e3122a3a3864c65bb03e07f33e72d1546c0f2",
+  "host": {
+    "architecture": "arm64",
+    "logicalCPUs": 18,
+    "memoryBytes": 51539607552,
+    "processor": "Apple M5 Pro",
+    "release": "27.2.0",
+    "system": "Darwin"
+  },
+  "incrementalCPUGates": {},
+  "observationSHA256": "a98b97df254baa29d6ff29d1fdcd3879084a2bcac03ee99c1a1dfcf2737a28ac",
+  "oracleAnswerGate": {
+    "status": "BLOCKED"
+  },
+  "oracleSHA256": "1a631636cd37dc34a6da05f2055de040d9c8dae4b44e49ec97c12d69974b44dc",
+  "referenceLoadGate": {
+    "maxLoad1": 2.5,
+    "observations": 2,
+    "status": "BLOCKED"
+  },
+  "resourceSamplerSHA256": {
+    "darwin_process_tree.py": "0a723f911343a6a200f1cce278ee055e75d0b5d8acb2ae997721c24741dad0af",
+    "scale_agent_worktrees_darwin.py": "2642ef754504f7b49fd5351a1bee3794f5e6b1d62a0f61d636f34a78e4bee786"
+  },
+  "status": "FAIL",
+  "tools": {
+    "backendExecutableSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "backendManifestSHA256": "41222ef16621add21113d922a2f06a61635df37bcfc15346b3f6059f18f81da6",
+    "goExecutableSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "goVersion": "go1.27.5"
+  },
+  "workload": "attached-edits"
+}

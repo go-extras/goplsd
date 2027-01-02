@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "variant": "v0.24.0-goplsd.4",
+  "upstreamVersion": "v0.24.0",
+  "upstreamRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "upstreamModuleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=",
+  "patchSHA256": "8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9",
+  "binarySHA256": "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e",
+  "goVersion": "go version go1.27.5 linux/amd64"
+}

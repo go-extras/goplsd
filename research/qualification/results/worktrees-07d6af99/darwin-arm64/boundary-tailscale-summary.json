@@ -1,0 +1,852 @@
+{
+  "archiveSHA256": "3b319389adb0882fe926c8999de76549ec2cb56a49ebfa5dc2b1c37f3e2773c6",
+  "brokerSHA256": "072d5e212f40654c00e522223a2e7c29110615f2c6151ed74d661d3f981e1a2d",
+  "candidateRevision": "07d6af9915f9ea39e2c76789429ae767e9670556",
+  "cellsCompleted": 40,
+  "cellsExpected": 40,
+  "corpusBudget": {
+    "calibration": {
+      "boundary": {
+        "incrementalCPUSeconds": {
+          "api": 36.2022197083333,
+          "body": 30.345866666666666,
+          "identical": 34.22474254166667
+        },
+        "observations": 20
+      },
+      "boundarySHA256": "6bb94065b74ebca2725971e076a1854847b92d088a11ad8dfc5e5c6d6fdcad19",
+      "brokerStarted": false,
+      "navigation": {
+        "contexts": 10,
+        "firstCorrectMs": [
+          9476.395208,
+          5199.052166,
+          5454.40725,
+          5547.104708,
+          5806.877625,
+          6000.758375,
+          5589.655792,
+          5609.275125,
+          5622.619958,
+          5832.372208
+        ],
+        "memoryMetric": "physicalFootprintBytes",
+        "observations": 5,
+        "steadyMemoryBytes": 8051055600
+      },
+      "navigationSHA256": "a9fa35d73cadfc9f1edb41aa6a5249a2082c4539ff15284ce1b404d7fcea1c6c"
+    },
+    "frozenAt": "2026-12-17T23:23:33.925857+00:00",
+    "sha256": "a74aa912585ede71ffc13eeb89021070b4d635c8262ff709548656d0eff79514",
+    "status": "PASS"
+  },
+  "engineWork": [
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 0,
+      "scenario": "ten-only"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 2,
+        "SharedBinds": 48,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 265,
+        "RetainedBytes": 8372999,
+        "SharedCores": 265
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8372999,
+        "SharedCores": 265
+      },
+      "repeat": 0,
+      "scenario": "identical"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 461,
+        "Parses": 315,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8340536,
+        "SharedCores": 279
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 0,
+      "scenario": "body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 466,
+        "Parses": 310,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 143,
+        "RetainedBytes": 8346165,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 0,
+      "scenario": "api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 1,
+      "scenario": "ten-only"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 2,
+        "SharedBinds": 48,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 1,
+      "scenario": "identical"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 445,
+        "Parses": 330,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 139,
+        "RetainedBytes": 8365813,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 1,
+      "scenario": "body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 454,
+        "Parses": 322,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386200,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 1,
+      "scenario": "api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 2,
+      "scenario": "ten-only"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 2,
+        "SharedBinds": 48,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 267,
+        "RetainedBytes": 8380802,
+        "SharedCores": 267
+      },
+      "gaugesBefore": {
+        "Retained": 267,
+        "RetainedBytes": 8380802,
+        "SharedCores": 267
+      },
+      "repeat": 2,
+      "scenario": "identical"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 458,
+        "Parses": 318,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386824,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "repeat": 2,
+      "scenario": "body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 447,
+        "Parses": 329,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 142,
+        "RetainedBytes": 8342028,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 2,
+      "scenario": "api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 268,
+        "RetainedBytes": 8377405,
+        "SharedCores": 268
+      },
+      "gaugesBefore": {
+        "Retained": 268,
+        "RetainedBytes": 8377405,
+        "SharedCores": 268
+      },
+      "repeat": 3,
+      "scenario": "ten-only"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 2,
+        "SharedBinds": 48,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8377254,
+        "SharedCores": 266
+      },
+      "repeat": 3,
+      "scenario": "identical"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 453,
+        "Parses": 323,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8386824,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 3,
+      "scenario": "body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 404,
+        "ImportChecks": 6,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 444,
+        "Parses": 331,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 141,
+        "RetainedBytes": 8339953,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 3,
+      "scenario": "api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 0,
+        "SharedBinds": 40,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 4,
+      "scenario": "ten-only"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 0,
+        "ImportChecks": 0,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 10,
+        "Parses": 2,
+        "SharedBinds": 48,
+        "SyntaxChecks": 0
+      },
+      "gaugesAfter": {
+        "Retained": 269,
+        "RetainedBytes": 8385642,
+        "SharedCores": 269
+      },
+      "gaugesBefore": {
+        "Retained": 269,
+        "RetainedBytes": 8385642,
+        "SharedCores": 269
+      },
+      "repeat": 4,
+      "scenario": "identical"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 451,
+        "Parses": 325,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 140,
+        "RetainedBytes": 8387309,
+        "SharedCores": 296
+      },
+      "gaugesBefore": {
+        "Retained": 266,
+        "RetainedBytes": 8388475,
+        "SharedCores": 266
+      },
+      "repeat": 4,
+      "scenario": "body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 0,
+        "ExportHits": 403,
+        "ImportChecks": 7,
+        "LoadedPackages": 1222,
+        "Loads": 1,
+        "OverlayChecks": 0,
+        "ParseHits": 437,
+        "Parses": 339,
+        "SharedBinds": 48,
+        "SyntaxChecks": 30
+      },
+      "gaugesAfter": {
+        "Retained": 142,
+        "RetainedBytes": 8342028,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 265,
+        "RetainedBytes": 8384220,
+        "SharedCores": 265
+      },
+      "repeat": 4,
+      "scenario": "api"
+    }
+  ],
+  "firstCorrectAnswerGates": {
+    "api": {
+      "maxRatio": 1.1,
+      "medianRatio": 0.23671659433454872,
+      "pairs": [
+        {
+          "engineMs": 1775.648625,
+          "ratio": 0.2351583024733209,
+          "repeat": 0,
+          "sharedGoplsMs": 7550.865125
+        },
+        {
+          "engineMs": 1805.817791,
+          "ratio": 0.24652575854293765,
+          "repeat": 1,
+          "sharedGoplsMs": 7325.067375
+        },
+        {
+          "engineMs": 1784.005083,
+          "ratio": 0.2422327417555476,
+          "repeat": 2,
+          "sharedGoplsMs": 7364.83875
+        },
+        {
+          "engineMs": 1812.983625,
+          "ratio": 0.23671659433454872,
+          "repeat": 3,
+          "sharedGoplsMs": 7658.878458
+        },
+        {
+          "engineMs": 1809.323,
+          "ratio": 0.23197015632192935,
+          "repeat": 4,
+          "sharedGoplsMs": 7799.809375
+        }
+      ],
+      "status": "PASS"
+    },
+    "body": {
+      "maxRatio": 1.1,
+      "medianRatio": 0.24132748329177597,
+      "pairs": [
+        {
+          "engineMs": 1798.8095,
+          "ratio": 0.24132748329177597,
+          "repeat": 0,
+          "sharedGoplsMs": 7453.811209
+        },
+        {
+          "engineMs": 1781.0205,
+          "ratio": 0.23464156762278054,
+          "repeat": 1,
+          "sharedGoplsMs": 7590.387833
+        },
+        {
+          "engineMs": 1760.666125,
+          "ratio": 0.24155659513466757,
+          "repeat": 2,
+          "sharedGoplsMs": 7288.834834
+        },
+        {
+          "engineMs": 1789.502459,
+          "ratio": 0.23961874346922238,
+          "repeat": 3,
+          "sharedGoplsMs": 7468.123875
+        },
+        {
+          "engineMs": 1819.835833,
+          "ratio": 0.2533443733768567,
+          "repeat": 4,
+          "sharedGoplsMs": 7183.249459
+        }
+      ],
+      "status": "PASS"
+    },
+    "identical": {
+      "maxRatio": 1.1,
+      "medianRatio": 0.24309523417998022,
+      "pairs": [
+        {
+          "engineMs": 1926.308792,
+          "ratio": 0.25159651296243307,
+          "repeat": 0,
+          "sharedGoplsMs": 7656.341375
+        },
+        {
+          "engineMs": 1773.228,
+          "ratio": 0.23900274270253793,
+          "repeat": 1,
+          "sharedGoplsMs": 7419.278875
+        },
+        {
+          "engineMs": 1759.028708,
+          "ratio": 0.23544744011137728,
+          "repeat": 2,
+          "sharedGoplsMs": 7471.00375
+        },
+        {
+          "engineMs": 1772.705833,
+          "ratio": 0.24309523417998022,
+          "repeat": 3,
+          "sharedGoplsMs": 7292.227834
+        },
+        {
+          "engineMs": 1779.026,
+          "ratio": 0.24644029394391284,
+          "repeat": 4,
+          "sharedGoplsMs": 7218.892542
+        }
+      ],
+      "status": "PASS"
+    }
+  },
+  "fixture": {
+    "corpus": "tailscale",
+    "goExecutableSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "manifestSHA256": "937181fc4965793f131272b4d3b2ddb574a0edc771445624cc5074c24dd838be",
+    "revision": "6081a9209617fdb44ed6549bede042162f2814da"
+  },
+  "forkModules": {
+    "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+    "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+  },
+  "format": 1,
+  "harnessSHA256": "c4f1cde0e9013b740bc62bc62b1e3122a3a3864c65bb03e07f33e72d1546c0f2",
+  "host": {
+    "architecture": "arm64",
+    "logicalCPUs": 18,
+    "memoryBytes": 51539607552,
+    "processor": "Apple M5 Pro",
+    "release": "27.2.0",
+    "system": "Darwin"
+  },
+  "incrementalCPUGates": {
+    "api": {
+      "maxRatio": 1.0,
+      "medianRatio": 0.153097483608228,
+      "pairs": [
+        {
+          "engineCPUSeconds": 4.369232666666662,
+          "ratio": 0.12091452093900969,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 36.13488795833331
+        },
+        {
+          "engineCPUSeconds": 4.848098083333326,
+          "ratio": 0.15164183080597446,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 31.970717166666645
+        },
+        {
+          "engineCPUSeconds": 5.654458666666656,
+          "ratio": 0.16440200685499848,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 34.39409758333335
+        },
+        {
+          "engineCPUSeconds": 5.714593375000007,
+          "ratio": 0.153097483608228,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 37.32650100000001
+        },
+        {
+          "engineCPUSeconds": 5.402085041666652,
+          "ratio": 0.15739555390345328,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 34.32171308333335
+        }
+      ],
+      "status": "PASS"
+    },
+    "body": {
+      "maxRatio": 0.5,
+      "medianRatio": 0.14007225562536327,
+      "pairs": [
+        {
+          "engineCPUSeconds": 5.123501333333323,
+          "ratio": 0.1318135010360295,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 38.86932137499997
+        },
+        {
+          "engineCPUSeconds": 4.996200583333319,
+          "ratio": 0.14201018752861042,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 35.181987083333354
+        },
+        {
+          "engineCPUSeconds": 4.778177624999998,
+          "ratio": 0.14007225562536327,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 34.112234458333376
+        },
+        {
+          "engineCPUSeconds": 4.847920041666669,
+          "ratio": 0.1324962083335358,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 36.58912283333336
+        },
+        {
+          "engineCPUSeconds": 5.469738624999991,
+          "ratio": 0.1582841282358952,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 34.556456708333315
+        }
+      ],
+      "status": "PASS"
+    },
+    "identical": {
+      "maxRatio": 0.5,
+      "medianRatio": 0.13304636433420056,
+      "pairs": [
+        {
+          "engineCPUSeconds": 5.067877916666674,
+          "ratio": 0.13105593465019952,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 38.66957974999997
+        },
+        {
+          "engineCPUSeconds": 5.2332694166666585,
+          "ratio": 0.15508377643959992,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 33.74478966666669
+        },
+        {
+          "engineCPUSeconds": 4.5053436666666755,
+          "ratio": 0.10038419444531337,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 44.881006333333346
+        },
+        {
+          "engineCPUSeconds": 5.021199625000008,
+          "ratio": 0.14530815271681952,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 34.55552583333338
+        },
+        {
+          "engineCPUSeconds": 4.413613833333329,
+          "ratio": 0.13304636433420056,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 33.173501999999985
+        }
+      ],
+      "status": "PASS"
+    }
+  },
+  "observationSHA256": "56fc377e016c0f9faf8a99a42f6ecf4535eb8c784ab2ef8d97af2cebbf2b161e",
+  "oracleAnswerGate": {
+    "status": "PASS"
+  },
+  "oracleSHA256": "c5186e24324a62672d1d0d937cc8c7fa349ae994970117d1615c12d21a33d96a",
+  "referenceLoadGate": {
+    "maxLoad1": 2.5,
+    "observations": 40,
+    "status": "PASS"
+  },
+  "resourceSamplerSHA256": {
+    "darwin_process_tree.py": "0a723f911343a6a200f1cce278ee055e75d0b5d8acb2ae997721c24741dad0af",
+    "scale_agent_worktrees_darwin.py": "2642ef754504f7b49fd5351a1bee3794f5e6b1d62a0f61d636f34a78e4bee786"
+  },
+  "status": "PASS",
+  "tools": {
+    "backendExecutableSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "backendManifestSHA256": "41222ef16621add21113d922a2f06a61635df37bcfc15346b3f6059f18f81da6",
+    "goExecutableSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "goVersion": "go1.27.5"
+  }
+}

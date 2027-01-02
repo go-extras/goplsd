@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "variant": "v0.24.0-goplsd.4",
+  "upstreamVersion": "v0.24.0",
+  "upstreamRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "upstreamModuleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=",
+  "patchSHA256": "8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9",
+  "binarySHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+  "goVersion": "go version go1.27.5 darwin/arm64"
+}
