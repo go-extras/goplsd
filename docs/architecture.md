@@ -4,20 +4,40 @@ The service implements the broker/keeper construction below, independent editor 
 
 ## Process and session model
 
-A user-level broker owns configuration, context identity, backend supervision, and client routing. It manages a shared gopls backend for each compatible profile group. Multiple backend processes are allowed when configuration or isolation requires them; a single process is not a correctness requirement.
+A user-level broker owns configuration, context identity, session lifetime
+and client routing. By default, `goplsd serve` runs the gopls core inside
+the broker. Compatible worktrees can share type-checked packages. Each
+editor has a separate session and keeps its unsaved text to itself.
+The engine can still launch the Go command and compiler tools.
+
+The service selects the engine at startup. The client selects which tools
+to use when it connects. The default service has these paths.
 
 ```mermaid
 flowchart TD
-  E["Editors"] --> L["LSP forwarding"]
-  A["Agents"] --> M["MCP bridge and routing"]
-  R["Registry, profiles and lifecycle"] --> K["Keeper sessions per context"]
-  R --> M
-  L --> G["Shared gopls backend"]
-  M --> G
+  E["Editor via LSP"] --> L["Editor session with private overlays"]
+  A["Agent via MCP"] --> K["Saved-file session for this checkout and profile"]
+  A -. "Explicit editor attachment" .-> L
+  L --> G["Embedded gopls core"]
   K --> G
+  I["Indexed MCP"] --> S["Saved-file index"]
+  H["Hybrid MCP"] --> S
+  H --> K
 ```
 
-For each loaded native headless context, the broker maintains an initialized LSP connection called a **keeper**. Stock gopls creates a separate session for each connection. Its attached MCP handler serves native tools through `/sessions/<id>`, using that session's server and analysis state. The broker bridges each agent's native MCP connection to the selected endpoint. Policy may reject unsupported or out-of-scope requests before dispatch. Admitted calls preserve native schemas and semantics.
+The broker holds an initialized LSP connection called a **keeper** for
+each loaded headless context that needs a gopls session. The embedded
+engine serves that session's MCP tools in process. Plain `goplsd mcp`
+uses the saved files unless the agent explicitly attaches to an editor.
+`mcp --hybrid` can use the index for navigation and the session for
+other tools or a supported fallback. Choosing Hybrid on the default
+service does not start a separate gopls.
+
+The [private backend](runtime.md#embedded-engine) is a separate service
+configuration for comparison. In that mode the broker supervises gopls
+processes by compatible profile group. It connects MCP clients to the
+selected session at `/sessions/<id>`. The same checkout and edit boundaries
+apply in both service configurations.
 
 An explicitly [indexed MCP connection](runtime.md#indexed-saved-file-queries) uses the same registry, admission, context and delivery checks. Its saved-file index shares immutable package artifacts for matching verified package inputs and retains a package delta for each checkout snapshot. Every latest request validates its own worktree source scope. External package directories, the SDK, and dependency configuration are pinned at attach and checked again after workspace configuration changes. Editor LSP and editor attachment use native sessions, which own their overlays independently. The [indexed acceptance report](indexed-agent-acceptance.md) and [in-memory completion report](in-memory-optimization-completion.md) record the qualified workload, direct controls, sustained lifecycle, and explicit stopping rule.
 

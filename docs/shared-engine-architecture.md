@@ -1,12 +1,15 @@
 # Shared engine architecture
 
-Status: **accepted** for [#341](https://github.com/go-extras/goplsd/issues/341)
-step 2, with a condition. The maintainer accepted option B on 2026-12-12 and
-asked for an end-to-end prototype before further implementation. The
-prototype must prove sharing across worktree paths, correct worktree
-binding, editor isolation and recovery on broken code. It does not exist
-yet. Moving gopls into the broker process does not by itself count as
-sharing or as functional parity.
+The default service runs the gopls core in process and shares package
+analysis across compatible worktrees. This is [option B](#b-adopt-the-gopls-core-and-share-its-storage),
+chosen for [#341](https://github.com/go-extras/goplsd/issues/341) on
+2026-12-12. The [prototype](#prototype-results) tested worktree binding,
+editor isolation and recovery on broken code. The [integrated test](#integrated-slice)
+checks reuse across three worktrees through MCP and LSP.
+
+See [service and tool selection](shared-engine-contract.md#selecting-the-service-and-the-tools)
+for the commands. The [qualification schedule](shared-engine-qualification.md)
+sets separate release requirements for resource use and latency.
 
 ## Requirement
 
@@ -17,7 +20,7 @@ and 15 MCP tools. It also asks for error-tolerant analysis, cold attachment
 to broken code and isolated unsaved buffers. The engine must share unchanged
 package work across worktrees and clients.
 
-## What one gopls process shares today
+## What one private gopls process shares
 
 The qualified backend keeps one `cache.Cache` for every session. That cache
 holds only a memoized file system and goimports state. The parse cache
@@ -189,11 +192,11 @@ binding or stored with relative locations; the prototype determines which.
 
 ## Recommendation
 
-Choose **B**. Option A would reimplement or copy most of the same upstream
-code and adapt it to a storage model that cannot represent broken code. The
-recommendation does not keep a native process for any contract entry. Keep
-the index as the navigation path until B meets the #44 navigation gates
-itself, then retire it or keep only the parts that B reuses.
+We chose **B** for the tool and editor surface. Option A would have
+required adapting much of the same upstream code to a storage model that
+cannot represent broken code. The index still serves explicit indexed
+and Hybrid clients. Retiring it depends on the core meeting the
+[navigation gates](shared-engine-qualification.md#budgets) of #44 on its own.
 
 ## Delivery
 
@@ -220,17 +223,14 @@ itself, then retire it or keep only the parts that B reuses.
 
    Moving gopls into the process does not count as progress toward sharing
    or parity on its own.
-3. **Engine.** Serve keeper and editor sessions from the embedded core
-   behind the existing manager and editor interfaces.
-   `TestNativeSharedEngineBaseline` must pass with no backend executable.
-   Done for tests: `engine.Factory` implements `manager.Factory` and
-   `editor.Backend`, and the harness passes on it with and without sharing
-   (#349 and #350). `serve --engine` selects it in production without a
-   backend bundle, and a restart drains the shard and starts a new epoch
-   with a fresh engine. Each session runs its profile's Go: the fork's
-   `internal/gocommand` resolves `go` on the `PATH` of the session's
-   environment. Still open: making the engine the default and qualifying
-   it for release.
+3. **Engine.** `engine.Factory` serves keeper and editor sessions through
+   `manager.Factory` and `editor.Backend`. The compatibility harness runs
+   on the embedded core with and without sharing (#349 and #350).
+   Plain `serve` uses that core with sharing enabled. A restart drains
+   the shard and starts a new epoch with a fresh engine. The fork's
+   `internal/gocommand` resolves `go` on the `PATH` of each session's
+   profile. `TestEngineCLIStdio` checks the MCP and LSP launchers against
+   the standalone package without a separate gopls executable.
 4. **Shared storage.** Analyzer results are shared (see
    [Shared analysis](#shared-analysis)), and the counters and retention
    budget below are in place. Extend sharing to package indexes and
@@ -336,14 +336,18 @@ module outside them. Each worktree is served through MCP (`go_search`,
 `go_diagnostics`, `go_symbol_references`, `go_file_context`), and the
 first two also through an editor (definition, hover, references). The
 worktrees are attached in the order 0, 1, 2 and, on a fresh engine, 2, 1,
-0. In both orders the first worktree checked 3 packages from syntax and
-ran 3 analyses, the next two checked and analyzed nothing, and the
-slowest response took about 50 ms against a 10 s deadline. With the probe
-on this repository, an added identical worktree costs 4.8% of the first
-session's live heap ([Shared analysis](#shared-analysis)), within the 10%
-limit, and the contract harness passes with and without sharing. The
-slice therefore meets its four conditions; the #251 gates are still to be
-measured on their own corpora and hosts.
+0. The test checks that the second and third worktrees need no additional
+type checks from syntax or analyzer runs. To see the counts for a build,
+run `go test -count=1 -v -run '^TestEngineIntegratedSlice$' ./internal/service`.
+
+In the [original run](https://github.com/go-extras/goplsd/pull/360) the
+first worktree checked three packages from syntax and ran three analyses.
+Each subsequent worktree added zero of either in both orders. The slowest
+response took about 50 ms against a 10 s deadline. The [heap probe](#shared-analysis)
+measured 4.8% of the first session's live heap per additional identical
+worktree, within the 10% limit. The performance gates in
+[#251](https://github.com/go-extras/goplsd/issues/251) require their own
+corpora, baselines and reference hosts.
 
 ## Cache compatibility across updates
 

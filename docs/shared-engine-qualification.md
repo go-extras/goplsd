@@ -4,10 +4,12 @@ Status: frozen before any candidate timing (#341). Changing a workload,
 count, patch or budget below requires a recorded revision of this page in
 the same change that explains why, before the affected cell is measured.
 
-This page fixes what the shared engine must be measured on and the numbers
-it must meet before it becomes the default. It does not report results. The
-procedure, hosts and evidence rules are those of #251 and #240; the corpora
-and scenarios come from #251 and the ten-repository matrix of #239. The
+This page fixes the workloads and budgets for release qualification.
+The [default service](runtime.md#embedded-engine) uses the embedded core
+with sharing enabled. The measurements select each arm explicitly so
+that a change to the default cannot switch the baseline. See #251 and
+#240 for the procedure, hosts and evidence rules. The corpora and
+scenarios come from #251 and the ten-repository matrix of #239. The
 [boundary results](shared-engine-boundary-results.md) record measured cohorts.
 
 ## Arms
@@ -15,11 +17,13 @@ and scenarios come from #251 and the ten-repository matrix of #239. The
 | Arm | Process tree | Role |
 | --- | --- | --- |
 | Candidate | `goplsd serve --engine --share-packages` with default retention | Measured |
-| Baseline | `goplsd serve` with one retained shared private gopls daemon (`v0.24.0-goplsd.4`) | Gate denominator, as in #251 |
-| Reference | One independent gopls process per worktree | Reported separately; not a gate |
+| Baseline | `goplsd serve --backend "$backend" --backend-manifest "$backend_manifest"` with one retained shared private gopls daemon (`v0.24.0-goplsd.4`) | Gate denominator, as in #251 |
+| Reference | One independent gopls process per worktree | Reported separately from the acceptance baseline |
 
-Both measured arms use the same SDK, profiles, test scope, module selection and
-cache state. For the original #251 navigation comparison,
+The commands above select the service for mixed workloads. The drivers
+also set the capacity limits required for each workload. Both measured
+arms use the same SDK, profiles, test scope, module selection and cache
+state. For the original #251 navigation comparison,
 `scripts/scale_indexed_mcp.py --arms shared-gopls shared-engine` queries the
 retained gopls daemon directly and the engine through `goplsd lsp`. Both use
 the target selected by the prepared profile, with cgo off. The candidate's

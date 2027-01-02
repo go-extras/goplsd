@@ -68,20 +68,38 @@ ignores these lines. In `go_diagnostics` the engine counts lines and columns
 from one and writes a repeated diagnostic once. The private backend counts from
 zero, so the comparison converts its positions first.
 
-Most shared entries belong to `goplsd-engine`, the gopls core embedded in
-goplsd and selected with `serve --engine`. `TestEngineSharedEngineBaseline`
-and `TestEngineSharedEngineBaselineWithSharing` run every case of the native
-harness on it, and the editor, refactoring and cross-project search tests
-have engine twins; each entry lists the engine case next to the native one.
-The private backend and Hybrid remain the default until the engine passes
-the qualification gates of #251. The other shared entries are the three
-`goplsd_index_*` tools and the `fileWatcher` setting, which goplsd owns.
+### Selecting the service and the tools
 
-The Hybrid navigation tools are shared and owned by Hybrid: a query that
-the index refuses is answered by an engine session, labeled
-`goplsd-engine`, and the Hybrid tests run on the engine as well. The
-partial entries are the `env` and `directoryFilters` settings, which the
-index interprets only in part.
+| Service command | Where gopls runs | Package sharing across worktrees |
+| --- | --- | --- |
+| `goplsd serve` or `goplsd serve --engine --share-packages` | Inside goplsd | On for compatible inputs |
+| `goplsd serve --share-packages=false` | Inside goplsd | Off |
+| `goplsd serve --backend PATH --backend-manifest FILE` | In a supervised private process | The private backend's own caches |
+
+Both private backend arguments are required together. Mixing either
+argument with `--engine` fails at startup. See the [runtime guide](runtime.md#embedded-engine)
+for the executable and manifest paths.
+
+To check a running service, run `goplsd status --json`.
+`result.backendProcesses.engine` is `embedded` in both embedded modes.
+The session counters under `result.backendProcesses.sessions` show how
+many keeper and editor sessions the engine has opened.
+
+Plain `goplsd mcp` offers the selected service's tools. The client can
+request `--indexed` for saved-file navigation or `--hybrid` to combine
+indexed navigation with session tools. In Hybrid, a supported fallback
+from the index goes to the selected service. The answer identifies
+`goplsd-engine` on the default service and `native-gopls` on the private
+service. goplsd owns the three `goplsd_index_*` tools and the
+`fileWatcher` setting. The index interprets `env` and `directoryFilters`
+only in part.
+
+`TestEngineSharedEngineBaseline` and `TestEngineSharedEngineBaselineWithSharing`
+exercise the embedded core against the compatibility cases. Each shared
+entry lists its tests. The [standalone package check](releases.md#standalone-engine-candidates)
+exercises a broker installed without a gopls executable. The
+[resource and latency comparisons](shared-engine-qualification.md)
+measure separate requirements for release.
 
 ## Exclusions
 
