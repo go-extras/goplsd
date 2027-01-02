@@ -548,8 +548,14 @@ timing. It separately exercises attachment, concurrent agent and editor
 requests, edits, an eleventh worktree and recovery. Each run records the
 client operations and the resources of the whole process tree.
 If a client fails at shutdown or a guard interrupts the mix, the failed or
-blocked report retains the operations recorded so far. Use these rows to
-diagnose the run. Only a complete run can qualify.
+blocked report retains the operations recorded so far. On Unix, send
+`SIGTERM`, `SIGHUP` or `SIGINT` to the driver to stop a measurement. It
+stops scheduling requests and closes the clients and broker before
+removing the worktrees. Let cleanup finish. The clients and broker run
+in separate sessions, so killing the driver's process group with
+`SIGKILL` can leave them running. Use an isolated container or job
+scope if the supervisor must enforce a hard deadline. Only a complete
+run can qualify.
 `scripts/scale_steady_mix_report.py` checks five alternating pairs for
 one workload and host. Keep every failure and the original freeze. A
 source build can establish performance for that revision. Package checks
