@@ -272,7 +272,8 @@ func settle(t *testing.T) Stats {
 	for stable < 10 {
 		time.Sleep(100 * time.Millisecond)
 		current := ReadStats()
-		if current.SyntaxChecks == previous.SyntaxChecks && current.ImportChecks == previous.ImportChecks &&
+		if current.Parses == previous.Parses &&
+			current.SyntaxChecks == previous.SyntaxChecks && current.ImportChecks == previous.ImportChecks &&
 			current.SharedBinds == previous.SharedBinds && current.AnalysisRuns == previous.AnalysisRuns &&
 			current.AnalysisHits == previous.AnalysisHits {
 			stable++
@@ -345,6 +346,57 @@ func TestSharingChecksIdenticalWorktreePackagesOnce(t *testing.T) {
 
 // lintSource has an analyzer finding with a suggested fix.
 const lintSource = "package lint\n\n// Tail drops the first element.\nfunc Tail(s []int) []int { return s[1:len(s)] }\n"
+
+// A syntax check in an unrelated branch is extra work even when navigation
+// stays correct. Two packages (model and use) import api. A fourth, quiet,
+// imports nothing. Keep every session open and query saved files only.
+func TestSharingBoundsSyntaxChecksAcrossWorktrees(t *testing.T) {
+	c := qt.New(t)
+	e := prototypeEngine(t, true)
+	files := uniqueModule(with(sharedModule, "quiet/value.go", "package quiet\nconst Value = 7\n"))
+	change := func(file, old, replacement string) map[string]string {
+		c.Assert(files[file], qt.Contains, old)
+		return with(files, file, strings.Replace(files[file], old, replacement, 1))
+	}
+	before := settle(t)
+	for _, test := range []struct {
+		name                 string
+		module               map[string]string
+		minChecks, maxChecks int64
+	}{
+		{"initial", files, 4, 4},
+		{"identical", files, 0, 0},
+		{"leaf body", change("use/use.go", "* 2", "* 3"), 1, 1},
+		{"dependency body", change("api/api.go", "return 42", "return 43"), 1, 3},
+		{"dependency API", change("api/api.go", "Answer()", "Answer(_ ...int)"), 1, 3},
+		{"original after edits", files, 0, 0},
+	} {
+		s := openSession(t, t.Context(), e, writeWorktree(t, test.module))
+		locations := s.definition("use/use.go", test.module["use/use.go"], "api.Answer()", len("api."))
+		c.Assert(locations, qt.HasLen, 1)
+		c.Assert(locations[0].URI, qt.Equals, s.uri("api/api.go"))
+		for _, path := range []string{"use/use.go", "api/api.go", "model/model.go", "quiet/value.go"} {
+			var report struct {
+				Items []struct{ Severity int }
+			}
+			c.Assert(json.Unmarshal([]byte(s.pullDiagnostics(path)), &report), qt.IsNil)
+			for _, diagnostic := range report.Items {
+				c.Assert(diagnostic.Severity, qt.Not(qt.Equals), 1, qt.Commentf("%s: %s", test.name, path))
+			}
+		}
+
+		after := settle(t)
+		checks, parses := after.SyntaxChecks-before.SyntaxChecks, after.Parses-before.Parses
+		t.Logf("%s: %d syntax checks, %d import checks, %d parses", test.name, checks, after.ImportChecks-before.ImportChecks, parses)
+		c.Assert(test.minChecks <= checks && checks <= test.maxChecks, qt.IsTrue,
+			qt.Commentf("%s: got %d checks, want %d..%d", test.name, checks, test.minChecks, test.maxChecks))
+		if test.maxChecks == 0 {
+			c.Assert(parses, qt.Equals, int64(0))
+			c.Assert(after.ImportChecks, qt.Equals, before.ImportChecks)
+		}
+		before = after
+	}
+}
 
 // analyze reports the analyzer diagnostics of lint/lint.go and the files
 // that their quick fixes edit.

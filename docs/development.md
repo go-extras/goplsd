@@ -3299,6 +3299,14 @@ fixture, SDK, private backend and oracle to the measured inputs. A missing
 budget yields BLOCKED. Invalid evidence stops reduction. See
 [shared-engine qualification](shared-engine-qualification.md#corpora).
 
+The [four-project worktree results](../research/qualification/results/worktrees-07d6af99/)
+include an offline replay of these comparisons. It checks matching answers,
+workload labels, host load and resources against the recorded manifests.
+Set `GOPLSD_TEST_WORKTREE_ARCHIVES` to the directory containing all three
+[rebuilt ZIPs](../research/qualification/results/worktrees-07d6af99/rebuild.md)
+to verify the packages during replay. The cleanup tests run local protocol
+peers in disposable directories.
+
 Add `--experimental-artifact-store` to the churn command to enable SQLite in
 the owned runtime directory. The driver samples database and WAL file sizes
 every 50 ms and records sizes and writer counters at each workload phase. The

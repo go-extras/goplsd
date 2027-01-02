@@ -39,6 +39,14 @@ including the Go module build information and macOS kernel version recorded
 by the harness. See the [reproduction steps](../../../docs/shared-engine-qualification.md#corpora).
 The paired candidate measurements are separate.
 
+The [four-project comparison](worktrees-07d6af99/) pairs goplsd with
+one shared gopls daemon and reports independent gopls processes separately.
+It covers the ten-worktree footprint, the cost of adding an eleventh tree
+and selected warm requests. The [package replay](worktrees-07d6af99/rebuild.md)
+pins the original engine and the macOS Kubernetes rerun. Interrupted
+comparisons remain in the record. See [#251](https://github.com/go-extras/goplsd/issues/251)
+for the remaining measurements.
+
 The [x/tools editor comparison on macOS](worktrees-macos-x-tools/README.md)
 retains the original and revised ten-worktree trials under both build
 cache conditions, with timings for every attachment and memory for both

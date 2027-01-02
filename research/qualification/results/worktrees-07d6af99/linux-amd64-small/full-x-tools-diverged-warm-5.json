@@ -1,0 +1,682 @@
+{
+  "analysisProfile": {
+    "CGO_ENABLED": "0",
+    "GOARCH": "amd64",
+    "GOENV": "off",
+    "GOFLAGS": "-mod=readonly",
+    "GOOS": "linux",
+    "GOPACKAGESDRIVER": "off",
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off"
+  },
+  "archiveSHA256": "4af531b1b8a9ba38d50879dbf35d6cc94dd8a8563d5bd49ac9af0a3d0a3d897f",
+  "blockedCells": [],
+  "brokerSHA256": "f9bd76bd095c39fcceadedfb8a433268822fa7468a9d9b1583e6c6720a7799a7",
+  "cache": {
+    "goBuild": "copied prepared fixture cache",
+    "goModule": "copied offline cache",
+    "goplsDisk": "empty per cell",
+    "os": "uncontrolled"
+  },
+  "candidateRevision": "07d6af9915f9ea39e2c76789429ae767e9670556",
+  "cellsCompleted": 10,
+  "cellsExpected": 10,
+  "contexts": 5,
+  "divergedChanges": {
+    "fixtureBuilderSHA256": "8e83c84cd6fe03b008f7bab41605eb27cac02fec03753b9be3f7af5c4c171c54",
+    "modifiedFiles": [
+      "go/packages/packages.go",
+      "go/analysis/analysis.go",
+      "go/ssa/ssa.go",
+      "go/types/typeutil/map.go"
+    ],
+    "newFile": "go/ast/astutil/goplsd_diverged_agent.go",
+    "patchesSHA256": [
+      "27b547adac1fe760fe3ac48f7ab1e693940d01a293cfd74044615940ce28cb15",
+      "6ab8d0f200bbe6fe4625c51247c837c71504f2f6a04057b53a555eb5417dbb78",
+      "138a16300eac5dbfdf05b2d0b7515a0862f69c6d15fae2bcf84c0b3382448a90",
+      "bad84b9c678b2ac2e22fb1be00cd59ac80a33165ee8722bcca5b7d2853cf9950",
+      "96c1f4f10f233c253a59f7e9254fb6bc1deb1aba1cf18eb6291ba466c20ad532"
+    ],
+    "uniquePerWorktree": true
+  },
+  "failedCells": [],
+  "firstCorrectMsByAttachment": [
+    {
+      "medianRatio": 0.995216210355769,
+      "pairs": [
+        {
+          "engine": 1314.588573,
+          "ratio": 0.8982948409680037,
+          "repeat": 0,
+          "sharedGopls": 1463.426609
+        },
+        {
+          "engine": 1292.784327,
+          "ratio": 0.9937474043530435,
+          "repeat": 1,
+          "sharedGopls": 1300.918444
+        },
+        {
+          "engine": 1303.082975,
+          "ratio": 1.02230488943891,
+          "repeat": 2,
+          "sharedGopls": 1274.652003
+        },
+        {
+          "engine": 1320.224628,
+          "ratio": 0.995216210355769,
+          "repeat": 3,
+          "sharedGopls": 1326.570663
+        },
+        {
+          "engine": 1362.676619,
+          "ratio": 1.0385752449700507,
+          "repeat": 4,
+          "sharedGopls": 1312.06345
+        }
+      ],
+      "range": [
+        0.8982948409680037,
+        1.0385752449700507
+      ]
+    },
+    {
+      "medianRatio": 0.6323344105730049,
+      "pairs": [
+        {
+          "engine": 591.713096,
+          "ratio": 0.4946282549980713,
+          "repeat": 0,
+          "sharedGopls": 1196.278397
+        },
+        {
+          "engine": 589.408783,
+          "ratio": 0.6753856056310195,
+          "repeat": 1,
+          "sharedGopls": 872.699652
+        },
+        {
+          "engine": 549.143107,
+          "ratio": 0.6023880823761492,
+          "repeat": 2,
+          "sharedGopls": 911.610178
+        },
+        {
+          "engine": 732.159848,
+          "ratio": 0.8105621109581843,
+          "repeat": 3,
+          "sharedGopls": 903.274207
+        },
+        {
+          "engine": 552.533402,
+          "ratio": 0.6323344105730049,
+          "repeat": 4,
+          "sharedGopls": 873.799358
+        }
+      ],
+      "range": [
+        0.4946282549980713,
+        0.8105621109581843
+      ]
+    },
+    {
+      "medianRatio": 0.5933462221150867,
+      "pairs": [
+        {
+          "engine": 618.561522,
+          "ratio": 0.5567514232755808,
+          "repeat": 0,
+          "sharedGopls": 1111.019202
+        },
+        {
+          "engine": 603.141637,
+          "ratio": 0.61119562270086,
+          "repeat": 1,
+          "sharedGopls": 986.822573
+        },
+        {
+          "engine": 595.897398,
+          "ratio": 0.5078006081178718,
+          "repeat": 2,
+          "sharedGopls": 1173.486972
+        },
+        {
+          "engine": 681.114404,
+          "ratio": 0.7621931926743806,
+          "repeat": 3,
+          "sharedGopls": 893.62436
+        },
+        {
+          "engine": 566.142014,
+          "ratio": 0.5933462221150867,
+          "repeat": 4,
+          "sharedGopls": 954.151207
+        }
+      ],
+      "range": [
+        0.5078006081178718,
+        0.7621931926743806
+      ]
+    },
+    {
+      "medianRatio": 0.6324614297756489,
+      "pairs": [
+        {
+          "engine": 608.756573,
+          "ratio": 0.6324614297756489,
+          "repeat": 0,
+          "sharedGopls": 962.51968
+        },
+        {
+          "engine": 589.059684,
+          "ratio": 0.6240599350593597,
+          "repeat": 1,
+          "sharedGopls": 943.915241
+        },
+        {
+          "engine": 617.400079,
+          "ratio": 0.6575615943452794,
+          "repeat": 2,
+          "sharedGopls": 938.923569
+        },
+        {
+          "engine": 610.846809,
+          "ratio": 0.6489590920664179,
+          "repeat": 3,
+          "sharedGopls": 941.271671
+        },
+        {
+          "engine": 583.565381,
+          "ratio": 0.6236941701406895,
+          "repeat": 4,
+          "sharedGopls": 935.659509
+        }
+      ],
+      "range": [
+        0.6236941701406895,
+        0.6575615943452794
+      ]
+    },
+    {
+      "medianRatio": 0.6303562928993218,
+      "pairs": [
+        {
+          "engine": 664.096828,
+          "ratio": 0.6660272633991356,
+          "repeat": 0,
+          "sharedGopls": 997.101567
+        },
+        {
+          "engine": 609.303621,
+          "ratio": 0.6364125922606725,
+          "repeat": 1,
+          "sharedGopls": 957.403465
+        },
+        {
+          "engine": 565.462353,
+          "ratio": 0.5936203739221915,
+          "repeat": 2,
+          "sharedGopls": 952.565609
+        },
+        {
+          "engine": 612.21538,
+          "ratio": 0.6152037611845306,
+          "repeat": 3,
+          "sharedGopls": 995.142453
+        },
+        {
+          "engine": 592.642456,
+          "ratio": 0.6303562928993218,
+          "repeat": 4,
+          "sharedGopls": 940.170603
+        }
+      ],
+      "range": [
+        0.5936203739221915,
+        0.6660272633991356
+      ]
+    }
+  ],
+  "fixture": {
+    "corpus": "x-tools",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "manifestSHA256": "5d831e34cca2ff640530532e440cf3261a450bf733bf59149bd58bac01b17ea3",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+  },
+  "forkModules": {
+    "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+    "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+  },
+  "format": 1,
+  "host": {
+    "architecture": "x86_64",
+    "logicalCPUs": 6,
+    "memoryBytes": 16156483584,
+    "processor": "Intel(R) Xeon(R) E-2276G CPU @ 3.80GHz",
+    "release": "7.0.0-42-generic",
+    "system": "Linux"
+  },
+  "independentControl": {
+    "arm": "independent-gopls",
+    "medianSteadyBytes": 2293217280,
+    "observationSHA256": "53620fef22f7d3eb23b2f447f8b004e94ec467838257bbf04e8e75c5852083bc",
+    "observations": [
+      {
+        "attachCPUSeconds": 20.1,
+        "firstCorrectMs": [
+          1339.61649,
+          962.123919,
+          935.116248,
+          935.274162,
+          985.563122
+        ],
+        "loadAfter": [
+          1.57861328125,
+          1.63916015625,
+          1.80908203125
+        ],
+        "loadBefore": [
+          1.30859375,
+          1.587890625,
+          1.794921875
+        ],
+        "repeat": 0,
+        "steadyBytes": 2157107200,
+        "warmCPUSeconds": 3.049999999999997
+      },
+      {
+        "attachCPUSeconds": 19.92,
+        "firstCorrectMs": [
+          1265.227444,
+          953.789662,
+          997.693529,
+          948.565012,
+          974.375406
+        ],
+        "loadAfter": [
+          2.75390625,
+          1.90576171875,
+          1.8935546875
+        ],
+        "loadBefore": [
+          1.4521484375,
+          1.61181640625,
+          1.79931640625
+        ],
+        "repeat": 1,
+        "steadyBytes": 2189605888,
+        "warmCPUSeconds": 3.1099999999999994
+      },
+      {
+        "attachCPUSeconds": 21.17,
+        "firstCorrectMs": [
+          1407.217163,
+          959.116866,
+          975.285112,
+          956.719047,
+          1213.246756
+        ],
+        "loadAfter": [
+          1.78173828125,
+          1.74609375,
+          1.83642578125
+        ],
+        "loadBefore": [
+          1.44384765625,
+          1.681640625,
+          1.8173828125
+        ],
+        "repeat": 2,
+        "steadyBytes": 2526614528,
+        "warmCPUSeconds": 3.3099999999999987
+      },
+      {
+        "attachCPUSeconds": 21.48,
+        "firstCorrectMs": [
+          1360.495649,
+          1054.023566,
+          1157.297895,
+          1054.492611,
+          913.675088
+        ],
+        "loadAfter": [
+          1.5380859375,
+          1.6904296875,
+          1.8134765625
+        ],
+        "loadBefore": [
+          1.4541015625,
+          1.67626953125,
+          1.81103515625
+        ],
+        "repeat": 3,
+        "steadyBytes": 2293217280,
+        "warmCPUSeconds": 3.1499999999999986
+      },
+      {
+        "attachCPUSeconds": 20.05,
+        "firstCorrectMs": [
+          1343.644125,
+          937.180114,
+          941.385872,
+          936.049667,
+          1026.685115
+        ],
+        "loadAfter": [
+          1.5078125,
+          1.67724609375,
+          1.806640625
+        ],
+        "loadBefore": [
+          1.41455078125,
+          1.662109375,
+          1.8037109375
+        ],
+        "repeat": 4,
+        "steadyBytes": 2460648448,
+        "warmCPUSeconds": 3.2799999999999976
+      }
+    ]
+  },
+  "maxReferenceLoad1Before": 1.5,
+  "memoryMetric": "pssBytes",
+  "observationSHA256": "65a051618d2bf0136a5cd162a3217098aa2b519659b8c75a60dd4e5882d8dbe4",
+  "oracleSHA256": "4b1b4e4d8cf875e519886edee0fd5af43c7c353b4a00d8a6f78f76b7902d7aa7",
+  "status": "PASS",
+  "steadyMemoryComparison": {
+    "medianRatio": 0.6415965225572494,
+    "pairs": [
+      {
+        "engine": 1023762432,
+        "ratio": 0.6700175317259904,
+        "repeat": 0,
+        "sharedGopls": 1527963648
+      },
+      {
+        "engine": 1106363392,
+        "ratio": 0.7165340283580703,
+        "repeat": 1,
+        "sharedGopls": 1544048640
+      },
+      {
+        "engine": 1045123072,
+        "ratio": 0.6276060370527061,
+        "repeat": 2,
+        "sharedGopls": 1665253376
+      },
+      {
+        "engine": 1150813184,
+        "ratio": 0.6415965225572494,
+        "repeat": 3,
+        "sharedGopls": 1793671168
+      },
+      {
+        "engine": 1069630464,
+        "ratio": 0.6213464198081642,
+        "repeat": 4,
+        "sharedGopls": 1721472000
+      }
+    ],
+    "range": [
+      0.6213464198081642,
+      0.7165340283580703
+    ]
+  },
+  "tools": {
+    "backendExecutableSHA256": "5ac586a002fd719669bbce28e5474ec77d44d1a3cf8385416c429050f266b0c5",
+    "backendManifestSHA256": "ef9b03b0413d7adea159cebf8965df4b4637e7c04a2228e57a71b2364100eeed",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "goVersion": "go1.27.5"
+  },
+  "trials": [
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": [
+            1314.588573,
+            591.713096,
+            618.561522,
+            608.756573,
+            664.096828
+          ],
+          "loadAfter": [
+            1.6376953125,
+            1.7158203125,
+            1.87939453125
+          ],
+          "loadBefore": [
+            1.4130859375,
+            1.6728515625,
+            1.8671875
+          ],
+          "steadyBytes": 1023762432
+        },
+        "shared-gopls": {
+          "firstCorrectMs": [
+            1463.426609,
+            1196.278397,
+            1111.019202,
+            962.51968,
+            997.101567
+          ],
+          "loadAfter": [
+            2.14697265625,
+            1.8193359375,
+            1.9189453125
+          ],
+          "loadBefore": [
+            1.4404296875,
+            1.65576171875,
+            1.86865234375
+          ],
+          "steadyBytes": 1527963648
+        }
+      },
+      "order": [
+        "shared-gopls",
+        "shared-engine"
+      ],
+      "repeat": 0
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": [
+            1292.784327,
+            589.408783,
+            603.141637,
+            589.059684,
+            609.303621
+          ],
+          "loadAfter": [
+            1.63818359375,
+            1.70654296875,
+            1.8720703125
+          ],
+          "loadBefore": [
+            1.38525390625,
+            1.65869140625,
+            1.85888671875
+          ],
+          "steadyBytes": 1106363392
+        },
+        "shared-gopls": {
+          "firstCorrectMs": [
+            1300.918444,
+            872.699652,
+            986.822573,
+            943.915241,
+            957.403465
+          ],
+          "loadAfter": [
+            1.7109375,
+            1.708984375,
+            1.86572265625
+          ],
+          "loadBefore": [
+            1.416015625,
+            1.654296875,
+            1.85205078125
+          ],
+          "steadyBytes": 1544048640
+        }
+      },
+      "order": [
+        "shared-engine",
+        "shared-gopls"
+      ],
+      "repeat": 1
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": [
+            1303.082975,
+            549.143107,
+            595.897398,
+            617.400079,
+            565.462353
+          ],
+          "loadAfter": [
+            1.71044921875,
+            1.70263671875,
+            1.85498046875
+          ],
+          "loadBefore": [
+            1.4775390625,
+            1.65478515625,
+            1.84228515625
+          ],
+          "steadyBytes": 1045123072
+        },
+        "shared-gopls": {
+          "firstCorrectMs": [
+            1274.652003,
+            911.610178,
+            1173.486972,
+            938.923569,
+            952.565609
+          ],
+          "loadAfter": [
+            1.6064453125,
+            1.68310546875,
+            1.8525390625
+          ],
+          "loadBefore": [
+            1.447265625,
+            1.65185546875,
+            1.84521484375
+          ],
+          "steadyBytes": 1665253376
+        }
+      },
+      "order": [
+        "shared-gopls",
+        "shared-engine"
+      ],
+      "repeat": 2
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": [
+            1320.224628,
+            732.159848,
+            681.114404,
+            610.846809,
+            612.21538
+          ],
+          "loadAfter": [
+            1.63037109375,
+            1.67919921875,
+            1.841796875
+          ],
+          "loadBefore": [
+            1.404296875,
+            1.63525390625,
+            1.82958984375
+          ],
+          "steadyBytes": 1150813184
+        },
+        "shared-gopls": {
+          "firstCorrectMs": [
+            1326.570663,
+            903.274207,
+            893.62436,
+            941.271671,
+            995.142453
+          ],
+          "loadAfter": [
+            1.78173828125,
+            1.70947265625,
+            1.84521484375
+          ],
+          "loadBefore": [
+            1.48974609375,
+            1.64501953125,
+            1.8271484375
+          ],
+          "steadyBytes": 1793671168
+        }
+      },
+      "order": [
+        "shared-engine",
+        "shared-gopls"
+      ],
+      "repeat": 3
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": [
+            1362.676619,
+            552.533402,
+            566.142014,
+            583.565381,
+            592.642456
+          ],
+          "loadAfter": [
+            1.3359375,
+            1.59814453125,
+            1.79931640625
+          ],
+          "loadBefore": [
+            1.4404296875,
+            1.6298828125,
+            1.81201171875
+          ],
+          "steadyBytes": 1069630464
+        },
+        "shared-gopls": {
+          "firstCorrectMs": [
+            1312.06345,
+            873.799358,
+            954.151207,
+            935.659509,
+            940.170603
+          ],
+          "loadAfter": [
+            1.56591796875,
+            1.65771484375,
+            1.822265625
+          ],
+          "loadBefore": [
+            1.38623046875,
+            1.62451171875,
+            1.814453125
+          ],
+          "steadyBytes": 1721472000
+        }
+      },
+      "order": [
+        "shared-gopls",
+        "shared-engine"
+      ],
+      "repeat": 4
+    }
+  ],
+  "worktreeState": "diverged"
+}

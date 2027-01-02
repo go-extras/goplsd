@@ -1,0 +1,727 @@
+{
+  "affectedPackages": {
+    "api": [
+      "k8s.io/kubernetes/cmd/genkubedocs",
+      "k8s.io/kubernetes/cmd/genman",
+      "k8s.io/kubernetes/cmd/kube-controller-manager",
+      "k8s.io/kubernetes/cmd/kube-controller-manager/app",
+      "k8s.io/kubernetes/cmd/kube-controller-manager/app/testing",
+      "k8s.io/kubernetes/cmd/kube-scheduler",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app/options",
+      "k8s.io/kubernetes/cmd/kube-scheduler/app/testing",
+      "k8s.io/kubernetes/cmd/kubelet",
+      "k8s.io/kubernetes/cmd/kubelet/app",
+      "k8s.io/kubernetes/pkg/controller/podgc",
+      "k8s.io/kubernetes/pkg/kubelet",
+      "k8s.io/kubernetes/pkg/kubelet/allocation",
+      "k8s.io/kubernetes/pkg/kubelet/apis/config/fuzzer",
+      "k8s.io/kubernetes/pkg/kubelet/cm",
+      "k8s.io/kubernetes/pkg/kubelet/cm/admission",
+      "k8s.io/kubernetes/pkg/kubelet/cm/cpumanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/devicemanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/memorymanager",
+      "k8s.io/kubernetes/pkg/kubelet/cm/testing",
+      "k8s.io/kubernetes/pkg/kubelet/cm/topologymanager",
+      "k8s.io/kubernetes/pkg/kubelet/eviction",
+      "k8s.io/kubernetes/pkg/kubelet/kuberuntime",
+      "k8s.io/kubernetes/pkg/kubelet/lifecycle",
+      "k8s.io/kubernetes/pkg/kubelet/metrics/collectors",
+      "k8s.io/kubernetes/pkg/kubelet/nodeshutdown",
+      "k8s.io/kubernetes/pkg/kubelet/nodestatus",
+      "k8s.io/kubernetes/pkg/kubelet/preemption",
+      "k8s.io/kubernetes/pkg/kubelet/server",
+      "k8s.io/kubernetes/pkg/kubelet/server/stats",
+      "k8s.io/kubernetes/pkg/kubelet/server/stats/testing",
+      "k8s.io/kubernetes/pkg/kubelet/stats",
+      "k8s.io/kubernetes/pkg/kubelet/sysctl",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/cache",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/metrics",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/populator",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/reconciler",
+      "k8s.io/kubernetes/pkg/kubelet/volumemanager/volumehealth",
+      "k8s.io/kubernetes/pkg/scheduler",
+      "k8s.io/kubernetes/pkg/scheduler/backend/api_cache",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache/debugger",
+      "k8s.io/kubernetes/pkg/scheduler/backend/cache/fake",
+      "k8s.io/kubernetes/pkg/scheduler/backend/queue",
+      "k8s.io/kubernetes/pkg/scheduler/framework",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/defaultpreemption",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/deferredpodscheduling",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/dynamicresources",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/helper",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/interpodaffinity",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/nodeaffinity",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/noderesources",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/podgrouppodscount",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/podtopologyspread",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/tainttoleration",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/testing",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/topologyaware",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumebinding",
+      "k8s.io/kubernetes/pkg/scheduler/framework/plugins/volumerestrictions",
+      "k8s.io/kubernetes/pkg/scheduler/framework/preemption",
+      "k8s.io/kubernetes/pkg/scheduler/framework/runtime",
+      "k8s.io/kubernetes/pkg/scheduler/profile",
+      "k8s.io/kubernetes/pkg/scheduler/testing/framework",
+      "k8s.io/kubernetes/pkg/volume/emptydir",
+      "k8s.io/kubernetes/test/e2e/dra",
+      "k8s.io/kubernetes/test/e2e/upgrades/node",
+      "k8s.io/kubernetes/test/e2e_node",
+      "k8s.io/kubernetes/test/e2e_node/perf/workloads",
+      "k8s.io/kubernetes/test/integration/dra",
+      "k8s.io/kubernetes/test/integration/scheduler",
+      "k8s.io/kubernetes/test/integration/scheduler/podgroup/stepsframework",
+      "k8s.io/kubernetes/test/integration/scheduler/preemption/asyncframework",
+      "k8s.io/kubernetes/test/integration/scheduler/queueing",
+      "k8s.io/kubernetes/test/integration/scheduler_perf",
+      "k8s.io/kubernetes/test/integration/storageversionmigrator",
+      "k8s.io/kubernetes/test/integration/util"
+    ],
+    "body": [
+      "k8s.io/kubernetes/pkg/scheduler/framework"
+    ]
+  },
+  "archiveSHA256": "4af531b1b8a9ba38d50879dbf35d6cc94dd8a8563d5bd49ac9af0a3d0a3d897f",
+  "brokerSHA256": "f9bd76bd095c39fcceadedfb8a433268822fa7468a9d9b1583e6c6720a7799a7",
+  "candidateRevision": "07d6af9915f9ea39e2c76789429ae767e9670556",
+  "cellsCompleted": 30,
+  "cellsExpected": 30,
+  "editComparisons": [
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1286.580939,
+          "idleCPUSeconds": 4.560000000000002,
+          "incrementalCPUSeconds": 10.600000000000023,
+          "saveCPUSeconds": 15.160000000000025
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2703.300589,
+          "idleCPUSeconds": 22.24000000000001,
+          "incrementalCPUSeconds": 8.18999999999994,
+          "saveCPUSeconds": 30.42999999999995
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 955.091434,
+          "idleCPUSeconds": 5.5400000000000205,
+          "incrementalCPUSeconds": 7.009999999999991,
+          "saveCPUSeconds": 12.550000000000011
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2949.362026,
+          "idleCPUSeconds": 23.529999999999973,
+          "incrementalCPUSeconds": 6.850000000000136,
+          "saveCPUSeconds": 30.38000000000011
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1375.452721,
+          "idleCPUSeconds": 6.1200000000000045,
+          "incrementalCPUSeconds": 9.580000000000041,
+          "saveCPUSeconds": 15.700000000000045
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 1800.160158,
+          "idleCPUSeconds": 29.660000000000082,
+          "incrementalCPUSeconds": -13.6400000000001,
+          "saveCPUSeconds": 16.019999999999982
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1099.009564,
+          "idleCPUSeconds": 5.069999999999993,
+          "incrementalCPUSeconds": 9.96999999999997,
+          "saveCPUSeconds": 15.039999999999964
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 3285.494485,
+          "idleCPUSeconds": 12.950000000000045,
+          "incrementalCPUSeconds": 17.99000000000001,
+          "saveCPUSeconds": 30.940000000000055
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1274.474268,
+          "idleCPUSeconds": 2.589999999999975,
+          "incrementalCPUSeconds": 12.500000000000057,
+          "saveCPUSeconds": 15.090000000000032
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2872.698173,
+          "idleCPUSeconds": 15.429999999999836,
+          "incrementalCPUSeconds": 18.350000000000136,
+          "saveCPUSeconds": 33.77999999999997
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-body"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1021.459252,
+          "idleCPUSeconds": 4.560000000000002,
+          "incrementalCPUSeconds": 9.120000000000005,
+          "saveCPUSeconds": 13.680000000000007
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2864.467409,
+          "idleCPUSeconds": 22.24000000000001,
+          "incrementalCPUSeconds": 10.740000000000009,
+          "saveCPUSeconds": 32.98000000000002
+        }
+      },
+      "repeat": 0,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1251.187674,
+          "idleCPUSeconds": 5.5400000000000205,
+          "incrementalCPUSeconds": 10.46999999999997,
+          "saveCPUSeconds": 16.00999999999999
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 3200.187277,
+          "idleCPUSeconds": 23.529999999999973,
+          "incrementalCPUSeconds": 9.019999999999982,
+          "saveCPUSeconds": 32.549999999999955
+        }
+      },
+      "repeat": 1,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 831.319359,
+          "idleCPUSeconds": 6.1200000000000045,
+          "incrementalCPUSeconds": 3.930000000000007,
+          "saveCPUSeconds": 10.050000000000011
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2019.91805,
+          "idleCPUSeconds": 29.660000000000082,
+          "incrementalCPUSeconds": -9.170000000000073,
+          "saveCPUSeconds": 20.49000000000001
+        }
+      },
+      "repeat": 2,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 756.30688,
+          "idleCPUSeconds": 5.069999999999993,
+          "incrementalCPUSeconds": 7.6200000000000045,
+          "saveCPUSeconds": 12.689999999999998
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 3532.074145,
+          "idleCPUSeconds": 12.950000000000045,
+          "incrementalCPUSeconds": 21.40000000000009,
+          "saveCPUSeconds": 34.350000000000136
+        }
+      },
+      "repeat": 3,
+      "scenario": "attached-api"
+    },
+    {
+      "cells": {
+        "shared-engine": {
+          "firstCorrectMs": 1105.02432,
+          "idleCPUSeconds": 2.589999999999975,
+          "incrementalCPUSeconds": 11.800000000000011,
+          "saveCPUSeconds": 14.389999999999986
+        },
+        "shared-gopls": {
+          "firstCorrectMs": 2434.968173,
+          "idleCPUSeconds": 15.429999999999836,
+          "incrementalCPUSeconds": 13.980000000000246,
+          "saveCPUSeconds": 29.410000000000082
+        }
+      },
+      "repeat": 4,
+      "scenario": "attached-api"
+    }
+  ],
+  "editHarnessSHA256": "19999357c98c9011d3360793681a0eb89d64043b9116312d43e37c7a2eadca26",
+  "editOracleSHA256": "20a83b085e5bfd2abdc3e74f22bc4a721da7f2e751eedcb33026a6caf7859397",
+  "engineWork": [
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 100,
+        "ExportHits": 5099,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 756,
+        "Parses": 693,
+        "SharedBinds": 10,
+        "SyntaxChecks": 130
+      },
+      "gaugesAfter": {
+        "Retained": 82,
+        "RetainedBytes": 8386224,
+        "SharedCores": 269
+      },
+      "gaugesBefore": {
+        "Retained": 113,
+        "RetainedBytes": 8178480,
+        "SharedCores": 169
+      },
+      "repeat": 0,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 361,
+        "AnalysisRuns": 200,
+        "ExportHits": 3360,
+        "ImportChecks": 44,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1741,
+        "Parses": 1820,
+        "SharedBinds": 41,
+        "SyntaxChecks": 268
+      },
+      "gaugesAfter": {
+        "Retained": 77,
+        "RetainedBytes": 8386559,
+        "SharedCores": 295
+      },
+      "gaugesBefore": {
+        "Retained": 112,
+        "RetainedBytes": 8179751,
+        "SharedCores": 571
+      },
+      "repeat": 0,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 357,
+        "AnalysisRuns": 182,
+        "ExportHits": 2325,
+        "ImportChecks": 43,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1597,
+        "Parses": 1645,
+        "SharedBinds": 44,
+        "SyntaxChecks": 247
+      },
+      "gaugesAfter": {
+        "Retained": 70,
+        "RetainedBytes": 8301870,
+        "SharedCores": 343
+      },
+      "gaugesBefore": {
+        "Retained": 105,
+        "RetainedBytes": 8368643,
+        "SharedCores": 580
+      },
+      "repeat": 0,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 94,
+        "ExportHits": 5095,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 727,
+        "Parses": 693,
+        "SharedBinds": 10,
+        "SyntaxChecks": 125
+      },
+      "gaugesAfter": {
+        "Retained": 83,
+        "RetainedBytes": 8361812,
+        "SharedCores": 256
+      },
+      "gaugesBefore": {
+        "Retained": 104,
+        "RetainedBytes": 8387492,
+        "SharedCores": 161
+      },
+      "repeat": 1,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 354,
+        "AnalysisRuns": 239,
+        "ExportHits": 6450,
+        "ImportChecks": 44,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 2053,
+        "Parses": 2061,
+        "SharedBinds": 14,
+        "SyntaxChecks": 334
+      },
+      "gaugesAfter": {
+        "Retained": 62,
+        "RetainedBytes": 8366497,
+        "SharedCores": 393
+      },
+      "gaugesBefore": {
+        "Retained": 85,
+        "RetainedBytes": 8385165,
+        "SharedCores": 142
+      },
+      "repeat": 1,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 354,
+        "AnalysisRuns": 169,
+        "ExportHits": 6385,
+        "ImportChecks": 42,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1855,
+        "Parses": 1825,
+        "SharedBinds": 15,
+        "SyntaxChecks": 264
+      },
+      "gaugesAfter": {
+        "Retained": 62,
+        "RetainedBytes": 7350864,
+        "SharedCores": 283
+      },
+      "gaugesBefore": {
+        "Retained": 117,
+        "RetainedBytes": 8288134,
+        "SharedCores": 382
+      },
+      "repeat": 1,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 151,
+        "ExportHits": 5127,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 980,
+        "Parses": 898,
+        "SharedBinds": 10,
+        "SyntaxChecks": 181
+      },
+      "gaugesAfter": {
+        "Retained": 95,
+        "RetainedBytes": 8369883,
+        "SharedCores": 269
+      },
+      "gaugesBefore": {
+        "Retained": 86,
+        "RetainedBytes": 8222910,
+        "SharedCores": 146
+      },
+      "repeat": 2,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 368,
+        "AnalysisRuns": 183,
+        "ExportHits": 4278,
+        "ImportChecks": 42,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1660,
+        "Parses": 1733,
+        "SharedBinds": 38,
+        "SyntaxChecks": 256
+      },
+      "gaugesAfter": {
+        "Retained": 59,
+        "RetainedBytes": 8370327,
+        "SharedCores": 247
+      },
+      "gaugesBefore": {
+        "Retained": 118,
+        "RetainedBytes": 8276752,
+        "SharedCores": 570
+      },
+      "repeat": 2,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 200,
+        "AnalysisRuns": 170,
+        "ExportHits": 6215,
+        "ImportChecks": 42,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1603,
+        "Parses": 1662,
+        "SharedBinds": 14,
+        "SyntaxChecks": 266
+      },
+      "gaugesAfter": {
+        "Retained": 68,
+        "RetainedBytes": 8363231,
+        "SharedCores": 283
+      },
+      "gaugesBefore": {
+        "Retained": 81,
+        "RetainedBytes": 7586140,
+        "SharedCores": 84
+      },
+      "repeat": 2,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 123,
+        "ExportHits": 5115,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 825,
+        "Parses": 767,
+        "SharedBinds": 10,
+        "SyntaxChecks": 153
+      },
+      "gaugesAfter": {
+        "Retained": 90,
+        "RetainedBytes": 8303140,
+        "SharedCores": 254
+      },
+      "gaugesBefore": {
+        "Retained": 100,
+        "RetainedBytes": 7393355,
+        "SharedCores": 146
+      },
+      "repeat": 3,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 345,
+        "AnalysisRuns": 180,
+        "ExportHits": 3300,
+        "ImportChecks": 43,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1652,
+        "Parses": 1671,
+        "SharedBinds": 41,
+        "SyntaxChecks": 249
+      },
+      "gaugesAfter": {
+        "Retained": 65,
+        "RetainedBytes": 7568966,
+        "SharedCores": 342
+      },
+      "gaugesBefore": {
+        "Retained": 103,
+        "RetainedBytes": 8319141,
+        "SharedCores": 577
+      },
+      "repeat": 3,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 374,
+        "AnalysisRuns": 189,
+        "ExportHits": 6410,
+        "ImportChecks": 44,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1849,
+        "Parses": 1839,
+        "SharedBinds": 14,
+        "SyntaxChecks": 288
+      },
+      "gaugesAfter": {
+        "Retained": 62,
+        "RetainedBytes": 8269328,
+        "SharedCores": 331
+      },
+      "gaugesBefore": {
+        "Retained": 104,
+        "RetainedBytes": 7915869,
+        "SharedCores": 105
+      },
+      "repeat": 3,
+      "scenario": "attached-api"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 0,
+        "AnalysisRuns": 59,
+        "ExportHits": 1965,
+        "ImportChecks": 0,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 256,
+        "Parses": 246,
+        "SharedBinds": 36,
+        "SyntaxChecks": 63
+      },
+      "gaugesAfter": {
+        "Retained": 95,
+        "RetainedBytes": 8350922,
+        "SharedCores": 610
+      },
+      "gaugesBefore": {
+        "Retained": 111,
+        "RetainedBytes": 8172156,
+        "SharedCores": 570
+      },
+      "repeat": 4,
+      "scenario": "attached-idle"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 368,
+        "AnalysisRuns": 142,
+        "ExportHits": 6391,
+        "ImportChecks": 41,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1927,
+        "Parses": 1720,
+        "SharedBinds": 14,
+        "SyntaxChecks": 240
+      },
+      "gaugesAfter": {
+        "Retained": 76,
+        "RetainedBytes": 7862820,
+        "SharedCores": 310
+      },
+      "gaugesBefore": {
+        "Retained": 118,
+        "RetainedBytes": 8077489,
+        "SharedCores": 314
+      },
+      "repeat": 4,
+      "scenario": "attached-body"
+    },
+    {
+      "delta": {
+        "AnalysisHits": 382,
+        "AnalysisRuns": 164,
+        "ExportHits": 6407,
+        "ImportChecks": 42,
+        "LoadedPackages": 0,
+        "Loads": 0,
+        "OverlayChecks": 0,
+        "ParseHits": 1781,
+        "Parses": 1819,
+        "SharedBinds": 15,
+        "SyntaxChecks": 261
+      },
+      "gaugesAfter": {
+        "Retained": 64,
+        "RetainedBytes": 7796465,
+        "SharedCores": 182
+      },
+      "gaugesBefore": {
+        "Retained": 102,
+        "RetainedBytes": 8337336,
+        "SharedCores": 170
+      },
+      "repeat": 4,
+      "scenario": "attached-api"
+    }
+  ],
+  "firstCorrectAnswerGates": {},
+  "fixture": {
+    "corpus": "kubernetes",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "manifestSHA256": "733f427076b90cc38ba0b44201642a271580e9a539dba7dcf13df83c65770c53",
+    "revision": "1713caffe1c7b5c1a8c96d96864bafd21663cb15"
+  },
+  "forkModules": {
+    "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+    "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+  },
+  "format": 1,
+  "harnessSHA256": "c4f1cde0e9013b740bc62bc62b1e3122a3a3864c65bb03e07f33e72d1546c0f2",
+  "host": {
+    "architecture": "x86_64",
+    "logicalCPUs": 16,
+    "memoryBytes": 62918090752,
+    "processor": "AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics",
+    "release": "7.0.0-44-generic",
+    "system": "Linux"
+  },
+  "incrementalCPUGates": {},
+  "observationSHA256": "62b3a8c24ac8480f3b69b3e20815e6a7d2d948e870fe51c86ea48de0857f4d5b",
+  "oracleAnswerGate": {
+    "status": "PASS"
+  },
+  "oracleSHA256": "9af8987efcdf2a4322737977035f23ff4fb42ea0cbbe5f8b85283f7690c4a8eb",
+  "referenceLoadGate": {
+    "maxLoad1": 3.0,
+    "observations": 30,
+    "status": "PASS"
+  },
+  "resourceSamplerSHA256": {
+    "scale_shared_index.py": "e2c10563bbd9069bdd84eaed38509902412424fab93687d4f10a58c8ab7942d7"
+  },
+  "status": "PASS",
+  "tools": {
+    "backendExecutableSHA256": "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e",
+    "backendManifestSHA256": "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "goVersion": "go1.27.5"
+  },
+  "workload": "attached-edits"
+}

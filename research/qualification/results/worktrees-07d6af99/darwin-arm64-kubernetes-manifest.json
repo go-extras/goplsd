@@ -1,0 +1,57 @@
+{
+  "dirty": false,
+  "engine": {
+    "kind": "embedded",
+    "modules": {
+      "github.com/go-extras/golang-tools": "v0.53.1-goplsd.21",
+      "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"
+    }
+  },
+  "files": {
+    "LICENSE": {
+      "mode": 420,
+      "sha256": "1b803b92428e286207e8d8a0591c6092590b42b1f3a287acccbb248257d7805f",
+      "size": 1066
+    },
+    "README-install.md": {
+      "mode": 420,
+      "sha256": "85715298ab2a1aa5d636e6da345727f0caff722d4aa1c10bf91ca259e9c396ca",
+      "size": 1712
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "mode": 420,
+      "sha256": "fbc2754332036e36259d67d5f6566f8188b2864cbf46b317fb5d4b48cf3cffc5",
+      "size": 7109
+    },
+    "bin/goplsd": {
+      "mode": 493,
+      "sha256": "8e9f248aba0f11053fe320d69a59e3eca3ff3c2ab9f151070cae79f007b96328",
+      "size": 56084946
+    },
+    "licenses/DEPENDENCIES.txt": {
+      "mode": 420,
+      "sha256": "70026f13c0102753556133b90b02ef5f3da741372ad8557f8dda2d2f0f258528",
+      "size": 175293
+    }
+  },
+  "format": 2,
+  "goVersion": "go1.27.5",
+  "goarch": "arm64",
+  "goos": "darwin",
+  "protocols": {
+    "lsp": "3.17",
+    "mcp": [
+      "2025-11-25"
+    ]
+  },
+  "reproducible": {
+    "goplsd": true
+  },
+  "revision": "e841fc106d5b2d281f154328c8da75d6e6b42d1f",
+  "signing": {
+    "attestation": "none",
+    "status": "unsigned"
+  },
+  "sourceDate": "2026-12-22T02:35:18Z",
+  "version": "v0.0.0-team.e841fc106d5b"
+}
