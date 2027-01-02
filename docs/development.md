@@ -4371,7 +4371,11 @@ Go modules, action digests, Python requirements, and the tool-version file, with
 bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
 decision, so automated updates to the `go` directive are disabled. When a
 separate `toolchain` directive is present, Renovate can propose updates to it
-on any day. Other dependency updates wait for Monday.
+on any day. Update the tools fork by hand. Renovate treats each `replace`
+target as a dependency in its own right, so the rule excludes the two
+upstream names and the two fork paths. Both fork tags must resolve to the
+same commit. Run `python3 scripts/check_gopls_fork.py` after updating them.
+Other dependency updates wait for Monday.
 Files under `research/` record the inputs of finished studies and are not
 updated. Bot execution requires the GitHub App to have access to this repository
 and to be in interactive mode; see the
