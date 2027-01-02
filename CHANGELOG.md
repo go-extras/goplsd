@@ -10,6 +10,9 @@ versioning: a minor version may change commands, flags, or protocol details.
 
 ## Unreleased
 
+- Removing a Go file while a project loads no longer breaks later searches by name
+  with `no such file or directory`. If an edit changes imports during the load,
+  the engine also picks them up without waiting for another edit.
 - A new worktree and a project that was closed for some time open without `go list` if
   its packages, imports and dependencies are known from an earlier load. On a Mac, a
   second checkout of a module with 2,200 packages was ready in about 10 seconds

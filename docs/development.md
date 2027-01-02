@@ -324,6 +324,13 @@ if the inventory cannot decide the list. A package in a directory whose name
 begins with a period, or that the directory filters exclude, is not described.
 The list of a module that imports one stays with its session.
 
+When the engine runs `go list`, it can read a different version of a file
+than the one the command saw. The fork records which Go files were missing
+or recently written when it first read them. The next change notification
+for one of those files invalidates its package metadata even if the engine
+already has the new contents. The fork's `TestFilesThatChangeDuringALoad`
+removes two files and adds an import between the two reads.
+
 `SettleLoad` ends the use of the lists after the second look at the files, which
 has to begin after the load. An editor session loads in the background, so it
 asks `EndLoads` before each look. If nothing was written since the first
