@@ -57,7 +57,8 @@ generations, as two calls can. It does not keep the first parts pinned until the
 last one is ready: a refresh would wait for the pins, and a part for the refresh.
 On one connection, up to four parts wait for the loaded project at a time. Parts
 that the source files can answer have four places of their own, so that a load does
-not hold them back.
+not hold them back. `sourceview.WithReading` lets the questions of one request share
+the files that they read from the disk.
 The same package looks at the files that the build of a loaded context
 [leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
 classifies the Go files of the checked inventory and finds a setting that

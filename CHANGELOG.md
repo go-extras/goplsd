@@ -36,7 +36,9 @@ versioning: a minor version may change commands, flags, or protocol details.
 - If the complete answer of a loaded project does not come within the time of a call, for
   example on a busy machine, goplsd answers from the source files. The answer says that it
   is partial. Before, the agent got only an error. In `goplsd query` with many questions, a
-  few slow ones no longer make the others fail.
+  few slow ones no longer make the others fail. When several questions need the same
+  files, goplsd starts reading them while the engine is still working and shares them
+  for the rest of the call.
 - The plugin reminds an agent that has used goplsd in the last half hour every two minutes
   in place of ten, if it searches Go files with `grep` or `sed` again.
 - `goplsd query --errors` lists the compiler errors of the whole module, and
