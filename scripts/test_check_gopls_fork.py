@@ -1,4 +1,5 @@
 import copy
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,21 @@ TOOLS_REQUIREMENT = "v0.53.1-0.20261204192905-8cc1ff0a71e0"
 GOPLS_TAG = "v0.25.0-goplsd.1"
 TOOLS_TAG = "v0.53.1-goplsd.1"
 COMMIT = "75f4e2f9ac3cc80268ea073b17973cea9259caf2"
+
+
+class RenovateTests(unittest.TestCase):
+    def test_requirements_and_replacements_stay_together(self):
+        config = json.loads((fork.ROOT / "renovate.json").read_text(encoding="utf-8"))
+        # Renovate extracts a separate dependency for the right side of each replace.
+        pair = {fork.TOOLS, fork.UPSTREAM, fork.FORK_ROOT, fork.FORK}
+        rules = [rule for rule in config["packageRules"]
+                 if fork.FORK_ROOT in rule.get("matchPackageNames", [])]
+        self.assertEqual(len(rules), 1)
+        rule = rules[0]
+        self.assertEqual(rule["matchManagers"], ["gomod"])
+        self.assertNotIn("matchDepTypes", rule)
+        self.assertIs(rule["enabled"], False)
+        self.assertEqual(set(rule["matchPackageNames"]), pair)
 
 
 class CheckTests(unittest.TestCase):
