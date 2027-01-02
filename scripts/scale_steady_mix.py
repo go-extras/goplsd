@@ -71,6 +71,33 @@ class Blocked(ValueError):
     """The workload, oracle or arm cannot produce a valid measurement."""
 
 
+@contextmanager
+def measurement_signals():
+    """Unwind the CLI's owned sessions on the first stop signal."""
+    if os.name != "posix" or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    requested = None
+
+    def interrupt(number, _frame):
+        nonlocal requested
+        # A second signal must not interrupt the cleanup of an earlier one.
+        if requested is None:
+            requested = number
+            raise KeyboardInterrupt
+
+    with ExitStack() as handlers:
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            handlers.callback(signal.signal, number, signal.signal(number, interrupt))
+        try:
+            yield
+        except KeyboardInterrupt:
+            if requested is None:
+                raise
+        if requested is not None:
+            raise Blocked(f"measurement interrupted by {signal.Signals(requested).name}")
+
+
 def prepare_darwin_cli():
     # Go can raise the soft limit at startup. Lower the hard limit too,
     # only in the standalone driver and its descendants.
@@ -1546,7 +1573,8 @@ def run_arm(args, report):
                             origin, frozen["minutes"], action, tree.cpu_seconds)
 
                     try:
-                        report["mix"] = steady_mix.run(frozen, executors, ledger, during=during if boundary else None)
+                        report["mix"] = steady_mix.run(frozen, executors, ledger, during=during if boundary else None,
+                                                       interrupt=daemon.terminate)
                         report["mixWallMs"] = (time.monotonic_ns() - started) / 1e6
                         report["sampledPeakMemoryBytes"], report["sampledResources"] = restart_sampling(tree)
                         cpu_after = tree.cpu_seconds()
@@ -1824,7 +1852,7 @@ def main(argv=None):
     # Keep completed measurements visible to the error handlers while clients unwind.
     report = {}
     try:
-        with descriptor_guard():
+        with measurement_signals(), descriptor_guard():
             if args.command == "freeze":
                 frozen, expectations = freeze(args)
             else:

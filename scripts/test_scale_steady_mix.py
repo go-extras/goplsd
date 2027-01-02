@@ -82,7 +82,7 @@ mix.prepare_darwin_cli()
 for sample in (60000, OSError("no sample")):
     with patch("scale_agent_worktrees_darwin.descriptor_headroom", side_effect=[70000, sample]):
         try:
-            with mix.descriptor_guard():
+            with mix.measurement_signals(), mix.descriptor_guard():
                 try:
                     time.sleep(20)
                 finally:

@@ -268,6 +268,26 @@ class LedgerTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    def test_interrupt_stops_streams_before_the_next_request(self):
+        ready, released = threading.Event(), threading.Event()
+        event = dict(id="first", at=0, client="agent", worktree=0, kind="search", minute=0)
+        frozen = dict(events=[event, dict(event, id="next", at=30)])
+        ledger = steady_mix.Ledger(frozen)
+
+        def foreground(origin):
+            self.assertTrue(ready.wait(5))
+            raise KeyboardInterrupt
+
+        def background(request):
+            ready.set()
+            return ("correct" if released.wait(3) else "timeout"), None
+
+        with self.assertRaises(KeyboardInterrupt):
+            steady_mix.run(frozen, {("agent", 0): background}, ledger, during=foreground,
+                           interrupt=released.set)
+        self.assertEqual(ledger.missing(), ["next"])
+        self.assertEqual(ledger.rows["first"]["outcome"], "correct")
+
     def test_streams_run_every_event_and_count_exceptions(self):
         frozen = steady_mix.schedule(workload(), 9, 2, 1)
         seen = Counter()

@@ -397,6 +397,13 @@ def process(argv, env, cwd, role, sampler, stderr_path=None, *, join_reader=None
             sampler.add(proc.pid, role)
         try:
             yield proc
+        except KeyboardInterrupt:
+            # Editor readers keep stdin open. Signal the owned editor
+            # launcher before waiting, or ten clients can each consume
+            # the full EOF grace period. Its group may already be gone.
+            if join_reader is not None:
+                proc.terminate()
+            raise
         except (EOFError, RuntimeError, OSError) as exc:
             log.seek(0)
             raw = log.read(16384).decode(errors="replace")

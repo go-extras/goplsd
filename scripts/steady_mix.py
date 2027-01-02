@@ -438,7 +438,7 @@ def reduce(ledger):
             "navigation": navigation_counts(ledger.frozen)}
 
 
-def run(frozen, executors, ledger, clock=time.monotonic, sleep=time.sleep, stop=None, during=None):
+def run(frozen, executors, ledger, clock=time.monotonic, sleep=None, stop=None, during=None, interrupt=None):
     """Run each client stream at its scheduled offsets.
 
     executors maps (client, worktree) to a callable that takes an event and
@@ -448,7 +448,9 @@ def run(frozen, executors, ledger, clock=time.monotonic, sleep=time.sleep, stop=
     answered. One thread runs each stream in order, so a
     slow operation delays the next one of the same client and the delay is
     recorded; no operation is skipped. stop is an optional threading.Event
-    that ends the run early; the unrun operations then fail the cell.
+    that ends the run early. Unrun operations then fail the cell. On a
+    keyboard interrupt the caller can break outstanding RPCs before we
+    join the streams.
     """
     streams = {}
     for event in frozen["events"]:
@@ -458,15 +460,19 @@ def run(frozen, executors, ledger, clock=time.monotonic, sleep=time.sleep, stop=
         raise ValueError(f"no executor for steady-mix streams: {missing}")
     origin = clock()
     errors = []
+    canceled = threading.Event()
+    pause = sleep if sleep is not None else canceled.wait
 
     def stream(key, events):
         execute = executors[key]
         for event in events:
-            if stop is not None and stop.is_set():
+            if canceled.is_set() or (stop is not None and stop.is_set()):
                 return
             delay = origin + event["at"] - clock()
             if delay > 0:
-                sleep(delay)
+                pause(delay)
+                if canceled.is_set() or (stop is not None and stop.is_set()):
+                    return
             started = clock()
             late = max(0.0, started - origin - event["at"])
             begun = time.monotonic_ns()
@@ -489,16 +495,32 @@ def run(frozen, executors, ledger, clock=time.monotonic, sleep=time.sleep, stop=
 
     threads = [threading.Thread(target=stream, args=(key, events), name=f"steady-{key[0]}-{key[1]}", daemon=True)
                for key, events in sorted(streams.items())]
-    for thread in threads:
-        thread.start()
+
+    def join():
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join()
+
     try:
+        for thread in threads:
+            thread.start()
         # The foreground action runs on the caller's thread, sharing the
         # exact clock origin of all background streams.
         if during is not None:
             during(origin)
-    finally:
-        for thread in threads:
-            thread.join()
+        join()
+    except BaseException as error:
+        # Keep collecting the scheduled background work on a failed
+        # admission. On interruption, waiting out the rest of the ten
+        # minutes could outlive the supervisor's shutdown deadline.
+        try:
+            if isinstance(error, KeyboardInterrupt):
+                canceled.set()
+                if interrupt is not None:
+                    interrupt()
+        finally:
+            join()
+        raise
     if errors:
         raise ValueError("; ".join(errors))
     return reduce(ledger)

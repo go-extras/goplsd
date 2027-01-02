@@ -24,6 +24,19 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_interrupted_editor_stops_before_waiting_for_its_reader(self):
+        events = []
+        with patch.object(scale.subprocess, "Popen") as start:
+            process = start.return_value.__enter__.return_value
+            process.terminate.side_effect = lambda: events.append("terminate")
+            process.wait.side_effect = lambda **kwargs: events.append("wait")
+            with self.assertRaises(KeyboardInterrupt):
+                with scale.process(["editor"], {}, None, "client", None,
+                                   join_reader=lambda: events.append("join")):
+                    raise KeyboardInterrupt
+        self.assertEqual(events, ["terminate", "wait", "join"])
+        process.stdin.close.assert_not_called()
+
     def test_windows_user_has_own_directories_and_no_go_telemetry(self):
         with TemporaryDirectory() as work:
             home = Path(work) / "home"
