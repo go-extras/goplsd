@@ -704,7 +704,9 @@ agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
 Files can change during the load. goplsd then tells the loaded session about
-them, and the first request checks the result. Another load is only
+them, and the first request checks the result. If a Go file disappears or its
+imports change between `go list` and the engine's first read, the engine lists
+the affected packages again. Another load of the whole project is only
 necessary after a change of a module file, of the vendored packages, of a
 `go:embed` file or of a cgo input.
 
