@@ -103,6 +103,11 @@ can register the checkout containing its startup directory. Its optional
 public module preparation runs in a temporary module before the project is
 loaded.
 The broker, `doctor` and MCP tool calls retain the offline policy.
+The [Codex tool discovery check](ai-clients.md#check-what-codex-actually-uses)
+uses the `default/automatic` case of `TestEngineCLIStdio`. It checks the
+first line of the MCP initialization response and asks for a declaration
+and its uses by name. To check a client's choice of tool, repeat the
+question in a fresh session and inspect its calls.
 The shared engine keeps Go's garbage collection target on Linux and macOS.
 This leaves room for syntax trees and type information while worktrees
 attach. The broker that supervises native backends sets its target to 50

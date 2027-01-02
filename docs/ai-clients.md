@@ -145,6 +145,33 @@ Check `codex mcp list` and open `/mcp` in a new CLI session. With
 `--resilient` the connection does not wait for the project, so the default
 startup timeout is enough. The longer values help other modes.
 
+#### Check what Codex actually uses
+
+Start a fresh session in a trusted Go module. Leave out tool names when
+you ask a question. Pick a function with a known caller. For example, a
+small test package might contain these two functions.
+
+```go
+func Double(n int) int { return n * 2 }
+func Total(n int) int { return Double(n) }
+```
+
+Ask “Where is Double declared, what does it do, and who calls it?”
+Expand the tool calls in the transcript. A single [`go_query`](#ask-several-questions-in-one-call)
+can show the body, the declaration and the use in `Total`. Codex may
+run it inside `exec`. Look for the call there, too. The answer should
+say that `Double` multiplies its argument by two. A correct answer by
+itself does not tell you how Codex found it.
+
+- If `/mcp` shows no tools, check the command, working directory and
+  project overrides in the [troubleshooting guide](#troubleshooting).
+- If `go_query` is missing, check that the command includes `--resilient`.
+- If the reply starts with `PARTIAL ANSWER`, repeat the question once
+  the project has loaded. Check the references in the complete answer.
+- If the tool is available but Codex uses a text search, try
+  [showing the tool definitions at startup](#help-the-agent-choose-the-tools).
+  Repeat the same question in a new session before adding project rules.
+
 ### Claude Code
 
 Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https://code.claude.com/docs/en/mcp),
@@ -434,12 +461,17 @@ Code loads its definition at the start. The other tools stay behind the
 search. To defer it, too, set `"alwaysLoad": false` for the server in the
 configuration of Claude Code.
 
-Codex lists an MCP server with the first line of this text and without the names
-of its tools. This line therefore names the most useful ones. The model finds the
-others in the `ALL_TOOLS` list of Codex. To show it the complete text and all
-definitions at the start, add `omit_tools_from = ["deferred"]` to the table of
-the server in `config.toml`. With Codex 0.179.0, it makes each request about
-13 KB longer.
+With deferred tools, Codex 0.179.0 showed the first 250 characters of
+the server's first line. The line names `go_query` and `go_diagnostics`.
+The model can find tool definitions in `ALL_TOOLS`. We also observed
+Codex 0.180.0 calling `go_query` in sessions that showed this line
+and had no user reminder. Tool choice can vary between sessions.
+
+To show the complete instructions and all tool definitions at startup,
+add `omit_tools_from = ["deferred"]` under `[mcp_servers.gopls]` in
+`config.toml` (use the actual server name). In the
+[Codex 0.179.0 measurement](https://github.com/go-extras/goplsd/issues/695)
+this added about 13 KB to each request.
 
 If your client does not show this text, or an agent still searches Go code with
 `grep`, add this to the `AGENTS.md` or `CLAUDE.md` of the project:
@@ -927,6 +959,10 @@ cache intact.
 
 The repository checks the example arguments against the CLI and exercises
 automatic selection and failure recovery with temporary workspaces over MCP.
+The [Codex example](#check-what-codex-actually-uses) has an automated
+check for the short introduction, the source by name and the reference
+in `Total`. That check sends the request itself. Use the transcript to
+see what the agent chose.
 On macOS, Codex CLI 0.179.0's app server listed the tools, returned the
 expected module through `go_workspace` and dispatched a query to a second
 project without changing the first session's selection. The linked client
